@@ -21,12 +21,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.res.pluralStringResource as quantityStringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
 
 @Composable
 fun VaultScreen(state: PreviewUiState, actions: UiActions) {
+    val extended = LocalKryptoColors.current
     var search by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf<EntryKind?>(null) }
@@ -35,35 +37,102 @@ fun VaultScreen(state: PreviewUiState, actions: UiActions) {
         (when (state.scope) { "favorites" -> it.favorite && !it.trashed; "trash" -> it.trashed; "all" -> !it.trashed; else -> it.folder == state.scope && !it.trashed }) &&
             (kind == null || it.kind == kind) && (it.title.contains(search, true) || kindLabels.getValue(it.kind).contains(search, true))
     }.let { if (sort) it.sortedBy { entry -> entry.title } else it }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text(s(R.string.vault_greeting), style = MaterialTheme.typography.titleLarge) }
-        item { Text(s(R.string.vault_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { Spacer(Modifier.height(8.dp)); SearchField(search) { search = it } }
-        item { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(state.scope == "all", { state.scope = "all" }, label = { Text(s(R.string.all_entries)) })
-            FilterChip(state.scope == "favorites", { state.scope = "favorites" }, label = { Text(s(R.string.favorites)) }, leadingIcon = { Icon(Icons.Outlined.StarOutline, null, Modifier.size(18.dp)) })
-            FilterChip(state.scope == "trash", { state.scope = "trash" }, label = { Text(s(R.string.trash)) })
-            AssistChip({ actions.open(UiRoute(Page.FOLDERS)) }, label = { Text(s(R.string.folders)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp)) })
-        } }
-        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(quantityStringResource(R.plurals.entry_count, filtered.size, filtered.size), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = { sort = !sort }) { Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(s(if (sort) R.string.sort_name else R.string.sort_recent)) }
-        } }
-        item { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            EntryKind.entries.forEach { item ->
-                FilterChip(kind == item, { kind = if (kind == item) null else item }, label = { Text(s(item.title)) })
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Text(
+                s(R.string.vault_greeting),
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                color = extended.textPrimary,
+            )
+        }
+        item {
+            Text(
+                s(R.string.vault_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = extended.textSecondary,
+            )
+        }
+        item {
+            Spacer(Modifier.height(4.dp))
+            SearchField(search) { search = it }
+        }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = extended.chipSelectedBackground,
+                    selectedLabelColor = extended.chipSelectedText,
+                )
+                FilterChip(state.scope == "all", { state.scope = "all" }, label = { Text(s(R.string.all_entries)) }, colors = chipColors)
+                FilterChip(state.scope == "favorites", { state.scope = "favorites" }, label = { Text(s(R.string.favorites)) }, leadingIcon = { Icon(Icons.Outlined.StarOutline, null, Modifier.size(18.dp)) }, colors = chipColors)
+                FilterChip(state.scope == "trash", { state.scope = "trash" }, label = { Text(s(R.string.trash)) }, colors = chipColors)
+                AssistChip({ actions.open(UiRoute(Page.FOLDERS)) }, label = { Text(s(R.string.folders)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp)) })
             }
-        } }
-        if (filtered.isEmpty()) item { EmptyPanel(s(R.string.no_matches), s(R.string.no_matches_hint), s(R.string.clear_filters)) { search = ""; kind = null; state.scope = "all" } }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    quantityStringResource(R.plurals.entry_count, filtered.size, filtered.size),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = extended.textPrimary,
+                )
+                TextButton(onClick = { sort = !sort }) {
+                    Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp), tint = extended.accent)
+                    Spacer(Modifier.width(6.dp))
+                    Text(s(if (sort) R.string.sort_name else R.string.sort_recent), color = extended.accent)
+                }
+            }
+        }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = extended.chipSelectedBackground,
+                    selectedLabelColor = extended.chipSelectedText,
+                )
+                EntryKind.entries.forEach { item ->
+                    FilterChip(kind == item, { kind = if (kind == item) null else item }, label = { Text(s(item.title)) }, colors = chipColors)
+                }
+            }
+        }
+        if (filtered.isEmpty()) item {
+            EmptyPanel(s(R.string.no_matches), s(R.string.no_matches_hint), s(R.string.clear_filters)) {
+                search = ""; kind = null; state.scope = "all"
+            }
+        }
         items(filtered, key = { it.id }) { entry ->
-            Card(onClick = { actions.open(UiRoute(Page.ENTRY_DETAIL, entry.id)) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            KryptoCard(onClick = { actions.open(UiRoute(Page.ENTRY_DETAIL, entry.id)) }) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                     KindBadge(entry.kind, appearance = entry.presentation?.appearance ?: EntryAppearance())
-                    Column(Modifier.weight(1f)) {
-                        Text(entry.title, style = MaterialTheme.typography.titleMedium)
-                        Text(if (entry.kind == EntryKind.LOGIN) (entry.presentation?.fields ?: previewFields(entry.kind)).firstOrNull { it.label == R.string.username }?.value.orEmpty() else s(entry.kind.title), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            entry.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = extended.textPrimary,
+                        )
+                        Text(
+                            if (entry.kind == EntryKind.LOGIN) (entry.presentation?.fields ?: previewFields(entry.kind)).firstOrNull { it.label == R.string.username }?.value.orEmpty() else s(entry.kind.title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.textSecondary,
+                        )
                     }
-                    if (entry.favorite) Icon(Icons.Outlined.Star, s(R.string.favorite), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    if (entry.favorite) {
+                        Icon(
+                            Icons.Outlined.Star,
+                            s(R.string.favorite),
+                            tint = Color(0xFF3B7BFF),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -72,22 +141,32 @@ fun VaultScreen(state: PreviewUiState, actions: UiActions) {
 
 @Composable
 fun TypePickerScreen(route: UiRoute, actions: UiActions) {
+    val extended = LocalKryptoColors.current
     PageBody {
-        Text(s(R.string.choose_entry_type), style = MaterialTheme.typography.headlineSmall)
-        Text(s(R.string.choose_entry_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        EntryKind.entries.chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            row.forEach { kind -> Card(onClick = { actions.open(UiRoute(Page.ENTRY_EDITOR, "new", kind.name, linkToEditorKey = route.editorKey, linkToEntryId = route.reference.takeIf { route.context == "related-create" && route.editorKey == null })) }, modifier = Modifier.weight(1f)) {
-                Column(Modifier.padding(18.dp).heightIn(min = 104.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    KindBadge(kind); Text(s(kind.title), style = MaterialTheme.typography.titleSmall)
+        Text(s(R.string.choose_entry_type), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)
+        Text(s(R.string.choose_entry_hint), color = extended.textSecondary)
+        EntryKind.entries.forEach { kind ->
+            KryptoCard(onClick = { actions.open(UiRoute(Page.ENTRY_EDITOR, "new", kind.name, linkToEditorKey = route.editorKey, linkToEntryId = route.reference.takeIf { route.context == "related-create" && route.editorKey == null })) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    KindIconBox(kind)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(s(kind.title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = extended.textPrimary)
+                        Text(kind.description, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = extended.textSecondary, modifier = Modifier.size(18.dp))
                 }
-            } }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
-        } }
+            }
+        }
     }
 }
 
 @Composable
 fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
+    val extended = LocalKryptoColors.current
     val entry = state.entries.find { it.id == route.reference } ?: state.entries.first()
     val presentation = entry.presentation ?: initialPresentation(entry.kind, true)
     val fields = presentation.fields
@@ -95,10 +174,10 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
     var deleting by remember { mutableStateOf(false) }
     PageBody {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            KindBadge(entry.kind, Modifier.size(64.dp), presentation.appearance)
+            KindBadge(entry.kind, Modifier.size(56.dp), presentation.appearance)
             Column(Modifier.weight(1f)) {
-                Text(entry.title, style = MaterialTheme.typography.headlineSmall)
-                Text(s(entry.kind.title), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(entry.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)
+                Text(s(entry.kind.title), color = extended.textSecondary)
             }
             HintIconToggleButton(s(R.string.toggle_favorite),
                 if (entry.favorite) Icons.Outlined.Star else Icons.Outlined.StarOutline, entry.favorite) {
@@ -111,18 +190,11 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
         }
         if (route.page == Page.VERSION_DETAIL) InfoCard(s(R.string.historical_version_notice))
         if (entry.kind in listOf(EntryKind.TOTP, EntryKind.LOGIN)) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(s(R.string.sample_code), style = MaterialTheme.typography.labelMedium)
-                    Text("123 456", style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
-                    LinearProgressIndicator(progress = { 0.65f }, modifier = Modifier.fillMaxWidth())
-                    Text(s(R.string.static_code_notice), style = MaterialTheme.typography.bodySmall)
-                }
-            }
+            TotpDisplayCard("123 456", 0.65f, actions)
         }
         if (entry.kind == EntryKind.NOTE) {
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(Modifier.fillMaxWidth().padding(20.dp)) { MarkdownPreview(fields.first().value) }
+            KryptoCard {
+                MarkdownPreview(fields.first().value)
             }
             ValueCard(fields.last(), actions)
         } else if (entry.kind == EntryKind.CUSTOM) {

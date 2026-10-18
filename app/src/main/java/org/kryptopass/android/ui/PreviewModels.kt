@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.kryptopass.android.R
 
@@ -37,12 +38,21 @@ data class UiRoute(
     val linkToEditorKey: String? = null, val linkToEntryId: String? = null, val token: Int = 0,
 )
 
-enum class EntryKind(@StringRes val title: Int, val icon: ImageVector) {
-    LOGIN(R.string.kind_login, Icons.Outlined.AccountCircle), NOTE(R.string.kind_note, Icons.Outlined.Description),
-    CUSTOM(R.string.kind_custom, Icons.AutoMirrored.Outlined.ViewList), CARD(R.string.kind_card, Icons.Outlined.CreditCard),
-    TOTP(R.string.kind_totp, Icons.Outlined.Timer), IDENTITY(R.string.kind_identity, Icons.Outlined.Badge),
-    WIFI(R.string.kind_wifi, Icons.Outlined.Wifi), LICENSE(R.string.kind_license, Icons.AutoMirrored.Outlined.ReceiptLong),
-    SSH(R.string.kind_ssh, Icons.Outlined.Terminal),
+enum class EntryKind(
+    @StringRes val title: Int,
+    val icon: ImageVector,
+    val brandColor: Color,
+    val description: String,
+) {
+    LOGIN(R.string.kind_login, Icons.Outlined.AccountCircle, Color(0xFF3B82F6), "Usuario, contraseña y sitios web"),
+    NOTE(R.string.kind_note, Icons.Outlined.Description, Color(0xFFF59E0B), "Texto enriquecido y notas con Markdown"),
+    CARD(R.string.kind_card, Icons.Outlined.CreditCard, Color(0xFF10B981), "Crédito, débito, CVV y código PIN"),
+    TOTP(R.string.kind_totp, Icons.Outlined.Timer, Color(0xFF8B5CF6), "Generador de códigos temporales de 2 factores (2FA)"),
+    IDENTITY(R.string.kind_identity, Icons.Outlined.Badge, Color(0xFF06B6D4), "DNI, pasaporte, dirección y datos personales"),
+    WIFI(R.string.kind_wifi, Icons.Outlined.Wifi, Color(0xFF6366F1), "Nombre SSID, clave de seguridad y cifrado"),
+    SSH(R.string.kind_ssh, Icons.Outlined.Terminal, Color(0xFF14B8A6), "Claves públicas, privadas y host de servidor"),
+    LICENSE(R.string.kind_license, Icons.AutoMirrored.Outlined.ReceiptLong, Color(0xFFF97316), "Claves de activación y datos de licencia"),
+    CUSTOM(R.string.kind_custom, Icons.AutoMirrored.Outlined.ViewList, Color(0xFF64748B), "Campos flexibles adaptados a tu necesidad"),
 }
 
 data class PreviewField(@StringRes val label: Int, val value: String = "", val secret: Boolean = false, val multiline: Boolean = false, val customLabel: String? = null)

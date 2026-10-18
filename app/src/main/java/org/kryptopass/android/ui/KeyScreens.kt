@@ -3,50 +3,117 @@
 package org.kryptopass.android.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource as s
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
 
 @Composable
 fun KeyListScreen(actions: UiActions) {
+    val extended = LocalKryptoColors.current
     var search by remember { mutableStateOf("") }
     var privateOnly by remember { mutableStateOf(false) }
+
     PageBody {
-        Text(s(R.string.key_list_subtitle), style = MaterialTheme.typography.bodyMedium)
+        Text(s(R.string.key_list_subtitle), style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
         SearchField(search) { search = it }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!privateOnly, { privateOnly = false }, label = { Text(s(R.string.all_keys)) })
-            FilterChip(privateOnly, { privateOnly = true }, label = { Text(s(R.string.own_keys)) })
+            val chipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = extended.chipSelectedBackground,
+                selectedLabelColor = extended.chipSelectedText,
+            )
+            FilterChip(!privateOnly, { privateOnly = false }, label = { Text(s(R.string.all_keys)) }, colors = chipColors)
+            FilterChip(privateOnly, { privateOnly = true }, label = { Text(s(R.string.own_keys)) }, colors = chipColors)
             AssistChip(actions.preview, label = { Text(s(R.string.refresh)) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)) })
         }
         val keys = previewKeys.filter { (!privateOnly || it.privateKey) && (it.name.contains(search, true) || it.email.contains(search, true) || it.fingerprint.contains(search, true)) }
         if (keys.isEmpty()) EmptyPanel(s(R.string.no_matches), s(R.string.key_search_hint), s(R.string.clear_search)) { search = ""; privateOnly = false }
-        keys.forEach { key -> Card(onClick = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconHint(s(R.string.key_detail)) {
-                        FilledIconButton(onClick = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Outlined.Key, s(R.string.key_detail))
+        keys.forEach { key ->
+            KryptoCard(onClick = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(46.dp),
+                            shape = CircleShape,
+                            color = if (key.privateKey) Color(0xFF3B82F6).copy(alpha = 0.16f) else Color(0xFF64748B).copy(alpha = 0.16f),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (key.privateKey) Icons.Outlined.Key else Icons.Outlined.Shield,
+                                    contentDescription = null,
+                                    tint = if (key.privateKey) Color(0xFF3B82F6) else Color(0xFF94A3B8),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(key.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = extended.textPrimary)
+                            Text(key.email, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
+                        }
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = extended.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF141318),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = key.fingerprint,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = extended.textSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (key.privateKey) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFF334155).copy(alpha = 0.4f),
+                        ) {
+                            Text(
+                                s(if (key.privateKey) R.string.private_available else R.string.public_only),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (key.privateKey) Color(0xFF93C5FD) else Color(0xFFCBD5E1),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF064E3B).copy(alpha = 0.4f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.Check, null, tint = Color(0xFF6EE7B7), modifier = Modifier.size(12.dp))
+                                Text(s(R.string.valid_key), style = MaterialTheme.typography.labelSmall, color = Color(0xFF6EE7B7))
+                            }
                         }
                     }
-                    Column(Modifier.weight(1f)) { Text(key.name, style = MaterialTheme.typography.titleMedium); Text(key.email, style = MaterialTheme.typography.bodySmall) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SuggestionChip(onClick = {}, label = { Text(s(if (key.privateKey) R.string.private_available else R.string.public_only)) })
-                    SuggestionChip(onClick = {}, label = { Text(s(R.string.valid_key)) }, icon = { Icon(Icons.Outlined.CheckCircleOutline, null, Modifier.size(16.dp)) })
                 }
             }
-        } }
+        }
         SectionTitle(s(R.string.manage))
-        ActionRow(s(R.string.import_key), Icons.Outlined.FileDownload) { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.IMPORT.name)) }
-        ActionRow(s(R.string.fetch_key), Icons.Outlined.CloudDownload) { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.FETCH.name)) }
-        ActionRow(s(R.string.online_services), Icons.Outlined.Language) { actions.open(UiRoute(Page.ONLINE)) }
+        ActionRow("Crear clave OpenPGP", Icons.Outlined.Add, "Genera un nuevo par de claves privada y pública") { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) }
+        ActionRow(s(R.string.import_key), Icons.Outlined.FileDownload, "Importa claves desde un archivo o portapapeles") { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.IMPORT.name)) }
+        ActionRow(s(R.string.fetch_key), Icons.Outlined.CloudDownload, "Busca claves en servidores de claves públicos") { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.FETCH.name)) }
+        ActionRow(s(R.string.online_services), Icons.Outlined.Language, "Configurar servidores de claves y verificación") { actions.open(UiRoute(Page.ONLINE)) }
         Spacer(Modifier.height(88.dp))
     }
 }

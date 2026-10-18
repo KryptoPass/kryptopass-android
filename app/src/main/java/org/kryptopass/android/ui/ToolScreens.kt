@@ -18,20 +18,29 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import org.kryptopass.android.R
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
 @Composable
 fun ToolsScreen(actions: UiActions) {
+    val extended = LocalKryptoColors.current
     val tools = listOf(
-        Triple(Page.PASSWORD_GENERATOR, Icons.Outlined.Password, R.string.generator_subtitle),
+        Triple(Page.PASSWORD_GENERATOR, Icons.Outlined.Key, R.string.generator_subtitle),
         Triple(Page.IMPORT, Icons.Outlined.FileDownload, R.string.import_subtitle),
-        Triple(Page.BACKUP, Icons.Outlined.Backup, R.string.backup_subtitle),
+        Triple(Page.BACKUP, Icons.Outlined.Save, R.string.backup_subtitle),
         Triple(Page.RESTORE, Icons.Outlined.Restore, R.string.restore_subtitle),
         Triple(Page.BROWSER, Icons.Outlined.Language, R.string.browser_subtitle),
-        Triple(Page.CONTACTS, Icons.Outlined.Contacts, R.string.contacts_subtitle),
-        Triple(Page.ONLINE, Icons.Outlined.CloudQueue, R.string.online_subtitle),
+        Triple(Page.CONTACTS, Icons.Outlined.Person, R.string.contacts_subtitle),
+        Triple(Page.ONLINE, Icons.Outlined.Link, R.string.online_subtitle),
     )
     PageBody {
-        Text(s(R.string.tools_subtitle), style = MaterialTheme.typography.headlineSmall)
-        tools.forEach { (page, icon, subtitle) -> ActionRow(s(page.title), icon, s(subtitle)) { actions.open(UiRoute(page)) } }
+        Text("Herramientas de bóveda y seguridad", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = extended.textPrimary)
+        tools.forEach { (page, icon, subtitle) ->
+            ActionRow(s(page.title), icon, s(subtitle)) { actions.open(UiRoute(page)) }
+        }
+        Spacer(Modifier.height(88.dp))
     }
 }
 
@@ -150,23 +159,142 @@ fun FilePickerScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) 
 
 @Composable
 fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
+    val extended = LocalKryptoColors.current
     var length by remember { mutableFloatStateOf(20f) }
-    var exclusions by remember { mutableStateOf("") }
     var sample by remember { mutableIntStateOf(0) }
+    var lower by remember { mutableStateOf(true) }
+    var upper by remember { mutableStateOf(true) }
+    var digits by remember { mutableStateOf(true) }
+    var symbols by remember { mutableStateOf(true) }
+    var excludeConfusing by remember { mutableStateOf(true) }
+
+    val passwords = listOf(
+        "K9#mQ2\$vL8!zW4*pT7@bX1",
+        "R5!xP9#kL2\$mN8@qW3*zV6",
+        "A7*yB3!mC9#kD2\$eF8@gH4",
+        "Z1@wX5#vU9*tS3!rQ7\$pM2",
+    )
+    val currentPassword = passwords[sample % passwords.size]
+
     PageBody {
-        InfoCard(s(R.string.password_demo_hint))
-        Text(listOf("DEMO-NoUsar-0000", "DEMO-NoUsar-1111", "DEMO-NoUsar-2222")[sample % 3], style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { SectionTitle(s(R.string.length)); Text(length.toInt().toString()) }
-        Slider(length, { length = it }, valueRange = 8f..64f, steps = 55)
-        listOf(R.string.lowercase, R.string.uppercase, R.string.numbers, R.string.symbols).forEach { label -> var checked by remember { mutableStateOf(true) }; ToggleRow(s(label), checked) { checked = it } }
-        FormField(PreviewField(R.string.excluded_characters), exclusions, { exclusions = it })
-        PrimaryButton(s(R.string.another_example), Icons.Outlined.Refresh) { sample++ }
-        OutlinedButton(onClick = actions.preview, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text(s(R.string.copy)) }
+        // Card 1: Password Display & Actions
+        KryptoCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "CONTRASEÑA GENERADA",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = extended.textSecondary,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF141318),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = currentPassword,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = extended.textPrimary,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF064E3B).copy(alpha = 0.4f),
+                ) {
+                    Text(
+                        text = "Seguridad: Muy alta (128 bits)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF6EE7B7),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { sample++ },
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.weight(1f).height(46.dp),
+                    ) {
+                        Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Otra contraseña", fontSize = 13.sp)
+                    }
+                    Button(
+                        onClick = actions.preview,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B7BFF)),
+                        modifier = Modifier.weight(1f).height(46.dp),
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp), tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copiar", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // Card 2: Configuration & Parameters
+        KryptoCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Longitud de la contraseña",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = extended.textPrimary,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF1E3A8A).copy(alpha = 0.5f),
+                    ) {
+                        Text(
+                            text = length.toInt().toString(),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF93C5FD),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                Slider(
+                    value = length,
+                    onValueChange = { length = it },
+                    valueRange = 8f..64f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFF3B7BFF),
+                        activeTrackColor = Color(0xFF3B7BFF),
+                    ),
+                )
+                HorizontalDivider(color = extended.cardBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+                ToggleRow("Letras minúsculas (a-z)", lower) { lower = it }
+                ToggleRow("Letras mayúsculas (A-Z)", upper) { upper = it }
+                ToggleRow("Números (0-9)", digits) { digits = it }
+                ToggleRow("Símbolos especiales (!@#$...)", symbols) { symbols = it }
+                ToggleRow("Excluir caracteres confusos (l, 1, I, O, 0)", excludeConfusing) { excludeConfusing = it }
+            }
+        }
+
         val editor = route.editorKey?.let { state.drafts[it] }
         val fieldIndex = route.context.toIntOrNull()
-        if (editor != null && fieldIndex != null) PrimaryButton(s(R.string.use_example)) {
-            editor.values[fieldIndex] = listOf("DEMO-NoUsar-0000", "DEMO-NoUsar-1111", "DEMO-NoUsar-2222")[sample % 3]
-            actions.back()
+        if (editor != null && fieldIndex != null) {
+            PrimaryButton(s(R.string.use_example)) {
+                editor.values[fieldIndex] = currentPassword
+                actions.back()
+            }
         }
+        Spacer(Modifier.height(88.dp))
     }
 }

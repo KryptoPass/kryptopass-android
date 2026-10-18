@@ -15,7 +15,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.kryptopass.android.R
@@ -30,6 +32,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val snackbar = remember { SnackbarHostState() }
     var discard by remember { mutableStateOf(false) }
+    var showTypeChooser by remember { mutableStateOf(false) }
     val previewMessage = s(R.string.preview_action)
     fun leaveRoute() {
         if (route.page == Page.ENTRY_EDITOR) state.drafts.remove(route.draftKey(state.editorDraft(route).kind))
@@ -90,6 +93,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         if (drawer.isOpen) scope.launch { drawer.close() } else goBack()
     }
     KdeTheme(LocalContext.current, state.theme, state.dynamicColors) {
+        val extended = LocalKryptoColors.current
         ModalNavigationDrawer(modifier = Modifier.fillMaxSize().testTag("app-viewport"), drawerState = drawer, gesturesEnabled = root, drawerContent = {
             ModalDrawerSheet(modifier = Modifier.fillMaxHeight().testTag("navigation-drawer-sheet")) {
                 Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
@@ -119,38 +123,87 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Scaffold(
                 modifier = Modifier.testTag("screen-${route.page.name}"),
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = extended.cardBackground,
                 topBar = {
-                    Column {
-                        TopAppBar(modifier = Modifier.testTag("app-top-bar"), title = {
-                            Text(s(route.page.title), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                        }, windowInsets = WindowInsets(0, 0, 0, 0),
-                            navigationIcon = { HintIconButton(
+                    TopAppBar(
+                        modifier = Modifier.testTag("app-top-bar"),
+                        title = {
+                            Text(
+                                text = s(route.page.title),
+                                maxLines = 1,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                        },
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = extended.topBarBackground,
+                            titleContentColor = extended.textPrimary,
+                            navigationIconContentColor = extended.textPrimary,
+                            actionIconContentColor = extended.textPrimary,
+                        ),
+                        navigationIcon = {
+                            HintIconButton(
                                 s(if (root) R.string.open_navigation else R.string.go_back),
                                 if (root) Icons.Outlined.Menu else Icons.AutoMirrored.Outlined.ArrowBack,
-                            ) { if (root) scope.launch { drawer.open() } else goBack() } },
-                            actions = {
-                                if (route.page == Page.VAULT) HintIconButton(s(R.string.new_entry), Icons.Outlined.Add,
-                                    Modifier.testTag("create-entry-action")) { actions.open(UiRoute(Page.TYPE_PICKER)) }
-                                if (root) HintIconButton(s(R.string.lock_preview), Icons.Outlined.Lock) {
+                            ) { if (root) scope.launch { drawer.open() } else goBack() }
+                        },
+                        actions = {
+                            if (route.page == Page.VAULT) {
+                                HintIconButton(s(R.string.new_entry), Icons.Outlined.Add, Modifier.testTag("create-entry-action")) {
+                                    showTypeChooser = true
+                                }
+                            }
+                            if (root) {
+                                HintIconButton(s(R.string.lock_preview), Icons.Outlined.Lock) {
                                     actions.open(UiRoute(Page.LOCKED))
                                 }
-                            })
-                        Text(s(R.string.preview_notice), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+                            }
+                        }
+                    )
+                },
+                bottomBar = {
+                    if (root) {
+                        NavigationBar(
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            containerColor = extended.bottomNavBackground,
+                        ) {
+                            roots.forEach { page ->
+                                NavigationBarItem(
+                                    selected = route.page == page,
+                                    onClick = { stack.clear(); stack.add(UiRoute(page)) },
+                                    label = { Text(s(page.title)) },
+                                    icon = {
+                                        Icon(when (page) {
+                                            Page.VAULT -> Icons.Outlined.Shield; Page.KEY_LIST -> Icons.Outlined.Key
+                                            Page.TOOLS -> Icons.Outlined.GridView; else -> Icons.Outlined.Settings
+                                        }, null)
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        indicatorColor = extended.chipSelectedBackground,
+                                        selectedIconColor = extended.chipSelectedText,
+                                        selectedTextColor = extended.textPrimary,
+                                        unselectedIconColor = extended.textSecondary,
+                                        unselectedTextColor = extended.textSecondary,
+                                    )
+                                )
+                            }
+                        }
                     }
                 },
-                bottomBar = { if (root) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
-                    roots.forEach { page -> NavigationBarItem(selected = route.page == page,
-                        onClick = { stack.clear(); stack.add(UiRoute(page)) }, label = { Text(s(page.title)) },
-                        icon = { Icon(when (page) {
-                            Page.VAULT -> Icons.Outlined.Shield; Page.KEY_LIST -> Icons.Outlined.Key
-                            Page.TOOLS -> Icons.Outlined.GridView; else -> Icons.Outlined.Settings
-                        }, null) }) }
-                } },
                 floatingActionButton = {
-                    if (route.page == Page.KEY_LIST) ExtendedFloatingActionButton(
-                        onClick = { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) },
-                        icon = { Icon(Icons.Outlined.Add, null) }, text = { Text(s(R.string.create_key)) })
+                    if (route.page == Page.VAULT) {
+                        KryptoFab(onClick = { showTypeChooser = true })
+                    } else if (route.page == Page.KEY_LIST) {
+                        ExtendedFloatingActionButton(
+                            onClick = { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) },
+                            icon = { Icon(Icons.Outlined.Add, null) },
+                            text = { Text(s(R.string.create_key)) },
+                            containerColor = Color(0xFF3B7BFF),
+                            contentColor = Color.White,
+                        )
+                    }
                 },
                 snackbarHost = { SnackbarHost(snackbar) },
             ) { padding ->
@@ -177,6 +230,15 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     }
                 }
             }
+        }
+        if (showTypeChooser) {
+            TypeChooserBottomSheet(
+                onDismissRequest = { showTypeChooser = false },
+                onSelectKind = { kind ->
+                    showTypeChooser = false
+                    actions.open(UiRoute(Page.ENTRY_EDITOR, "new", kind.name))
+                }
+            )
         }
         if (discard) ConfirmDialog(s(R.string.discard_title), s(R.string.discard_message), s(R.string.discard),
             onDismiss = { discard = false }, onConfirm = {
