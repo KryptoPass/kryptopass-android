@@ -60,6 +60,10 @@ Kirigami.ApplicationWindow {
         if (route === "VAULT") component = vaultComponent
         else if (["ENTRY_DETAIL", "ENTRY_EDITOR", "VERSION_DETAIL"].includes(route)) component = entryComponent
         else if (["FOLDERS", "FOLDER_EDITOR", "MOVE_ENTRY", "MOVE_FOLDER", "APPEARANCE", "RECIPIENTS"].includes(route)) component = organizationComponent
+        else if (["KEY_LIST", "KEY_DETAIL", "KEY_OPERATION", "CONTACTS", "CONTACT_LINK", "CONTACT_EDITOR"].includes(route)) component = keyComponent
+        else if (["TOOLS", "PASSWORD_GENERATOR", "IMPORT", "IMPORT_REVIEW", "BACKUP", "RESTORE", "RESTORE_REVIEW", "BROWSER", "BROWSER_PAIRING", "BROWSER_ACCESS", "FILE_PICKER"].includes(route)) component = toolsComponent
+        else if (["SETTINGS", "ABOUT", "SHORTCUTS", "ONLINE", "LOCKED", "ERROR", "EMPTY"].includes(route)) component = settingsComponent
+        else if (["HISTORY", "ACTIVITY", "QR"].includes(route)) component = historyComponent
         pageStack.push(component, { app: appWindow, route: route, reference: reference || "", context: context || "", target: target || null })
     }
     function root(route) {
@@ -94,7 +98,7 @@ Kirigami.ApplicationWindow {
                 Layout.preferredHeight: 64
                 spacing: 4
                 QQC2.ToolButton {
-                    visible: appWindow.pageStack.depth > 1 || (appWindow.pageStack.currentItem?.editing && appWindow.pageStack.currentItem?.route !== "ENTRY_EDITOR")
+                    visible: appWindow.pageStack.depth > 1 || !!(appWindow.pageStack.currentItem?.editing && appWindow.pageStack.currentItem?.route !== "ENTRY_EDITOR")
                     Layout.preferredWidth: 48
                     Layout.leftMargin: 4
                     icon.name: "kp-back"
@@ -105,7 +109,7 @@ Kirigami.ApplicationWindow {
                 }
                 QQC2.Label {
                     Layout.fillWidth: true
-                    Layout.leftMargin: (appWindow.pageStack.depth > 1 || (appWindow.pageStack.currentItem?.editing && appWindow.pageStack.currentItem?.route !== "ENTRY_EDITOR")) ? 0 : 20
+                    Layout.leftMargin: (appWindow.pageStack.depth > 1 || !!(appWindow.pageStack.currentItem?.editing && appWindow.pageStack.currentItem?.route !== "ENTRY_EDITOR")) ? 0 : 20
                     text: appWindow.pageStack.currentItem?.title || appWindow.pageTitle(appWindow.pageStack.currentItem?.route || "VAULT")
                     color: appWindow.uiColors.text
                     font.pixelSize: 22
@@ -228,5 +232,9 @@ Kirigami.ApplicationWindow {
     Component { id: vaultComponent; VaultPage {} }
     Component { id: entryComponent; EntryPage {} }
     Component { id: organizationComponent; OrganizationPage {} }
+    Component { id: keyComponent; KeyPage {} }
+    Component { id: toolsComponent; ToolsPage {} }
+    Component { id: settingsComponent; SettingsPage {} }
+    Component { id: historyComponent; HistoryPage {} }
     Component { id: utilityComponent; UtilityPage {} }
 }

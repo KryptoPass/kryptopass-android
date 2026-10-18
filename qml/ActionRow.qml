@@ -5,18 +5,18 @@ import org.kde.kirigami as Kirigami
 
 Rectangle {
     id: root
-    required property var app
+    property var app: (typeof appWindow !== "undefined") ? appWindow : null
     property string title: ""
     property string subtitle: ""
     property string iconSource: ""
-    property color iconColor: app.uiColors.text
+    property color iconColor: (app && app.uiColors) ? app.uiColors.text : Kirigami.Theme.textColor
     signal clicked()
 
     Layout.fillWidth: true
     implicitHeight: Math.max(56, contentLayout.implicitHeight + 24)
     radius: 14
-    color: mouseArea.pressed ? (app.darkTheme ? "#323236" : "#eeedf3") : app.uiColors.card
-    border.width: app.darkTheme ? 0 : 1
+    color: mouseArea.pressed ? ((app && app.darkTheme) ? "#323236" : "#eeedf3") : ((app && app.uiColors) ? app.uiColors.card : "#ffffff")
+    border.width: (app && app.darkTheme) ? 0 : 1
     border.color: "#e2e1e9"
     Behavior on color { ColorAnimation { duration: 120 } }
 

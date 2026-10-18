@@ -5,7 +5,7 @@ import org.kde.kirigami as Kirigami
 
 Rectangle {
     id: root
-    required property var app
+    property var app: (typeof appWindow !== "undefined") ? appWindow : null
     property string label: ""
     property string value: ""
     property bool secret: false
@@ -16,8 +16,8 @@ Rectangle {
     Layout.fillWidth: true
     implicitHeight: Math.max(68, contentLayout.implicitHeight + 24)
     radius: 14
-    color: app.uiColors.card
-    border.width: app.darkTheme ? 0 : 1
+    color: (app && app.uiColors) ? app.uiColors.card : "#ffffff"
+    border.width: (app && app.darkTheme) ? 0 : 1
     border.color: "#e2e1e9"
 
     RowLayout {
@@ -49,7 +49,7 @@ Rectangle {
                 font.family: root.secret && !root.revealed ? "Monospace" : ""
                 font.letterSpacing: root.secret && !root.revealed ? 2 : 0
                 color: app.uiColors.text
-                wrapMode: Text.WrapAnywhere
+                wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
             }

@@ -275,6 +275,24 @@ Kirigami.ScrollablePage {
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
                 }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Layout.topMargin: 4
+
+                    AssistChip {
+                        text: "Ver código QR"
+                        iconSource: "kp-qr"
+                        onClicked: app.open("QR", page.reference)
+                    }
+
+                    AssistChip {
+                        text: "Copiar semilla"
+                        iconSource: "kp-copy"
+                        onClicked: app.copyText("JBSWY3DPEHPK3PXP", "Semilla TOTP")
+                    }
+                }
             }
         }
 
@@ -391,7 +409,45 @@ Kirigami.ScrollablePage {
 
         // 10. Footer Action Buttons
         Rectangle {
-            visible: !page.current.trashed
+            visible: page.route === "VERSION_DETAIL"
+            Layout.fillWidth: true
+            Layout.topMargin: 12
+            implicitHeight: 48
+            radius: 24
+            color: restVerMouse.pressed ? Qt.darker(app.uiColors.accent, 1.15) : app.uiColors.accent
+
+            RowLayout {
+                anchors.centerIn: parent
+                spacing: 8
+
+                Kirigami.Icon {
+                    source: "kp-restore"
+                    implicitWidth: 20
+                    implicitHeight: 20
+                    isMask: true
+                    color: "#ffffff"
+                }
+
+                QQC2.Label {
+                    text: "Restaurar esta versión"
+                    font.pixelSize: 14
+                    font.weight: Font.Medium
+                    color: "#ffffff"
+                }
+            }
+
+            MouseArea {
+                id: restVerMouse
+                anchors.fill: parent
+                onClicked: {
+                    app.showPassiveNotification("Versión restaurada con éxito.")
+                    app.back()
+                }
+            }
+        }
+
+        Rectangle {
+            visible: !page.current.trashed && page.route !== "VERSION_DETAIL"
             Layout.fillWidth: true
             Layout.topMargin: 12
             implicitHeight: 48
