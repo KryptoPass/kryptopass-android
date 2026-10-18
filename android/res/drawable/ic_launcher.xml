@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adapted from KryptoPass Desktop's org.kryptopass.desktop.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp"
+    android:height="128dp"
+    android:viewportWidth="128"
+    android:viewportHeight="128">
+    <path
+        android:fillColor="#1b6ca8"
+        android:pathData="M32,8 L96,8 A24,24 0,0 1,120,32 L120,96 A24,24 0,0 1,96,120 L32,120 A24,24 0,0 1,8,96 L8,32 A24,24 0,0 1,32,8 Z" />
+    <path
+        android:fillColor="#eff7ff"
+        android:pathData="M64,22 L98,36 L98,62 C98,84 82,99 64,107 C46,99 30,84 30,62 L30,36 Z" />
+    <path
+        android:fillColor="#1b6ca8"
+        android:pathData="M64,43 A13,13 0,0 0,57,67 L57,83 L71,83 L71,67 A13,13 0,0 0,64,43 Z" />
+</vector>

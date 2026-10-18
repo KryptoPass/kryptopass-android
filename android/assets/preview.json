@@ -1,0 +1,1185 @@
+{
+  "entries": [
+    {
+      "id": "mail",
+      "title": "Correo personal",
+      "kind": "LOGIN",
+      "folder": "personal",
+      "favorite": true,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Correo o usuario",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Contraseña",
+          "value": "solo-demostracion",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Sitios web",
+          "value": "https://correo.example.test\nhttps://cuenta.example.test",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Semilla o URI TOTP",
+          "value": "JBSWY3DPEHPK3PXP",
+          "secret": true,
+          "multiline": false
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "kp-google",
+        "image": "kp-google",
+        "favicon": "https://www.google.com/favicon.ico",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "note",
+      "title": "Ideas para este mes",
+      "kind": "NOTE",
+      "folder": "personal",
+      "favorite": true,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Contenido",
+          "value": "# Ideas para este mes\n\nUn lugar para guardar lo importante.\n\n- Preparar el viaje\n- Organizar los documentos\n\n**Recordatorio:** todo aquí es de ejemplo.",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Notas adicionales",
+          "value": "Revisar el viernes.",
+          "secret": false,
+          "multiline": true
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "document-edit",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "card",
+      "title": "Tarjeta de ejemplo",
+      "kind": "CARD",
+      "folder": "finance",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Titular",
+          "value": "ANA EJEMPLO",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Número de tarjeta",
+          "value": "0000 0000 0000 0000",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Mes de vencimiento",
+          "value": "12",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Año de vencimiento",
+          "value": "2030",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "CVV",
+          "value": "000",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "PIN",
+          "value": "0000",
+          "secret": true,
+          "multiline": false
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "wallet-open",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "totp",
+      "title": "Autenticador de ejemplo",
+      "kind": "TOTP",
+      "folder": "work",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Semilla o URI TOTP",
+          "value": "JBSWY3DPEHPK3PXP",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Servicio",
+          "value": "Servicio de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Correo o usuario",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Algoritmo",
+          "value": "SHA-1",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Dígitos",
+          "value": "6",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Periodo en segundos",
+          "value": "30",
+          "secret": false,
+          "multiline": false
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "chronometer",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "identity",
+      "title": "Identidad de Ana",
+      "kind": "IDENTITY",
+      "folder": "personal",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Nombre",
+          "value": "Ana",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Apellidos",
+          "value": "Ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Tipo de documento",
+          "value": "Documento de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Número de documento",
+          "value": "DEMO-0000",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "País o región",
+          "value": "Venezuela",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Fecha de vencimiento",
+          "value": "2030-12-31",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Correo",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Teléfono",
+          "value": "+00 000 0000000",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Dirección",
+          "value": "Dirección de ejemplo",
+          "secret": false,
+          "multiline": true
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "user-identity",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "wifi",
+      "title": "Wi-Fi de casa",
+      "kind": "WIFI",
+      "folder": "personal",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Nombre de la red (SSID)",
+          "value": "Casa de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Seguridad",
+          "value": "WPA / WPA2",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Contraseña",
+          "value": "wifi-de-demostracion",
+          "secret": true,
+          "multiline": false
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "network-wireless",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "license",
+      "title": "Licencia de diseño",
+      "kind": "LICENSE",
+      "folder": "work",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Producto o servicio",
+          "value": "Aplicación de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Clave de licencia",
+          "value": "DEMO-0000-1111-2222",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Titular",
+          "value": "Ana Ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Correo",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Versión",
+          "value": "1.0",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Fecha de compra",
+          "value": "2026-10-01",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Fecha de vencimiento",
+          "value": "2030-10-01",
+          "secret": false,
+          "multiline": false
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "application-certificate",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "ssh",
+      "title": "Servidor de pruebas",
+      "kind": "SSH",
+      "folder": "projects",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Clave privada",
+          "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nEJEMPLO SIN MATERIAL CRIPTOGRÁFICO\n-----END OPENSSH PRIVATE KEY-----",
+          "secret": true,
+          "multiline": true
+        },
+        {
+          "label": "Frase de contraseña",
+          "value": "",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Algoritmo",
+          "value": "Ed25519",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Huella completa",
+          "value": "SHA256:huella-de-demostracion",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Clave pública",
+          "value": "ssh-ed25519 EJEMPLO-SIN-VALOR",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Correo o usuario",
+          "value": "demo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Equipos",
+          "value": "servidor.example.test",
+          "secret": false,
+          "multiline": true
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "utilities-terminal",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "custom",
+      "title": "Datos de proyecto",
+      "kind": "CUSTOM",
+      "folder": "projects",
+      "favorite": false,
+      "trashed": false,
+      "fields": [
+        {
+          "label": "Nombre del campo",
+          "value": "Entorno",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Valor",
+          "value": "Desarrollo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Nombre del campo",
+          "value": "Token de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Valor",
+          "value": "demo_token_sin_valor",
+          "secret": true,
+          "multiline": false
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "view-list-details",
+        "color": "#3daee9"
+      }
+    },
+    {
+      "id": "old",
+      "title": "Nota antigua",
+      "kind": "NOTE",
+      "folder": "personal",
+      "favorite": false,
+      "trashed": true,
+      "fields": [
+        {
+          "label": "Contenido",
+          "value": "# Ideas para este mes\n\nUn lugar para guardar lo importante.\n\n- Preparar el viaje\n- Organizar los documentos\n\n**Recordatorio:** todo aquí es de ejemplo.",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Notas adicionales",
+          "value": "Revisar el viernes.",
+          "secret": false,
+          "multiline": true
+        }
+      ],
+      "notes": "",
+      "recipients": [
+        "ana"
+      ],
+      "relatedEntry": "",
+      "appearance": {
+        "icon": "document-edit",
+        "color": "#3daee9"
+      }
+    }
+  ],
+  "folders": [
+    {
+      "id": "personal",
+      "name": "Personal",
+      "parent": "",
+      "color": "#3daee9"
+    },
+    {
+      "id": "finance",
+      "name": "Finanzas",
+      "parent": "personal",
+      "color": "#27ae60"
+    },
+    {
+      "id": "work",
+      "name": "Trabajo",
+      "parent": "",
+      "color": "#9b59b6"
+    },
+    {
+      "id": "projects",
+      "name": "Proyectos",
+      "parent": "work",
+      "color": "#f67400"
+    }
+  ],
+  "keys": [
+    {
+      "id": "ana",
+      "name": "Ana Martínez",
+      "email": "ana@example.test",
+      "privateKey": true,
+      "fingerprint": "A10B 2C30 D4E5 F607 8910 ABCD 1122 3344 5566 7788"
+    },
+    {
+      "id": "work",
+      "name": "Equipo de trabajo",
+      "email": "equipo@example.test",
+      "privateKey": false,
+      "fingerprint": "B20C 3D40 E5F6 A708 9120 BCDE 2233 4455 6677 8899"
+    },
+    {
+      "id": "recovery",
+      "name": "Clave de recuperación",
+      "email": "respaldo@example.test",
+      "privateKey": true,
+      "fingerprint": "C30D 4E50 F6A7 B809 1230 CDEF 3344 5566 7788 9900"
+    }
+  ],
+  "kinds": [
+    {
+      "id": "LOGIN",
+      "title": "Inicio de sesión",
+      "icon": "user-identity",
+      "fields": [
+        {
+          "label": "Correo o usuario",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Contraseña",
+          "value": "solo-demostracion",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Sitios web",
+          "value": "https://correo.example.test\nhttps://cuenta.example.test",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Semilla o URI TOTP",
+          "value": "JBSWY3DPEHPK3PXP",
+          "secret": true,
+          "multiline": false
+        }
+      ]
+    },
+    {
+      "id": "NOTE",
+      "title": "Nota segura",
+      "icon": "document-edit",
+      "fields": [
+        {
+          "label": "Contenido",
+          "value": "# Ideas para este mes\n\nUn lugar para guardar lo importante.\n\n- Preparar el viaje\n- Organizar los documentos\n\n**Recordatorio:** todo aquí es de ejemplo.",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Notas adicionales",
+          "value": "Revisar el viernes.",
+          "secret": false,
+          "multiline": true
+        }
+      ]
+    },
+    {
+      "id": "CUSTOM",
+      "title": "Secreto personalizado",
+      "icon": "view-list-details",
+      "fields": [
+        {
+          "label": "Nombre del campo",
+          "value": "Entorno",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Valor",
+          "value": "Desarrollo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Nombre del campo",
+          "value": "Token de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Valor",
+          "value": "demo_token_sin_valor",
+          "secret": true,
+          "multiline": false
+        }
+      ]
+    },
+    {
+      "id": "CARD",
+      "title": "Tarjeta de pago",
+      "icon": "wallet-open",
+      "fields": [
+        {
+          "label": "Titular",
+          "value": "ANA EJEMPLO",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Número de tarjeta",
+          "value": "0000 0000 0000 0000",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Mes de vencimiento",
+          "value": "12",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Año de vencimiento",
+          "value": "2030",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "CVV",
+          "value": "000",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "PIN",
+          "value": "0000",
+          "secret": true,
+          "multiline": false
+        }
+      ]
+    },
+    {
+      "id": "TOTP",
+      "title": "Autenticador TOTP",
+      "icon": "chronometer",
+      "fields": [
+        {
+          "label": "Semilla o URI TOTP",
+          "value": "JBSWY3DPEHPK3PXP",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Servicio",
+          "value": "Servicio de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Correo o usuario",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Algoritmo",
+          "value": "SHA-1",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Dígitos",
+          "value": "6",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Periodo en segundos",
+          "value": "30",
+          "secret": false,
+          "multiline": false
+        }
+      ]
+    },
+    {
+      "id": "IDENTITY",
+      "title": "Identidad",
+      "icon": "user-identity",
+      "fields": [
+        {
+          "label": "Nombre",
+          "value": "Ana",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Apellidos",
+          "value": "Ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Tipo de documento",
+          "value": "Documento de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Número de documento",
+          "value": "DEMO-0000",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "País o región",
+          "value": "Venezuela",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Fecha de vencimiento",
+          "value": "2030-12-31",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Correo",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Teléfono",
+          "value": "+00 000 0000000",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Dirección",
+          "value": "Dirección de ejemplo",
+          "secret": false,
+          "multiline": true
+        }
+      ]
+    },
+    {
+      "id": "WIFI",
+      "title": "Red Wi-Fi",
+      "icon": "network-wireless",
+      "fields": [
+        {
+          "label": "Nombre de la red (SSID)",
+          "value": "Casa de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Seguridad",
+          "value": "WPA / WPA2",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Contraseña",
+          "value": "wifi-de-demostracion",
+          "secret": true,
+          "multiline": false
+        }
+      ]
+    },
+    {
+      "id": "LICENSE",
+      "title": "Licencia de software",
+      "icon": "application-certificate",
+      "fields": [
+        {
+          "label": "Producto o servicio",
+          "value": "Aplicación de ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Clave de licencia",
+          "value": "DEMO-0000-1111-2222",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Titular",
+          "value": "Ana Ejemplo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Correo",
+          "value": "ana@example.test",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Versión",
+          "value": "1.0",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Fecha de compra",
+          "value": "2026-10-01",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Fecha de vencimiento",
+          "value": "2030-10-01",
+          "secret": false,
+          "multiline": false
+        }
+      ]
+    },
+    {
+      "id": "SSH",
+      "title": "Clave SSH",
+      "icon": "utilities-terminal",
+      "fields": [
+        {
+          "label": "Clave privada",
+          "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nEJEMPLO SIN MATERIAL CRIPTOGRÁFICO\n-----END OPENSSH PRIVATE KEY-----",
+          "secret": true,
+          "multiline": true
+        },
+        {
+          "label": "Frase de contraseña",
+          "value": "",
+          "secret": true,
+          "multiline": false
+        },
+        {
+          "label": "Algoritmo",
+          "value": "Ed25519",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Huella completa",
+          "value": "SHA256:huella-de-demostracion",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Clave pública",
+          "value": "ssh-ed25519 EJEMPLO-SIN-VALOR",
+          "secret": false,
+          "multiline": true
+        },
+        {
+          "label": "Correo o usuario",
+          "value": "demo",
+          "secret": false,
+          "multiline": false
+        },
+        {
+          "label": "Equipos",
+          "value": "servidor.example.test",
+          "secret": false,
+          "multiline": true
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "id": "VAULT",
+      "title": "Bóveda",
+      "destructive": false
+    },
+    {
+      "id": "ENTRY_DETAIL",
+      "title": "Detalle del elemento",
+      "destructive": false
+    },
+    {
+      "id": "ENTRY_EDITOR",
+      "title": "Editar elemento",
+      "destructive": false
+    },
+    {
+      "id": "TYPE_PICKER",
+      "title": "Nuevo elemento",
+      "destructive": false
+    },
+    {
+      "id": "FOLDERS",
+      "title": "Carpetas",
+      "destructive": false
+    },
+    {
+      "id": "FOLDER_EDITOR",
+      "title": "Editar carpeta",
+      "destructive": false
+    },
+    {
+      "id": "MOVE_ENTRY",
+      "title": "Elegir elemento o carpeta",
+      "destructive": false
+    },
+    {
+      "id": "MOVE_FOLDER",
+      "title": "Mover carpeta",
+      "destructive": false
+    },
+    {
+      "id": "RECIPIENTS",
+      "title": "Quién tiene acceso",
+      "destructive": false
+    },
+    {
+      "id": "APPEARANCE",
+      "title": "Apariencia",
+      "destructive": false
+    },
+    {
+      "id": "PASSWORD_GENERATOR",
+      "title": "Generar contraseña",
+      "destructive": false
+    },
+    {
+      "id": "KEY_LIST",
+      "title": "Claves",
+      "destructive": false
+    },
+    {
+      "id": "KEY_DETAIL",
+      "title": "Detalle de la clave",
+      "destructive": false
+    },
+    {
+      "id": "KEY_OPERATION",
+      "title": "Gestionar clave",
+      "destructive": false
+    },
+    {
+      "id": "CONTACTS",
+      "title": "Contactos",
+      "destructive": false
+    },
+    {
+      "id": "CONTACT_EDITOR",
+      "title": "Editar contacto",
+      "destructive": false
+    },
+    {
+      "id": "CONTACT_LINK",
+      "title": "Vincular contacto",
+      "destructive": false
+    },
+    {
+      "id": "IMPORT",
+      "title": "Importar desde Proton Pass",
+      "destructive": false
+    },
+    {
+      "id": "IMPORT_REVIEW",
+      "title": "Revisar importación",
+      "destructive": false
+    },
+    {
+      "id": "BACKUP",
+      "title": "Crear copia de seguridad",
+      "destructive": false
+    },
+    {
+      "id": "RESTORE",
+      "title": "Restaurar copia de seguridad",
+      "destructive": false
+    },
+    {
+      "id": "RESTORE_REVIEW",
+      "title": "Revisar restauración",
+      "destructive": false
+    },
+    {
+      "id": "BROWSER",
+      "title": "Navegador",
+      "destructive": false
+    },
+    {
+      "id": "BROWSER_PAIRING",
+      "title": "Conectar navegador",
+      "destructive": false
+    },
+    {
+      "id": "BROWSER_ACCESS",
+      "title": "Solicitud de relleno",
+      "destructive": false
+    },
+    {
+      "id": "HISTORY",
+      "title": "Versiones anteriores",
+      "destructive": false
+    },
+    {
+      "id": "VERSION_DETAIL",
+      "title": "Versión anterior",
+      "destructive": false
+    },
+    {
+      "id": "ACTIVITY",
+      "title": "Actividad",
+      "destructive": false
+    },
+    {
+      "id": "QR",
+      "title": "Código QR",
+      "destructive": false
+    },
+    {
+      "id": "FILE_PICKER",
+      "title": "Elegir archivo de ejemplo",
+      "destructive": false
+    },
+    {
+      "id": "ONLINE",
+      "title": "Servicios online",
+      "destructive": false
+    },
+    {
+      "id": "TOOLS",
+      "title": "Herramientas",
+      "destructive": false
+    },
+    {
+      "id": "SETTINGS",
+      "title": "Ajustes",
+      "destructive": false
+    },
+    {
+      "id": "SHORTCUTS",
+      "title": "Atajos de teclado",
+      "destructive": false
+    },
+    {
+      "id": "ABOUT",
+      "title": "Acerca de KryptoPass",
+      "destructive": false
+    },
+    {
+      "id": "LOCKED",
+      "title": "Pantalla de bloqueo",
+      "destructive": false
+    },
+    {
+      "id": "ERROR",
+      "title": "No se pudo cargar",
+      "destructive": false
+    },
+    {
+      "id": "EMPTY",
+      "title": "Todavía no hay elementos",
+      "destructive": false
+    }
+  ],
+  "keyActions": [
+    {
+      "id": "CREATE",
+      "title": "Crear clave OpenPGP",
+      "destructive": false
+    },
+    {
+      "id": "IMPORT",
+      "title": "Importar clave OpenPGP",
+      "destructive": false
+    },
+    {
+      "id": "EXPORT_PUBLIC",
+      "title": "Exportar clave pública",
+      "destructive": false
+    },
+    {
+      "id": "COPY_PUBLIC",
+      "title": "Copiar clave pública",
+      "destructive": false
+    },
+    {
+      "id": "BACKUP_PRIVATE",
+      "title": "Respaldar clave privada",
+      "destructive": false
+    },
+    {
+      "id": "PASSPHRASE",
+      "title": "Cambiar frase de contraseña",
+      "destructive": false
+    },
+    {
+      "id": "EXPIRY",
+      "title": "Cambiar caducidad",
+      "destructive": false
+    },
+    {
+      "id": "ADD_IDENTITY",
+      "title": "Añadir identidad",
+      "destructive": false
+    },
+    {
+      "id": "PRIMARY_IDENTITY",
+      "title": "Usar como identidad principal",
+      "destructive": false
+    },
+    {
+      "id": "REVOKE_IDENTITY",
+      "title": "Revocar identidad",
+      "destructive": true
+    },
+    {
+      "id": "ADD_SUBKEY",
+      "title": "Añadir subclave",
+      "destructive": false
+    },
+    {
+      "id": "REVOKE_SUBKEY",
+      "title": "Revocar subclave",
+      "destructive": true
+    },
+    {
+      "id": "REVOCATION_CERTIFICATE",
+      "title": "Certificado de revocación",
+      "destructive": false
+    },
+    {
+      "id": "REVOKE_KEY",
+      "title": "Revocar clave",
+      "destructive": true
+    },
+    {
+      "id": "CERTIFY",
+      "title": "Certificar identidad",
+      "destructive": false
+    },
+    {
+      "id": "FETCH",
+      "title": "Obtener o actualizar clave",
+      "destructive": false
+    },
+    {
+      "id": "DELETE",
+      "title": "Eliminar material local",
+      "destructive": true
+    }
+  ],
+  "settings": {
+    "theme": 0,
+    "clipboard": 30
+  },
+  "selectedKeys": [
+    "ana"
+  ],
+  "selectedFile": ""
+}

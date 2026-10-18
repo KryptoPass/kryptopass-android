@@ -1,0 +1,3 @@
+module KryptoPass
+import QtQuick.Controls.Material auto
+Button 2.0 Button.qml
