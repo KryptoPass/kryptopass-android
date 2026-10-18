@@ -10,6 +10,7 @@ qt_add_qml_module(kryptopass-mobile URI org.kryptopass.mobile VERSION 1.0
     QML_FILES qml/Main.qml qml/VaultPage.qml qml/EntryPage.qml
               qml/OrganizationPage.qml qml/UtilityPage.qml
               qml/KeyPage.qml qml/ToolsPage.qml qml/SettingsPage.qml qml/HistoryPage.qml
+              qml/TypeChooserSheet.qml
               qml/FieldEditor.qml qml/ActionLink.qml qml/AppCard.qml
               qml/KindBadge.qml qml/FilterChip.qml qml/EntryCard.qml
               qml/ValueCard.qml qml/ActionRow.qml qml/AssistChip.qml

@@ -17,6 +17,11 @@ int main(int argc, char *argv[]) {
     app.setApplicationName("KryptoPass");
     app.setOrganizationDomain("kryptopass.org");
     AndroidBackend backend;
+    if (qgetenv("KRYPTOPASS_THEME") == "light") {
+        QVariantMap s; s["theme"] = 1; backend.command("settings", s);
+    } else if (qgetenv("KRYPTOPASS_THEME") == "dark") {
+        QVariantMap s; s["theme"] = 2; backend.command("settings", s);
+    }
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("Backend", &backend);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
@@ -32,9 +37,12 @@ int main(int argc, char *argv[]) {
             if (!route.isEmpty()) {
                 QMetaObject::invokeMethod(window, "open", Q_ARG(QVariant, route), Q_ARG(QVariant, ref), Q_ARG(QVariant, ctx), Q_ARG(QVariant, QVariant()));
             }
-            for (int i = 0; i < 20; ++i) {
+            if (qgetenv("KRYPTOPASS_ACTION") == "chooseType") {
+                QMetaObject::invokeMethod(window, "chooseType", Q_ARG(QVariant, QVariant()));
+            }
+            for (int i = 0; i < 35; ++i) {
                 QCoreApplication::processEvents();
-                QThread::msleep(25);
+                QThread::msleep(30);
             }
             QImage img = window->grabWindow();
             img.save(QString::fromUtf8(qgetenv("KRYPTOPASS_SCREENSHOT")));

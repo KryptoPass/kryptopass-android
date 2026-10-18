@@ -138,4 +138,43 @@ Kirigami.ScrollablePage {
             }
         }
     }
+
+    // Material 3 Floating Action Button (FAB)
+    Rectangle {
+        id: fab
+        z: 99
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 20
+        anchors.bottomMargin: 20
+        implicitWidth: 58
+        implicitHeight: 58
+        radius: 18
+        color: fabMouse.pressed ? Qt.darker(app.uiColors.accent, 1.15) : app.uiColors.accent
+        Behavior on color { ColorAnimation { duration: 100 } }
+
+        Rectangle {
+            z: -1
+            anchors.fill: parent
+            anchors.topMargin: 4
+            radius: 18
+            color: "#40000000"
+            visible: !fabMouse.pressed
+        }
+
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            source: "kp-add"
+            implicitWidth: 28
+            implicitHeight: 28
+            isMask: true
+            color: "#ffffff"
+        }
+
+        MouseArea {
+            id: fabMouse
+            anchors.fill: parent
+            onClicked: app.chooseType(page)
+        }
+    }
 }

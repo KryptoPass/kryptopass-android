@@ -81,7 +81,7 @@ Kirigami.ApplicationWindow {
         if (pageStack.currentItem?.dirty) { pendingRoot = ""; discard.open() }
         else if (pageStack.depth > 1) pageStack.pop()
     }
-    function chooseType(target) { typeSheet.target = target || null; typeSheet.open() }
+    function chooseType(target) { typeChooser.target = target || null; typeChooser.open() }
     function confirmAction(text, callback) { confirmDialog.title = text; confirmDialog.callback = callback; confirmDialog.open() }
     Component.onCompleted: open("VAULT")
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
@@ -180,22 +180,9 @@ Kirigami.ApplicationWindow {
             }
         }
     }
-    Kirigami.OverlaySheet {
-        id: typeSheet
-        property var target: null
-        title: "Nuevo elemento"
-        parent: appWindow.overlay
-        contentItem: ColumnLayout {
-            Repeater {
-                model: appWindow.store.kinds || []
-                delegate: FormCard.FormButtonDelegate {
-                    required property var modelData
-                    text: modelData.title
-                    icon.name: modelData.icon
-                    onClicked: { typeSheet.close(); appWindow.open("ENTRY_EDITOR", "new", modelData.id, typeSheet.target) }
-                }
-            }
-        }
+    TypeChooserSheet {
+        id: typeChooser
+        app: appWindow
     }
     Kirigami.PromptDialog {
         id: discard
