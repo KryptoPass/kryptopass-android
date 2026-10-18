@@ -1,12 +1,19 @@
 package org.kryptopass.pairinglab
 
+import com.squareup.wire.Message
+import com.stonygrey.torann.Transport
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
+import okio.ByteString
 import org.kryptopass.core.protocol.Channel
+import org.kryptopass.core.protocol.DecodedMessage
 import org.kryptopass.core.protocol.PairingInvitation
 import org.kryptopass.core.protocol.PairingMode
+import org.kryptopass.core.protocol.ProtocolException
 import org.kryptopass.core.protocol.ProtocolLimits
 import org.kryptopass.core.protocol.SessionCodec
 import org.kryptopass.core.protocol.SasEmoji
+import org.kryptopass.protocol.v1.MessageType
 
 /** A blocking, injectable carrier of already-framed protocol messages. */
 interface PairingLabTransport : AutoCloseable {
@@ -161,6 +168,9 @@ class LabPublicIdentity(
     fun signingPublicKey(): ByteArray = signingKeyBytes.copyOf()
     fun staticPublicKey(): ByteArray = staticKeyBytes.copyOf()
 
+    /** Revalidates the signing and Noise keys before they are used as a trust binding. */
+    fun validate() = IdentityCrypto.validatePublicIdentity(this)
+
     internal fun equalsKeys(other: LabPublicIdentity): Boolean =
         deviceIdBytes.contentEquals(other.deviceIdBytes) &&
             signingKeyBytes.contentEquals(other.signingKeyBytes) &&
@@ -303,41 +313,173 @@ class EstablishedSession internal constructor(
     val mode: PairingMode,
     sas: List<SasEmoji>?,
     private val transport: PairingLabTransport,
-    private val noise: AutoCloseable,
-    @Suppress("unused") private val codec: SessionCodec,
+    private val noise: Transport,
+    private val codec: SessionCodec,
+    localDeviceId: ByteArray,
 ) : AutoCloseable {
     private val sasItems = sas?.toList()
-    @Volatile
-    private var closed = false
+    private val localDeviceIdBytes = localDeviceId.copyOf()
+    private val cryptoLock = Any()
+    private val sendLock = Any()
+    private val closed = AtomicBoolean(false)
 
     /** SAS shown during pairing; null for reconnect. */
     val sas: List<SasEmoji>?
         get() = sasItems?.toList()
 
     val isClosed: Boolean
-        get() = closed
+        get() = closed.get()
 
-    override fun close() {
-        if (!closed) {
-            synchronized(this) {
-                if (!closed) {
+    /** Returns a defensive copy of the authenticated local device id. */
+    fun localDeviceId(): ByteArray = synchronized(cryptoLock) {
+        ensureOpen()
+        localDeviceIdBytes.copyOf()
+    }
+
+    /** Encodes and sends one authenticated control message using the pairing session counters. */
+    fun sendMessage(
+        type: MessageType,
+        payload: Message<*, *>,
+        timeoutMillis: Long = DEFAULT_SESSION_IO_TIMEOUT_MILLIS,
+    ) {
+        if (timeoutMillis !in 1..PairingLabClient.MAX_TIMEOUT_MILLIS) {
+            throw PairingLabException(PairingLabErrorCode.INVALID_INPUT)
+        }
+        try {
+            synchronized(sendLock) {
+                val ciphertext = synchronized(cryptoLock) {
+                    ensureOpen()
+                    val plaintext = try {
+                        codec.encode(type, payload)
+                    } catch (_: ProtocolException) {
+                        throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                    }
                     try {
-                        try {
-                            noise.close()
-                        } finally {
-                            transport.close()
+                        if (plaintext.size > PairingLabClient.MAX_NOISE_PLAINTEXT_SIZE) {
+                            throw PairingLabException(PairingLabErrorCode.PROTOCOL)
                         }
+                        noise.writeMessage(plaintext)
+                    } catch (error: PairingLabException) {
+                        throw error
                     } catch (_: Exception) {
-                        // Closing is best-effort and must not change a completed trust decision.
+                        throw PairingLabException(PairingLabErrorCode.CRYPTO)
                     } finally {
-                        closed = true
+                        plaintext.fill(0)
                     }
                 }
+                try {
+                    if (ciphertext.isEmpty() || ciphertext.size > PairingLabClient.MAX_NOISE_CIPHERTEXT_SIZE) {
+                        throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                    }
+                    ensureOpen()
+                    transport.send(SessionCodec.channelForType(type), ciphertext, timeoutMillis)
+                } catch (error: PairingLabException) {
+                    throw error
+                } catch (error: PairingLabTransportException) {
+                    throw error
+                } catch (_: Exception) {
+                    throw PairingLabException(PairingLabErrorCode.TRANSPORT)
+                } finally {
+                    ciphertext.fill(0)
+                }
             }
+        } catch (error: Exception) {
+            finishClose(cancelCarrier = true)
+            throw error
         }
     }
 
+    /** Receives one authenticated protocol message, or null when the bounded wait expires. */
+    fun receiveMessage(timeoutMillis: Long): DecodedMessage? {
+        if (timeoutMillis !in 0..PairingLabClient.MAX_TIMEOUT_MILLIS) {
+            throw PairingLabException(PairingLabErrorCode.INVALID_INPUT)
+        }
+        return try {
+            ensureOpen()
+            val frame = try {
+                transport.receive(timeoutMillis)
+            } catch (error: PairingLabTransportException) {
+                throw error
+            } catch (_: Exception) {
+                throw PairingLabException(PairingLabErrorCode.TRANSPORT)
+            } ?: return null
+            try {
+                if (frame.byteSize !in 16..PairingLabClient.MAX_NOISE_CIPHERTEXT_SIZE) {
+                    throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                }
+                val ciphertext = frame.copyData()
+                try {
+                    synchronized(cryptoLock) {
+                        ensureOpen()
+                        val plaintext = try {
+                            noise.readMessage(ciphertext)
+                        } catch (_: Exception) {
+                            throw PairingLabException(PairingLabErrorCode.CRYPTO)
+                        }
+                        try {
+                            if (plaintext.size > PairingLabClient.MAX_NOISE_PLAINTEXT_SIZE) {
+                                throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                            }
+                            try {
+                                codec.decode(plaintext, frame.channel)
+                            } catch (_: ProtocolException) {
+                                throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                            }
+                        } finally {
+                            plaintext.fill(0)
+                        }
+                    }
+                } finally {
+                    ciphertext.fill(0)
+                }
+            } finally {
+                frame.close()
+            }
+        } catch (error: Exception) {
+            finishClose(cancelCarrier = true)
+            throw error
+        }
+    }
+
+    override fun close() {
+        finishClose(cancelCarrier = false)
+    }
+
+    private fun finishClose(cancelCarrier: Boolean) {
+        if (!closed.compareAndSet(false, true)) return
+        if (cancelCarrier) {
+            try {
+                // Poisoned sessions cancel the carrier before local cryptographic cleanup.
+                transport.cancel()
+            } catch (_: Exception) {
+                // Continue best-effort cleanup.
+            }
+        }
+        synchronized(cryptoLock) {
+            localDeviceIdBytes.fill(0)
+            try {
+                noise.close()
+            } catch (_: Exception) {
+                // Closing cannot change a completed trust decision.
+            }
+        }
+        try {
+            // Normal close lets the carrier flush a queued authenticated close frame before teardown.
+            transport.close()
+        } catch (_: Exception) {
+            // Continue best-effort cleanup.
+        }
+    }
+
+    private fun ensureOpen() {
+        if (closed.get()) throw PairingLabException(PairingLabErrorCode.CLOSED)
+    }
+
     override fun toString(): String = "EstablishedSession(mode=$mode, peer=$peer, closed=$closed)"
+
+    companion object {
+        const val DEFAULT_SESSION_IO_TIMEOUT_MILLIS: Long = 3_000
+    }
 }
 
 /** Synchronous, bounded pairing API intended to run on a worker thread. */

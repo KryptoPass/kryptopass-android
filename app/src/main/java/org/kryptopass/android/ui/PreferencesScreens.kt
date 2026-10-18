@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.unit.dp
 import org.kryptopass.android.BuildConfig
 import org.kryptopass.android.R
+import org.kryptopass.android.security.ClipboardCleanupPreferences
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 
@@ -26,7 +27,9 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
     val androidContext = LocalContext.current
     val extended = LocalKryptoColors.current
     var biometricEnabled by remember { mutableStateOf(true) }
-    var clipboardIndex by remember { mutableIntStateOf(1) } // 30s
+    var clipboardSeconds by remember {
+        mutableIntStateOf(ClipboardCleanupPreferences.getSeconds(androidContext))
+    }
 
     PageBody {
         when (route.page) {
@@ -62,16 +65,34 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                             checked = biometricEnabled,
                             onChecked = { biometricEnabled = it },
                         )
-                        Text("Limpieza automática del portapapeles", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = extended.textPrimary)
+                        Text(
+                            text = s(R.string.clipboard_cleanup),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = extended.textPrimary,
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(15 to "15s", 30 to "30s", 60 to "60s", 0 to "Nunca").forEach { (seconds, title) ->
+                            ClipboardCleanupPreferences.allowedSeconds.forEach { seconds ->
+                                val title = if (seconds == ClipboardCleanupPreferences.NEVER) {
+                                    s(R.string.clipboard_cleanup_never)
+                                } else {
+                                    s(R.string.clipboard_cleanup_seconds, seconds)
+                                }
                                 KryptoFilterChip(
-                                    selected = clipboardIndex == seconds,
-                                    onClick = { clipboardIndex = seconds },
+                                    selected = clipboardSeconds == seconds,
+                                    onClick = {
+                                        clipboardSeconds = seconds
+                                        ClipboardCleanupPreferences.setSeconds(androidContext, seconds)
+                                    },
                                     label = title,
                                 )
                             }
                         }
+                        Text(
+                            text = s(R.string.clipboard_cleanup_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.textSecondary,
+                        )
                     }
                 }
 
@@ -82,13 +103,16 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 ActionRow("Servicios online", Icons.Outlined.Language, "Servidores de claves y consultas externas") { actions.open(UiRoute(Page.ONLINE)) }
                 ActionRow("Acerca de KryptoPass", Icons.Outlined.Info, "Versión, licencias y créditos") { actions.open(UiRoute(Page.ABOUT)) }
 
-                // Section 4: Estados de prueba
+                // Section 4: Dispositivos y sincronización
+                SectionTitle("Dispositivos y sincronización")
+                ActionRow("Dispositivos vinculados", Icons.Outlined.Devices, "Equipos autorizados y estado de conexión") { actions.open(UiRoute(Page.DEVICES)) }
                 if (BuildConfig.DEBUG) {
-                    SectionTitle("Dispositivos")
-                    ActionRow("Emparejar con Desktop", Icons.Outlined.Devices, "Prueba de Noise y siete emojis con el emulador") {
+                    ActionRow("Laboratorio de pairing", Icons.Outlined.Science, "Prueba de Noise y siete emojis con Desktop") {
                         androidContext.startActivity(Intent().setClassName(androidContext, "org.kryptopass.android.pairing.PairingLabActivity"))
                     }
                 }
+
+                // Section 5: Estados de prueba
                 SectionTitle("Estados de prueba")
                 ActionRow("Pantalla de bloqueo", Icons.Outlined.Lock, "Demostración del estado bloqueado") { actions.open(UiRoute(Page.LOCKED)) }
                 ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión", iconTint = Color(0xFFEF4444)) { actions.open(UiRoute(Page.ERROR)) }

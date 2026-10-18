@@ -2,8 +2,11 @@
 
 package org.kryptopass.android.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -13,127 +16,263 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource as s
+import androidx.compose.ui.res.pluralStringResource as quantityStringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
 
+private enum class KeyFilter { ALL, PRIVATE, PUBLIC }
+
 @Composable
 fun KeyListScreen(actions: UiActions) {
-    val extended = LocalKryptoColors.current
     var search by remember { mutableStateOf("") }
-    var privateOnly by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(KeyFilter.ALL) }
 
-    PageBody {
-        Text("Tus claves de cifrado, firma digital y contactos de confianza.", style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
-        SearchField(search, placeholder = "Buscar por nombre, correo o huella...") { search = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KryptoFilterChip(!privateOnly, { privateOnly = false }, "Todas")
-            KryptoFilterChip(privateOnly, { privateOnly = true }, "Con clave privada")
-            KryptoFilterChip(false, actions.preview, "Refrescar", Icons.Outlined.Refresh)
+    val keys = previewKeys.filter { key ->
+        val matchesFilter = when (filter) {
+            KeyFilter.ALL -> true
+            KeyFilter.PRIVATE -> key.privateKey
+            KeyFilter.PUBLIC -> !key.privateKey
         }
-        val keys = previewKeys.filter { (!privateOnly || it.privateKey) && (it.name.contains(search, true) || it.email.contains(search, true) || it.fingerprint.contains(search, true)) }
-        if (keys.isEmpty()) EmptyPanel(s(R.string.no_matches), s(R.string.key_search_hint), s(R.string.clear_search)) { search = ""; privateOnly = false }
-        keys.forEach { key ->
-            KryptoCard(onClick = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(46.dp),
-                            shape = CircleShape,
-                            color = if (key.privateKey) Color(0xFF3B82F6).copy(alpha = 0.16f) else Color(0xFF64748B).copy(alpha = 0.16f),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    if (key.privateKey) Icons.Outlined.Key else Icons.Outlined.Shield,
-                                    contentDescription = null,
-                                    tint = if (key.privateKey) Color(0xFF3B82F6) else (if (extended.isDark) Color(0xFF94A3B8) else Color(0xFF64748B)),
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(key.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = extended.textPrimary)
-                            Text(key.email, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
-                        }
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = extended.textSecondary, modifier = Modifier.size(18.dp))
-                    }
-                    val isDark = extended.isDark
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDark) Color(0xFF141416) else Color(0xFFF4F3F8),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = key.fingerprint,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = extended.textSecondary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (key.privateKey) {
-                                if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFDCE2F9)
-                            } else {
-                                if (isDark) Color(0xFF334155).copy(alpha = 0.4f) else Color(0xFFE2E8F0)
-                            },
-                        ) {
-                            Text(
-                                s(if (key.privateKey) R.string.private_available else R.string.public_only),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (key.privateKey) {
-                                    if (isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A)
-                                } else {
-                                    if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
-                                },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else Color(0xFFD1FADF),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Check,
-                                    null,
-                                    tint = if (isDark) Color(0xFF6EE7B7) else Color(0xFF027A48),
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    s(R.string.valid_key),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF027A48),
-                                )
-                            }
-                        }
-                    }
+        matchesFilter && (
+            key.name.contains(search, true) ||
+                key.email.contains(search, true) ||
+                key.fingerprint.contains(search, true)
+            )
+    }
+    val ownKeys = keys.filter { it.isOwn }
+    val contactKeys = keys.filterNot { it.isOwn }
+    val keysCount = quantityStringResource(R.plurals.keys_count, keys.size, keys.size)
+    val ownCount = quantityStringResource(R.plurals.own_keys_count, ownKeys.size, ownKeys.size)
+    val contactCount = quantityStringResource(R.plurals.contact_keys_count, contactKeys.size, contactKeys.size)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            SearchHeaderSection(
+                title = s(R.string.keyring_title),
+                subtitle = "$keysCount · $ownCount · $contactCount",
+                search = search,
+                onSearchChange = { search = it },
+                searchPlaceholder = s(R.string.keys_search_hint),
+            ) {
+                KryptoFilterChip(
+                    selected = filter == KeyFilter.ALL,
+                    onClick = { filter = KeyFilter.ALL },
+                    label = s(R.string.all_keys),
+                )
+                KryptoFilterChip(
+                    selected = filter == KeyFilter.PRIVATE,
+                    onClick = { filter = KeyFilter.PRIVATE },
+                    label = s(R.string.private_keys_filter),
+                )
+                KryptoFilterChip(
+                    selected = filter == KeyFilter.PUBLIC,
+                    onClick = { filter = KeyFilter.PUBLIC },
+                    label = s(R.string.public_keys_filter),
+                )
+            }
+        }
+        if (keys.isEmpty()) {
+            item {
+                EmptyPanel(
+                    s(R.string.no_matches),
+                    s(R.string.key_search_hint),
+                    s(R.string.clear_search),
+                ) {
+                    search = ""
+                    filter = KeyFilter.ALL
                 }
             }
         }
-        SectionTitle(s(R.string.manage))
-        ActionRow("Crear clave OpenPGP", Icons.Outlined.Add, "Genera un nuevo par de claves privada y pública") { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) }
-        ActionRow(s(R.string.import_key), Icons.Outlined.FileDownload, "Importa claves desde un archivo o portapapeles") { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.IMPORT.name)) }
-        ActionRow(s(R.string.fetch_key), Icons.Outlined.CloudDownload, "Busca claves en servidores de claves públicos") { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.FETCH.name)) }
-        ActionRow(s(R.string.online_services), Icons.Outlined.Language, "Configurar servidores de claves y verificación") { actions.open(UiRoute(Page.ONLINE)) }
-        Spacer(Modifier.height(88.dp))
+        if (ownKeys.isNotEmpty()) {
+            item { SectionTitle(s(R.string.my_keys)) }
+            items(ownKeys, key = { it.id }) { key -> KeyCard(key, actions) }
+        }
+        if (contactKeys.isNotEmpty()) {
+            item { SectionTitle(s(R.string.contacts)) }
+            items(contactKeys, key = { it.id }) { key -> KeyCard(key, actions) }
+        }
+        item { SectionTitle(s(R.string.manage)) }
+        item {
+            ActionRow(
+                s(R.string.import_key),
+                Icons.Outlined.FileDownload,
+                "Importa claves desde un archivo o portapapeles",
+            ) { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.IMPORT.name)) }
+        }
+        item {
+            ActionRow(
+                s(R.string.fetch_key),
+                Icons.Outlined.CloudDownload,
+                "Busca claves en servidores de claves públicos",
+            ) { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.FETCH.name)) }
+        }
+        item {
+            ActionRow(
+                s(R.string.online_services),
+                Icons.Outlined.Language,
+                "Configurar servidores de claves y verificación",
+            ) { actions.open(UiRoute(Page.ONLINE)) }
+        }
     }
 }
+
+@Composable
+private fun KeyCard(key: PreviewKey, actions: UiActions) {
+    val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
+    val context = LocalContext.current
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    val fingerprintLabel = s(R.string.fingerprint)
+    val copyLabel = s(R.string.copy_fingerprint)
+    val copiedMessage = s(R.string.fingerprint_copied)
+    val expiry = key.expiry ?: s(R.string.no_expiry)
+    val keyId = shortKeyId(key.fingerprint)
+
+    KryptoCard(onClick = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier.size(46.dp),
+                    shape = CircleShape,
+                    color = if (key.privateKey) {
+                        Color(0xFF3B82F6).copy(alpha = 0.16f)
+                    } else {
+                        Color(0xFF64748B).copy(alpha = 0.16f)
+                    },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (key.privateKey) Icons.Outlined.Key else Icons.Outlined.KeyOff,
+                            contentDescription = null,
+                            tint = if (key.privateKey) {
+                                Color(0xFF3B82F6)
+                            } else {
+                                if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        key.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = extended.textPrimary,
+                    )
+                    Text(key.email, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
+                }
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = extended.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Text(
+                text = "${key.algorithm} · $expiry · ${s(R.string.key_id)} $keyId",
+                style = MaterialTheme.typography.labelSmall,
+                color = extended.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val keyBadgeColor = if (key.privateKey) {
+                    if (isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A)
+                } else {
+                    if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (key.privateKey) {
+                        if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFDCE2F9)
+                    } else {
+                        if (isDark) Color(0xFF334155).copy(alpha = 0.4f) else Color(0xFFE2E8F0)
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            if (key.privateKey) Icons.Outlined.Key else Icons.Outlined.KeyOff,
+                            contentDescription = null,
+                            tint = keyBadgeColor,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            s(if (key.privateKey) R.string.private_available else R.string.public_only),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = keyBadgeColor,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else Color(0xFFD1FADF),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Check,
+                            null,
+                            tint = if (isDark) Color(0xFF6EE7B7) else Color(0xFF027A48),
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            s(R.string.valid_key),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF027A48),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        clipboard?.setPrimaryClip(ClipData.newPlainText(fingerprintLabel, key.fingerprint))
+                        actions.notify(copiedMessage)
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.ContentCopy,
+                        contentDescription = copyLabel,
+                        tint = extended.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun shortKeyId(fingerprint: String): String =
+    fingerprint.filterNot { it.isWhitespace() }.takeLast(8).chunked(4).joinToString(" ")
 
 @Composable
 fun KeyDetailScreen(route: UiRoute, actions: UiActions) {
@@ -151,8 +290,8 @@ fun KeyDetailScreen(route: UiRoute, actions: UiActions) {
                 ValueCard(PreviewField(R.string.key_type, s(if (key.privateKey) R.string.private_available else R.string.public_only)), actions)
                 ValueCard(PreviewField(R.string.key_status, s(R.string.valid_key)), actions)
                 ValueCard(PreviewField(R.string.fingerprint, key.fingerprint), actions)
-                ValueCard(PreviewField(R.string.algorithm, "RSA · 3072 bits"), actions)
-                ValueCard(PreviewField(R.string.expiry_date, "16 oct 2028"), actions)
+                ValueCard(PreviewField(R.string.algorithm, key.algorithm), actions)
+                ValueCard(PreviewField(R.string.expiry_date, key.expiry ?: s(R.string.no_expiry)), actions)
                 SectionTitle(s(R.string.manage))
                 KeyAction.entries.filter { it !in listOf(KeyAction.CREATE, KeyAction.IMPORT, KeyAction.ADD_IDENTITY, KeyAction.PRIMARY_IDENTITY, KeyAction.REVOKE_IDENTITY, KeyAction.ADD_SUBKEY, KeyAction.REVOKE_SUBKEY, KeyAction.CERTIFY, KeyAction.REVOCATION_CERTIFICATE) }.forEach { action ->
                     ActionRow(s(action.title), if (action.destructive) Icons.Outlined.WarningAmber else Icons.Outlined.Key) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, action.name)) }

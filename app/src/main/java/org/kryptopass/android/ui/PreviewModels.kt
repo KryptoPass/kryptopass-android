@@ -30,6 +30,7 @@ enum class Page(@StringRes val title: Int) {
     QR(R.string.qr_code), FILE_PICKER(R.string.choose_file), ONLINE(R.string.online_services),
     TOOLS(R.string.tools), SETTINGS(R.string.settings), SHORTCUTS(R.string.shortcuts), ABOUT(R.string.about),
     LOCKED(R.string.locked), ERROR(R.string.error_title), EMPTY(R.string.empty_title),
+    DEVICES(R.string.devices),
 }
 
 data class UiRoute(
@@ -58,7 +59,36 @@ enum class EntryKind(
 data class PreviewField(@StringRes val label: Int, val value: String = "", val secret: Boolean = false, val multiline: Boolean = false, val customLabel: String? = null)
 data class PreviewEntry(val id: String, val title: String, val kind: EntryKind, val folder: String, val favorite: Boolean = false, val trashed: Boolean = false, val presentation: EntryPresentation? = null)
 data class PreviewFolder(val id: String, val name: String, val parent: String = "", val color: Long = 0xFF3DAEE9L)
-data class PreviewKey(val id: String, val name: String, val email: String, val privateKey: Boolean, val fingerprint: String)
+data class PreviewKey(
+    val id: String,
+    val name: String,
+    val email: String,
+    val privateKey: Boolean,
+    val fingerprint: String,
+    val algorithm: String = "Ed25519",
+    val expiry: String? = null,
+    val isOwn: Boolean = true,
+)
+
+enum class DeviceType {
+    DESKTOP_LINUX,
+    DESKTOP_WINDOWS,
+    DESKTOP_MAC,
+    ANDROID,
+    BROWSER,
+}
+
+data class PreviewDevice(
+    val id: String,
+    val name: String,
+    val type: DeviceType,
+    val isTrusted: Boolean = true,
+    val connectionStatus: org.kryptopass.devicecore.DeviceConnectionStatus = org.kryptopass.devicecore.DeviceConnectionStatus.DISCONNECTED,
+    val lastConnectedText: String = "Hoy, 11:42",
+    val fingerprint: String = "A10B 2C30 D4E5 F607 8910 ABCD 1122 3344",
+    val ipAddress: String = "192.168.1.100",
+    val rawDeviceId: org.kryptopass.devicecore.DeviceId? = null,
+)
 
 // Presentation fixtures only. No repository, native bridge, device data or persistence is used.
 class PreviewUiState {
@@ -66,6 +96,28 @@ class PreviewUiState {
     val appearancePicks = mutableStateMapOf<Int, AppearancePickerUi>()
     var nextRouteId = 1
     var nextEntryId = 100
+    val devices = mutableStateListOf(
+        PreviewDevice(
+            id = "desktop-linux-main",
+            name = "KryptoPass Desktop",
+            type = DeviceType.DESKTOP_LINUX,
+            isTrusted = true,
+            connectionStatus = org.kryptopass.devicecore.DeviceConnectionStatus.CONNECTED,
+            lastConnectedText = "Conectado ahora",
+            fingerprint = "E4F5 A10B 2C30 D4E5 8910 ABCD 1122 3344 5566 7788",
+            ipAddress = "Red local",
+        ),
+        PreviewDevice(
+            id = "samsung-phone-trusted",
+            name = "Samsung Galaxy",
+            type = DeviceType.ANDROID,
+            isTrusted = true,
+            connectionStatus = org.kryptopass.devicecore.DeviceConnectionStatus.DISCONNECTED,
+            lastConnectedText = "Última vez: ayer a las 18:30",
+            fingerprint = "B20C 3D40 E5F6 A708 9120 BCDE 2233 4455 6677 8899",
+            ipAddress = "Red local",
+        ),
+    )
     val entries = mutableStateListOf(
         PreviewEntry(
             "mail", "Correo personal", EntryKind.LOGIN, "personal", true,
@@ -177,9 +229,21 @@ fun PreviewUiState.editorDraft(route: UiRoute): EntryDraftUi {
 fun UiRoute.draftKey(kind: EntryKind) = editorKey ?: "direct-$reference-${kind.name}"
 
 val previewKeys = listOf(
-    PreviewKey("ana", "Ana Martínez", "ana@example.test", true, "A10B 2C30 D4E5 F607 8910 ABCD 1122 3344 5566 7788"),
-    PreviewKey("work", "Equipo de trabajo", "equipo@example.test", false, "B20C 3D40 E5F6 A708 9120 BCDE 2233 4455 6677 8899"),
-    PreviewKey("recovery", "Clave de recuperación", "respaldo@example.test", true, "C30D 4E50 F6A7 B809 1230 CDEF 3344 5566 7788 9900"),
+    PreviewKey(
+        "ana", "Ana Martínez", "ana@example.test", true,
+        "A10B 2C30 D4E5 F607 8910 ABCD 1122 3344 5566 7788",
+        algorithm = "Ed25519", expiry = null, isOwn = true,
+    ),
+    PreviewKey(
+        "work", "Equipo de trabajo", "equipo@example.test", false,
+        "B20C 3D40 E5F6 A708 9120 BCDE 2233 4455 6677 8899",
+        algorithm = "RSA 4096", expiry = "16 oct 2028", isOwn = false,
+    ),
+    PreviewKey(
+        "recovery", "Clave de recuperación", "respaldo@example.test", true,
+        "C30D 4E50 F6A7 B809 1230 CDEF 3344 5566 7788 9900",
+        algorithm = "Ed25519", expiry = "16 oct 2029", isOwn = true,
+    ),
 )
 
 fun previewFields(kind: EntryKind): List<PreviewField> = when (kind) {

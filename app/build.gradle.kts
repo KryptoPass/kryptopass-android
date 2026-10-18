@@ -48,8 +48,17 @@ android {
     }
 }
 
+// The debug pairing backend uses strict SQLite OpenParams policy available from API28.
+// Release keeps the application's existing API23 baseline.
+androidComponents {
+    beforeVariants(selector().withBuildType("debug")) { variant -> variant.minSdk = 28 }
+}
+
+
 dependencies {
     implementation(project(":core-protocol"))
+    implementation(project(":device-core"))
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.compose)
@@ -58,6 +67,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.google.android.material)
     implementation(libs.androidx.compose.material.icons)
+    implementation(libs.zxcvbn)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(project(":pairing-lab"))
     debugImplementation("io.github.webrtc-sdk:android:150.7871.01")

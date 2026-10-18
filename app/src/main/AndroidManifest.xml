@@ -5,6 +5,9 @@
         android:name="android.permission.USE_FINGERPRINT"
         android:maxSdkVersion="27" />
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
     <application
         android:name=".KryptoPassApplication"
         android:allowBackup="false"
@@ -15,6 +18,8 @@
         android:usesCleartextTraffic="false"
         android:supportsRtl="true"
         android:theme="@style/Theme.KryptoPass">
+        <activity android:name=".ui.InvitationQrActivity" android:exported="false"
+            android:screenOrientation="portrait" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

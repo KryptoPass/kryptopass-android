@@ -6,10 +6,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.color.DynamicColors
 import org.kryptopass.android.ui.KryptoPassApp
+import org.kryptopass.android.ui.DeviceBackendBridgeProvider
 import org.kryptopass.android.ui.Page
 import org.kryptopass.android.ui.UiRoute
 
 class MainActivity : AppCompatActivity() {
+    override fun onStart() {
+        super.onStart()
+        DeviceBackendBridgeProvider.get(applicationContext)?.resumeConnections()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         DynamicColors.applyToActivityIfAvailable(this)
         enableEdgeToEdge()

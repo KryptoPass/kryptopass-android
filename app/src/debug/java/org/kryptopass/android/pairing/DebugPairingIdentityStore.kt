@@ -165,27 +165,80 @@ class DebugPairingIdentityStore(context: android.content.Context) {
         }
     }
 
+    /**
+     * Resets only the named debug pairing profile's Keystore key and encrypted
+     * identity record. The caller must close sessions and serialize profile
+     * operations first. The emulator profile is the only non-test profile this
+     * API accepts; it never touches vault or OpenPGP keys.
+     */
+    fun resetDebugProfile(profileId: ProfileId): SecurityResult<Unit> =
+        resetProfile(profileId) { it.value == EMULATOR_PROFILE_NAME }
+
+    /** Preflights the fixed identity files and Keystore backend without deletion. */
+    fun validateDebugProfileReset(profileId: ProfileId): SecurityResult<Unit> =
+        validateProfileReset(profileId) { it.value == EMULATOR_PROFILE_NAME }
+
     /** Test-only cleanup; refuses the normal emulator profile and all other profile names. */
-    fun resetInstrumentedTestProfile(profileId: ProfileId): SecurityResult<Unit> = synchronized(LOCK) {
-        if (!BuildConfig.DEBUG || !profileId.value.startsWith(TEST_PROFILE_PREFIX)) {
-            return@synchronized failure(SecurityError.INVALID_PROFILE_ID)
-        }
+    fun resetInstrumentedTestProfile(profileId: ProfileId): SecurityResult<Unit> =
+        resetProfile(profileId) { it.value.startsWith(TEST_PROFILE_PREFIX) }
+
+    private fun resetProfile(
+        profileId: ProfileId,
+        allowed: (ProfileId) -> Boolean,
+    ): SecurityResult<Unit> = synchronized(LOCK) {
+        val validation = validateProfileReset(profileId, allowed)
+        if (validation is SecurityResult.Failure) return@synchronized validation
+
         try {
-            if (directory.exists()) {
-                validateDirectory()
-                val base = recordFile(profileId)
-                listOf(base, File(base.path + ".bak"), File(base.path + ".new")).forEach { file ->
-                    checkedRegularFile(file)
-                }
-                AtomicFile(base).delete()
-            }
+            val directoryPresent = directoryIsPresent()
+            val base = recordFile(profileId)
+            val recordFiles = listOf(base, File(base.path + ".bak"), File(base.path + ".new"))
+
             val store = androidKeyStore()
             val alias = aliasFor(profileId)
             if (store.containsAlias(alias)) store.deleteEntry(alias)
+            if (store.containsAlias(alias)) return@synchronized failure(SecurityError.STORAGE_FAILURE)
+
+            if (directoryPresent) {
+                AtomicFile(base).delete()
+                if (recordFiles.any { checkedRegularFile(it) != null }) {
+                    return@synchronized failure(SecurityError.STORAGE_FAILURE)
+                }
+            }
             SecurityResult.Success(Unit)
         } catch (_: Exception) {
             failure(SecurityError.STORAGE_FAILURE)
         }
+    }
+
+    private fun validateProfileReset(
+        profileId: ProfileId,
+        allowed: (ProfileId) -> Boolean,
+    ): SecurityResult<Unit> = synchronized(LOCK) {
+        if (!BuildConfig.DEBUG || !allowed(profileId)) {
+            return@synchronized failure(SecurityError.INVALID_PROFILE_ID)
+        }
+        if (!isAvailable()) return@synchronized failure(SecurityError.BACKEND_UNAVAILABLE)
+        try {
+            val directoryPresent = directoryIsPresent()
+            if (directoryPresent) {
+                val base = recordFile(profileId)
+                listOf(base, File(base.path + ".bak"), File(base.path + ".new"))
+                    .forEach { checkedRegularFile(it) }
+            }
+            androidKeyStore().containsAlias(aliasFor(profileId))
+            SecurityResult.Success(Unit)
+        } catch (_: Exception) {
+            failure(SecurityError.STORAGE_FAILURE)
+        }
+    }
+
+    private fun directoryIsPresent(): Boolean = try {
+        Os.lstat(directory.path)
+        validateDirectory()
+        true
+    } catch (error: ErrnoException) {
+        if (error.errno == OsConstants.ENOENT) false else throw error
     }
 
     private fun readRecord(profileId: ProfileId): SecurityResult<ByteArray?> = try {

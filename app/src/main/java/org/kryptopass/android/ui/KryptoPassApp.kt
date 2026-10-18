@@ -65,6 +65,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         },
         back = ::goBack,
         preview = { scope.launch { snackbar.showSnackbar(previewMessage) } },
+        notify = { message -> scope.launch { snackbar.showSnackbar(message) } },
         saveEntry = { editor, entry ->
             val index = state.entries.indexOfFirst { it.id == entry.id }
             if (index < 0) state.entries.add(entry) else state.entries[index] = entry
@@ -141,6 +142,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Page.QR -> "Código QR"
             Page.FILE_PICKER -> "Elegir archivo"
             Page.TYPE_PICKER -> "Nuevo elemento"
+            Page.DEVICES -> "Dispositivos vinculados"
         }
 
         Scaffold(
@@ -176,6 +178,14 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         }
                     },
                     actions = {
+                        if (route.page == Page.KEY_LIST) {
+                            HintIconButton(
+                                label = s(R.string.create_key),
+                                icon = Icons.Outlined.Add,
+                            ) {
+                                actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name))
+                            }
+                        }
                         if (isRoot) {
                             IconButton(onClick = { actions.open(UiRoute(Page.LOCKED)) }, modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Outlined.Lock, contentDescription = s(R.string.lock_preview))
@@ -250,14 +260,6 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             floatingActionButton = {
                 if (route.page == Page.VAULT) {
                     KryptoFab(onClick = { showTypeChooser = true })
-                } else if (route.page == Page.KEY_LIST) {
-                    ExtendedFloatingActionButton(
-                        onClick = { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) },
-                        icon = { Icon(Icons.Outlined.Add, null) },
-                        text = { Text("Crear clave") },
-                        containerColor = Color(0xFF3B7BFF),
-                        contentColor = Color.White,
-                    )
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -281,6 +283,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         Page.FILE_PICKER -> FilePickerScreen(route, state, actions)
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)
                         Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.LOCKED, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
+                        Page.DEVICES -> DevicesScreen(route, state, actions)
                     }
                 }
             }

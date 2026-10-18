@@ -207,7 +207,7 @@ internal class PairingLabTestResponder(
                 mode = mode,
                 sessionId = sessionId,
                 invitation = invitation,
-                finalNoiseHash = noiseHash,
+                finalNoiseHash = checkNotNull(noiseHash),
                 staticInitiator = initiatorStatic,
                 staticResponder = responderStatic,
                 signingInitiator = initiatorEd,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -37,6 +38,7 @@ import org.kryptopass.android.R
 data class UiActions(
     val open: (UiRoute) -> Unit, val back: () -> Unit, val preview: () -> Unit,
     val saveEntry: (UiRoute, PreviewEntry) -> Unit,
+    val notify: (String) -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -359,15 +361,22 @@ fun ActionRow(
 }
 
 @Composable
-fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, onChecked: (Boolean) -> Unit) {
+fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
     val extended = LocalKryptoColors.current
-    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChecked).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = extended.textPrimary)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) extended.textPrimary else extended.textPrimary.copy(alpha = 0.5f),
+            )
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
         }
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -781,4 +790,58 @@ fun SearchField(
         ),
     )
 }
+
+@Composable
+fun ScreenHeader(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+) {
+    val extended = LocalKryptoColors.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+            color = extended.textPrimary,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = extended.textSecondary,
+        )
+    }
+}
+
+@Composable
+fun SearchHeaderSection(
+    title: String,
+    subtitle: String,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    searchPlaceholder: String = "Buscar",
+    filterChips: @Composable RowScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ScreenHeader(title = title, subtitle = subtitle)
+        Spacer(Modifier.height(4.dp))
+        SearchField(
+            value = search,
+            placeholder = searchPlaceholder,
+            onValue = onSearchChange,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = filterChips,
+        )
+    }
+}
+
 

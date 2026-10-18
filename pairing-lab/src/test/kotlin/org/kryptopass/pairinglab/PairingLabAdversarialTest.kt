@@ -177,7 +177,7 @@ class PairingLabAdversarialTest {
         val link = LabMemoryLink.pair()
         val observed = SendCountingTransport(link.left)
         try {
-            val thrown = try {
+            val thrown: PairingLabException = try {
                 PairingLabClient(clientIdentity).pair(
                     invitation = expired,
                     sessionId = sessionId,
@@ -188,6 +188,7 @@ class PairingLabAdversarialTest {
                     timeoutMillis = 500,
                 )
                 fail("expired invitation was accepted")
+                throw AssertionError("JUnit fail unexpectedly returned")
             } catch (error: PairingLabException) {
                 error
             }
@@ -260,7 +261,7 @@ class PairingLabAdversarialTest {
         val unknownLink = LabMemoryLink.pair()
         val unknownObserved = SendCountingTransport(unknownLink.left)
         try {
-            val error = try {
+            val error: PairingLabException = try {
                 PairingLabClient(unknownClient).reconnect(
                     expectedPeer = unknownPeer.publicIdentity(),
                     sessionId = freshSessionId(),
@@ -270,6 +271,7 @@ class PairingLabAdversarialTest {
                     timeoutMillis = CLIENT_TIMEOUT_MS,
                 )
                 fail("unknown peer pin was repaired")
+                throw AssertionError("JUnit fail unexpectedly returned")
             } catch (failure: PairingLabException) {
                 failure
             }
@@ -320,7 +322,7 @@ class PairingLabAdversarialTest {
         }
     }
 
-    private class PairingFixture(
+    private inner class PairingFixture(
         private val fault: PeerFault = PeerFault.NONE,
         private val remoteAbortBeforeConfirmation: Boolean = false,
         private val failCommit: Boolean = false,
@@ -362,7 +364,9 @@ class PairingLabAdversarialTest {
             )
         }
 
-        fun close(closeIdentities: Boolean = true) {
+        override fun close() = close(closeIdentities = true)
+
+        fun close(closeIdentities: Boolean) {
             link.left.close()
             invitation.close()
             if (closeIdentities) {

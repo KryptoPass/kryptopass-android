@@ -37,3 +37,39 @@ restauran la antigua automatización de pantallas. No declarar validado el
 Keystore o la biometría de un dispositivo por pasar tests con un fake JVM.
 Registrar en el progreso los comandos, resultados y limitaciones reales.
 No crear commits, publicar ni instalar en teléfonos sin solicitud del usuario.
+
+Petición del usuario (2026-10-18): preparar primitivas observables de dispositivos
+y mantener la sesión autenticada, sin implementar UI nueva. Las futuras pantallas
+se construirán aparte con sus frameworks. Ver `docs/device-session-v1.md`.
+
+Petición posterior del usuario (2026-10-18): el agente implementa UI/UX de
+dispositivos en Desktop; el usuario implementa Android. Los ajustes comunes
+y contratos de UI se registran también en docs Android. Ver
+`docs/desktop-devices-ui-contract.md`. Las pausas de tests/seguridad continúan.
+
+Petición vigente posterior (2026-10-18): reparar la integración funcional de
+dispositivos en ambas apps, lector QR, ingreso de códigos y eliminación/reset
+explícitos del perfil de vinculación. El usuario autoriza pruebas de estos
+flujos al terminar; el agente de seguridad independiente continúa pausado.
+El borrado de vinculación no elimina la bóveda ni claves OpenPGP.
+
+Petición posterior vigente (2026-10-18): simplificar Android a Buscar en red y
+Manual y QR. La identidad inicial se prepara automáticamente al confirmar
+Emparejar una invitación válida si no existe identidad ni trust residual.
+Esta autorización sustituye el paso manual Crear perfil, no permite regenerar
+identidades existentes/corruptas ni reparar trust faltante automáticamente.
+
+Petición posterior vigente (2026-10-18): implementar recuperación de conexión
+tras corte Wi-Fi, cambio de dirección y reinicio de apps sin repetir QR/SAS
+para identidades autorizadas. Escucha local de proceso y metadatos de routing
+persistentes; nunca generar identidades/trust al reanudar. Desconexión humana
+detiene recuperación; olvidar/reset eliminan su estado antes de borrar claves.
+Pruebas funcionales autorizadas; seguridad independiente continúa pausada.
+Ver docs/connection-recovery-v1.md.
+
+Petición vigente posterior (2026-10-18): adelantar fase 6 para comunicación
+por Internet con relay de señalización no confiable, Cloudflare Tunnel y
+subdominio signal.kryptopass.org en proyecto separado. Mantener LAN, Noise/SAS,
+pinning de identidades y limpieza existentes. STUN/TURN configurables; no
+transferencia GPG ni sincronización. No atribuir seguridad de producción a
+compilación o pruebas funcionales. Ver docs/internet-transport-v1.md.

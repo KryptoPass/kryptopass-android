@@ -74,25 +74,13 @@ fun VaultScreen(state: PreviewUiState, actions: UiActions, route: UiRoute = UiRo
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Text(
-                if (reference.isNotEmpty()) getFolderPath(reference) else "Todo lo importante, a mano",
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-                color = extended.textPrimary,
-            )
-        }
-        item {
-            Text(
-                "Organiza tus accesos, notas y documentos.",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = extended.textSecondary,
-            )
-        }
-        item {
-            Spacer(Modifier.height(4.dp))
-            SearchField(search, placeholder = "Buscar") { search = it }
-        }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchHeaderSection(
+                title = if (reference.isNotEmpty()) getFolderPath(reference) else "Todo lo importante, a mano",
+                subtitle = "Organiza tus accesos, notas y documentos.",
+                search = search,
+                onSearchChange = { search = it },
+                searchPlaceholder = "Buscar",
+            ) {
                 KryptoFilterChip(
                     selected = mode == "all",
                     onClick = { mode = "all" },

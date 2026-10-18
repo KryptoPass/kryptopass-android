@@ -29,6 +29,10 @@ import org.kryptopass.protocol.v1.SyncConflict
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SessionClose
+import org.kryptopass.protocol.v1.SessionHello
+import org.kryptopass.protocol.v1.SessionPing
+import org.kryptopass.protocol.v1.SessionPong
 
 /** A message that passed envelope, channel, sequence, preflight, and field validation. */
 class DecodedMessage internal constructor(
@@ -248,6 +252,54 @@ class SessionCodec(sessionId: ByteArray) {
                 val tag = reader.nextTag()
                 if (tag == -1) break
                 val encoding = reader.peekFieldEncoding()
+                val sessionField = when (type) {
+                    MessageType.MESSAGE_TYPE_SESSION_HELLO -> when (tag) {
+                        1 -> SESSION_HELLO_VERSION_FIELD
+                        2 -> SESSION_HELLO_DEVICE_ID_FIELD
+                        3 -> SESSION_HELLO_RECONNECT_PORT_FIELD
+                        else -> null
+                    }
+                    MessageType.MESSAGE_TYPE_SESSION_PING,
+                    MessageType.MESSAGE_TYPE_SESSION_PONG -> if (tag == 1) SESSION_NONCE_FIELD else null
+                    MessageType.MESSAGE_TYPE_SESSION_CLOSE -> if (tag == 1) SESSION_CLOSE_REASON_FIELD else null
+                    else -> null
+                }
+                if (sessionField != null) {
+                    when (sessionField) {
+                        SESSION_HELLO_VERSION_FIELD -> {
+                            if (encoding != FieldEncoding.VARINT) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+                            if (reader.readVarint64() != SESSION_VERSION.toLong()) {
+                                fail(ProtocolErrorCode.INVALID_FIELD, "session_version")
+                            }
+                        }
+                        SESSION_HELLO_DEVICE_ID_FIELD -> {
+                            if (encoding != FieldEncoding.LENGTH_DELIMITED) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+                            if (reader.nextFieldMinLengthInBytes() != DEVICE_ID_SIZE.toLong()) {
+                                fail(ProtocolErrorCode.INVALID_FIELD, "device_id")
+                            }
+                            reader.skip()
+                        }
+                        SESSION_HELLO_RECONNECT_PORT_FIELD -> {
+                            if (encoding != FieldEncoding.VARINT) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+                            val port = reader.readVarint64()
+                            if (port !in 0L..MAX_RECONNECT_PORT.toLong()) {
+                                fail(ProtocolErrorCode.INVALID_FIELD, "reconnect_port")
+                            }
+                        }
+                        SESSION_NONCE_FIELD -> {
+                            if (encoding != FieldEncoding.VARINT) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+                            if (reader.readVarint64() == 0L) fail(ProtocolErrorCode.INVALID_FIELD, "nonce")
+                        }
+                        SESSION_CLOSE_REASON_FIELD -> {
+                            if (encoding != FieldEncoding.VARINT) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+                            val reason = reader.readVarint64()
+                            if (reason !in SESSION_CLOSE_REASON_USER..SESSION_CLOSE_REASON_PROTOCOL_ERROR) {
+                                fail(ProtocolErrorCode.INVALID_FIELD, "reason")
+                            }
+                        }
+                    }
+                    continue
+                }
                 if (type == MessageType.MESSAGE_TYPE_PAIRING_ABORT && tag == 1 ||
                     type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT && tag == 2
                 ) {
@@ -317,6 +369,10 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> KeyTransferChunk.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> KeyTransferComplete.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> KeyTransferAbort.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SESSION_HELLO -> SessionHello.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SESSION_PING -> SessionPing.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SESSION_PONG -> SessionPong.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SESSION_CLOSE -> SessionClose.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
         }
@@ -345,6 +401,10 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> payload is KeyTransferChunk
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> payload is KeyTransferComplete
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> payload is KeyTransferAbort
+            MessageType.MESSAGE_TYPE_SESSION_HELLO -> payload is SessionHello
+            MessageType.MESSAGE_TYPE_SESSION_PING -> payload is SessionPing
+            MessageType.MESSAGE_TYPE_SESSION_PONG -> payload is SessionPong
+            MessageType.MESSAGE_TYPE_SESSION_CLOSE -> payload is SessionClose
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> false
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> false
         }
@@ -476,6 +536,24 @@ class SessionCodec(sessionId: ByteArray) {
                 requireId(value.transfer_id, ID_SIZE, "transfer_id")
                 if (value.code == AbortCode.ABORT_CODE_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "code")
             }
+            MessageType.MESSAGE_TYPE_SESSION_HELLO -> {
+                val value = payload as SessionHello
+                if (value.session_version != SESSION_VERSION) fail(ProtocolErrorCode.INVALID_FIELD, "session_version")
+                requireId(value.device_id, DEVICE_ID_SIZE, "device_id")
+                if (value.reconnect_port !in 0..MAX_RECONNECT_PORT) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "reconnect_port")
+                }
+            }
+            MessageType.MESSAGE_TYPE_SESSION_PING ->
+                if ((payload as SessionPing).nonce == 0L) fail(ProtocolErrorCode.INVALID_FIELD, "nonce")
+            MessageType.MESSAGE_TYPE_SESSION_PONG ->
+                if ((payload as SessionPong).nonce == 0L) fail(ProtocolErrorCode.INVALID_FIELD, "nonce")
+            MessageType.MESSAGE_TYPE_SESSION_CLOSE -> {
+                val reason = (payload as SessionClose).reason.toLong()
+                if (reason !in SESSION_CLOSE_REASON_USER..SESSION_CLOSE_REASON_PROTOCOL_ERROR) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "reason")
+                }
+            }
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
         }
@@ -538,6 +616,16 @@ class SessionCodec(sessionId: ByteArray) {
     companion object {
         private const val SESSION_ID_SIZE = 16
         private const val ID_SIZE = 16
+        private const val DEVICE_ID_SIZE = 32
+        private const val SESSION_VERSION = 1
+        private const val MAX_RECONNECT_PORT = 65_535
+        private const val SESSION_CLOSE_REASON_USER = 1L
+        private const val SESSION_CLOSE_REASON_PROTOCOL_ERROR = 5L
+        private const val SESSION_HELLO_VERSION_FIELD = 1
+        private const val SESSION_HELLO_DEVICE_ID_FIELD = 2
+        private const val SESSION_HELLO_RECONNECT_PORT_FIELD = 3
+        private const val SESSION_NONCE_FIELD = 3
+        private const val SESSION_CLOSE_REASON_FIELD = 4
         private const val ENVELOPE_MESSAGE_TYPE_TAG = 4
         private const val CHUNK_DATA_TAG = 6
         private const val MAX_REVISION_COUNT = 1_000_000L

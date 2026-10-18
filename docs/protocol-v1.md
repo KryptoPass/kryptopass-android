@@ -49,7 +49,7 @@ La futura capa de ensamblado deberá comprobar hash, tamaño final, metadatos,
 presupuesto global, duplicados, cancelación y expiración. Esta entrega valida
 fragmentos individuales; todavía no ensambla transferencias.
 
-Las familias pairing, sync y key transfer están definidas en el esquema.
+Las familias pairing, sync, key transfer y control de sesión están definidas en el esquema.
 `PairingInvitation` valida, redacta y serializa la invitación fuera de banda.
 Su token de 32 bytes es una credencial: los bytes QR y los modelos Wire no se
 registran. Validar su fecha uint64 no comprueba expiración ni consumo único;
@@ -109,3 +109,18 @@ válido, ni `PairingComplete`, ni coincidencia SAS calculada aisladamente hacen
 confiable a un dispositivo. Ver
 [fronteras de seguridad](android-security-foundation.md) y
 [progreso](android-security-progress.md).
+
+## Sesión sostenida del laboratorio
+
+El esquema agrega SessionHello (19), SessionPing (20), SessionPong (21) y
+SessionClose (22), todos CONTROL. Hello contiene session_version=1, el
+device_id autenticado y reconnect_port opcional (0ausente o1..65535); Ping/Pong usan un nonce uint64 no cero y Close un motivo
+entre 1 y 5. La extensión se ejecuta tras persistir confianza, sin cambiar
+Envelope v1, firmas, SAS, estado Noise o contadores del codec. Ambas apps
+deben estar actualizadas. Los plazos, secuencias, límites y APIs públicas
+están descritos en [device-session-v1.md](device-session-v1.md). La sesión
+no despacha mensajes Sync ni KeyTransfer.
+
+La recuperación LAN usa el puerto anunciado solo dentro de Noise y una nueva
+sesión por intento; ver [connection-recovery-v1.md](connection-recovery-v1.md).
+El alias de UI no forma parte del esquema ni del material de identidad.

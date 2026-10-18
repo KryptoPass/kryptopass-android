@@ -11,6 +11,7 @@ import android.system.OsConstants
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.Collections
 import org.kryptopass.android.BuildConfig
 import org.kryptopass.android.security.ProfileId
 import org.kryptopass.core.protocol.PairingCrypto
@@ -40,6 +41,15 @@ class DebugTrustRepository(
             openOrCreateValidated(databaseFile()).close()
         } catch (error: Exception) {
             android.util.Log.w("KryptoPassPairing", "Trust storage: $storageStep (${error.javaClass.simpleName})")
+            throw DebugTrustStoreException()
+        }
+    }
+
+    /** Opens and validates an existing profile database without creating or repairing it. */
+    fun validateExistingProfile() = synchronized(LOCK) {
+        try {
+            openExistingValidated(databaseFile()).close()
+        } catch (_: Exception) {
             throw DebugTrustStoreException()
         }
     }
@@ -74,6 +84,83 @@ class DebugTrustRepository(
         } finally {
             database.close()
         }
+    }
+
+    /** Returns the complete, cryptographically revalidated authorized-peer list, bounded by the store limit. */
+    fun listAuthorizedPeers(): List<LabPublicIdentity> = synchronized(LOCK) {
+        val file = databaseFile()
+        if (!file.exists()) {
+            if (sidecarExists(file)) throw DebugTrustStoreException()
+            return@synchronized emptyList()
+        }
+        val database = openExistingValidated(file)
+        val peers = ArrayList<LabPublicIdentity>()
+        val seenIds = HashSet<String>()
+        try {
+            database.rawQuery(
+                "SELECT device_id, signing_public_key, static_public_key FROM trusted_peers " +
+                    "WHERE revoked = 0 ORDER BY device_id LIMIT ${MAX_TRUSTED_PEERS + 1}",
+                null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (peers.size >= MAX_TRUSTED_PEERS) throw DebugTrustStoreException()
+                    val deviceId = cursor.getBlob(0)
+                    val signing = cursor.getBlob(1)
+                    val static = cursor.getBlob(2)
+                    try {
+                        requireValidDeviceId(deviceId)
+                        validateIdentity(deviceId, signing, static)
+                        if (!seenIds.add(deviceId.toHex())) throw DebugTrustStoreException()
+                        val identity = LabPublicIdentity(deviceId, signing, static)
+                        identity.validate()
+                        peers += identity
+                    } finally {
+                        deviceId.fill(0)
+                        signing.fill(0)
+                        static.fill(0)
+                    }
+                }
+            }
+            Collections.unmodifiableList(ArrayList(peers))
+        } catch (_: Exception) {
+            throw DebugTrustStoreException()
+        } finally {
+            database.close()
+            seenIds.clear()
+        }
+    }
+
+    /** Removes only an active peer authorization; revoked rows remain as tombstones. */
+    fun forgetAuthorizedPeer(deviceId: ByteArray) = synchronized(LOCK) {
+        requireValidDeviceId(deviceId)
+        val file = databaseFile()
+        if (!file.exists()) throw DebugTrustStoreException()
+        val database = openExistingWritableValidated(file)
+        try {
+            database.beginTransaction()
+            try {
+                val statement = database.compileStatement(
+                    "DELETE FROM trusted_peers WHERE device_id = ? AND revoked = 0",
+                )
+                val removed = statement.use {
+                    it.bindBlob(1, deviceId)
+                    it.executeUpdateDelete()
+                }
+                if (removed != 1) throw DebugTrustStoreException()
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+        } catch (_: Exception) {
+            throw DebugTrustStoreException()
+        } finally {
+            database.close()
+        }
+    }
+
+    /** Deletes only this debug pairing profile's strict trust database. */
+    fun resetPairingTrustProfile() {
+        resetDebugProfile(appContext, profileId)
     }
 
     override fun commitTrustedPeer(peer: LabPublicIdentity) = synchronized(LOCK) {
@@ -199,11 +286,25 @@ class DebugTrustRepository(
     }
 
     private fun openExistingValidated(file: File): SQLiteDatabase {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw DebugTrustStoreException()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw DebugTrustStoreException()
         validateFilesystemRecord(file)
         val database = openDatabase(file, writable = false)
         try {
             validateDatabase(database)
+            return database
+        } catch (_: Exception) {
+            database.close()
+            throw DebugTrustStoreException()
+        }
+    }
+
+    private fun openExistingWritableValidated(file: File): SQLiteDatabase {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw DebugTrustStoreException()
+        validateFilesystemRecord(file)
+        val database = openDatabase(file, writable = true)
+        try {
+            validateDatabase(database)
+            setDatabasePermissions(file)
             return database
         } catch (_: Exception) {
             database.close()
@@ -276,7 +377,7 @@ class DebugTrustRepository(
     }
 
     private fun openDatabase(file: File, writable: Boolean, create: Boolean = false): SQLiteDatabase {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw DebugTrustStoreException()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw DebugTrustStoreException()
         storageStep = if (writable) "open-writable" else "open-readonly"
         var flags = if (writable) SQLiteDatabase.OPEN_READWRITE else SQLiteDatabase.OPEN_READONLY
         if (create) flags = flags or SQLiteDatabase.CREATE_IF_NECESSARY
@@ -330,7 +431,7 @@ class DebugTrustRepository(
     }
 
     private fun ensureDirectory() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw DebugTrustStoreException()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw DebugTrustStoreException()
         if (!directory.exists() && !directory.mkdir() && !directory.isDirectory) throw DebugTrustStoreException()
         validateDirectory()
         Os.chmod(directory.path, DIRECTORY_MODE)
@@ -363,20 +464,215 @@ class DebugTrustRepository(
     private fun sidecarExists(file: File): Boolean =
         File(file.path + "-wal").exists() || File(file.path + "-shm").exists() || File(file.path + "-journal").exists()
 
-    private fun databaseFile(): File {
-        val profile = profileId.canonicalBytes()
-        val digest = try {
-            MessageDigest.getInstance("SHA-256").apply {
-                update(FILE_DOMAIN)
-                update(profile)
-            }.digest()
-        } finally {
-            profile.fill(0)
+    private fun databaseFile(): File = databaseFile(appContext, profileId)
+
+    companion object {
+        private const val DIRECTORY_NAME = "pairing-lab-debug-v1"
+        private const val APPLICATION_ID = 0x4b50544c
+        private const val SCHEMA_VERSION = 1
+        private const val DEVICE_ID_BYTES = 32
+        private const val MAX_TRUSTED_PEERS = 1024
+        private const val MIN_DATABASE_BYTES = 100
+        private const val MAX_DATABASE_BYTES = 4 * 1024 * 1024
+        private const val SQLITE_HEADER_SIZE = 100
+        private const val DIRECTORY_MODE = 0x1c0 // 0700
+        private const val FILE_MODE = 0x180 // 0600
+        private const val PERMISSION_MASK = 0x1ff
+        private const val GROUP_OR_OTHER_PERMISSIONS = 0x3f
+        private const val OWNER_RW_PERMISSIONS = 0x180
+        private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+        private val FILE_DOMAIN = "org.kryptopass.android.debug-trust.v1\u0000".toByteArray(Charsets.US_ASCII)
+        private val LOCK = Any()
+
+        /** Removes the emulator pairing profile's trust database and sidecars without opening SQLite. */
+        fun resetDebugProfile(context: Context, profileId: ProfileId) {
+            validateDebugProfileReset(context, profileId)
+            synchronized(LOCK) {
+                val directory = File(context.applicationContext.noBackupFilesDir, DIRECTORY_NAME)
+                try {
+                    if (!directory.exists()) return@synchronized
+
+                    val database = databaseFile(context.applicationContext, profileId)
+                    val files = listOf(
+                        database,
+                        File(database.path + "-wal"),
+                        File(database.path + "-shm"),
+                        File(database.path + "-journal"),
+                    )
+                    files.forEach { checkedResetFile(directory, it) }
+                    files.drop(1).plus(files.first()).forEach { file ->
+                        if (checkedResetFile(directory, file) != null && !file.delete()) {
+                            throw DebugTrustStoreException()
+                        }
+                    }
+                    if (files.any { checkedResetFile(directory, it) != null }) {
+                        throw DebugTrustStoreException()
+                    }
+                } catch (error: DebugTrustStoreException) {
+                    throw error
+                } catch (_: Exception) {
+                    throw DebugTrustStoreException()
+                }
+            }
         }
-        return try {
-            File(directory, "trust-${digest.joinToString(separator = "") { "%02x".format(it) }}.sqlite3")
-        } finally {
-            digest.fill(0)
+
+        /** Checks fixed trust-profile paths without deleting or opening SQLite. */
+        fun validateDebugProfileReset(context: Context, profileId: ProfileId) {
+            if (!BuildConfig.DEBUG || profileId.value != DebugPairingIdentityStore.EMULATOR_PROFILE_NAME) {
+                throw DebugTrustStoreException()
+            }
+            synchronized(LOCK) {
+                val directory = File(context.applicationContext.noBackupFilesDir, DIRECTORY_NAME)
+                try {
+                    val directoryPresent = try {
+                        Os.lstat(directory.path)
+                        validateDirectory(directory)
+                        true
+                    } catch (error: ErrnoException) {
+                        if (error.errno == OsConstants.ENOENT) false else throw error
+                    }
+                    if (!directoryPresent) return@synchronized
+                    val database = databaseFile(context.applicationContext, profileId)
+                    listOf(
+                        database,
+                        File(database.path + "-wal"),
+                        File(database.path + "-shm"),
+                        File(database.path + "-journal"),
+                    ).forEach { checkedResetFile(directory, it) }
+                } catch (error: DebugTrustStoreException) {
+                    throw error
+                } catch (_: Exception) {
+                    throw DebugTrustStoreException()
+                }
+            }
+        }
+
+        /**
+         * Allows first-pairing profile creation only when its fixed trust DB and
+         * SQLite sidecars are all absent. This performs no creation or deletion.
+         */
+        fun validateNewProfileCreation(context: Context, profileId: ProfileId) {
+            if (!BuildConfig.DEBUG || profileId.value != DebugPairingIdentityStore.EMULATOR_PROFILE_NAME) {
+                throw DebugTrustStoreException()
+            }
+            synchronized(LOCK) {
+                val appContext = context.applicationContext
+                val directory = File(appContext.noBackupFilesDir, DIRECTORY_NAME)
+                try {
+                    val directoryPresent = try {
+                        val stat = Os.lstat(directory.path)
+                        validateDirectory(directory)
+                        if (stat.st_mode and PERMISSION_MASK != DIRECTORY_MODE) {
+                            throw DebugTrustStoreException()
+                        }
+                        true
+                    } catch (error: ErrnoException) {
+                        if (error.errno == OsConstants.ENOENT) false else throw error
+                    }
+                    if (!directoryPresent) return@synchronized
+
+                    val database = databaseFile(appContext, profileId)
+                    val files = listOf(
+                        database,
+                        File(database.path + "-wal"),
+                        File(database.path + "-shm"),
+                        File(database.path + "-journal"),
+                    )
+                    files.forEach { file ->
+                        if (checkedResetFile(directory, file) != null) {
+                            throw DebugTrustStoreException()
+                        }
+                    }
+                } catch (error: DebugTrustStoreException) {
+                    throw error
+                } catch (_: Exception) {
+                    throw DebugTrustStoreException()
+                }
+            }
+        }
+
+        private fun databaseFile(context: Context, profileId: ProfileId): File {
+            val profile = profileId.canonicalBytes()
+            val digest = try {
+                MessageDigest.getInstance("SHA-256").apply {
+                    update(FILE_DOMAIN)
+                    update(profile)
+                }.digest()
+            } finally {
+                profile.fill(0)
+            }
+            return try {
+                File(
+                    File(context.applicationContext.noBackupFilesDir, DIRECTORY_NAME),
+                    "trust-${digest.joinToString(separator = "") { "%02x".format(it) }}.sqlite3",
+                )
+            } finally {
+                digest.fill(0)
+            }
+        }
+
+        private fun validateDirectory(directory: File) {
+            val stat = Os.lstat(directory.path)
+            if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFDIR ||
+                stat.st_uid != Process.myUid()
+            ) {
+                throw DebugTrustStoreException()
+            }
+        }
+
+        private fun checkedResetFile(directory: File, file: File): android.system.StructStat? {
+            val stat = try {
+                Os.lstat(file.path)
+            } catch (error: ErrnoException) {
+                if (error.errno == OsConstants.ENOENT) return null
+                throw error
+            }
+            val parent = Os.lstat(directory.path)
+            if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFREG ||
+                stat.st_uid != Process.myUid() ||
+                stat.st_mode and PERMISSION_MASK and GROUP_OR_OTHER_PERMISSIONS != 0 ||
+                stat.st_mode and PERMISSION_MASK and OWNER_RW_PERMISSIONS != OWNER_RW_PERMISSIONS ||
+                stat.st_size !in 0..MAX_DATABASE_BYTES.toLong() ||
+                parent.st_mode and OsConstants.S_IFMT != OsConstants.S_IFDIR ||
+                parent.st_uid != Process.myUid()
+            ) {
+                throw DebugTrustStoreException()
+            }
+            return stat
+        }
+
+        /** Instrumented-test cleanup; it cannot target the normal emulator profile. */
+        fun resetInstrumentedTest(context: Context, profileId: ProfileId): Boolean {
+            if (!BuildConfig.DEBUG || !profileId.value.startsWith(DebugPairingIdentityStore.TEST_PROFILE_PREFIX)) {
+                return false
+            }
+            return synchronized(LOCK) {
+                val directory = File(context.applicationContext.noBackupFilesDir, DIRECTORY_NAME)
+                try {
+                    if (!directory.exists()) return@synchronized true
+                    val directoryStat = Os.lstat(directory.path)
+                    if (directoryStat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFDIR ||
+                        directoryStat.st_uid != Process.myUid()
+                    ) return@synchronized false
+                    val file = databaseFile(context.applicationContext, profileId)
+                    listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
+                        .forEach { candidate ->
+                            try {
+                                val stat = Os.lstat(candidate.path)
+                                if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFREG ||
+                                    stat.st_uid != Process.myUid()
+                                ) return@synchronized false
+                            } catch (error: ErrnoException) {
+                                if (error.errno != OsConstants.ENOENT) return@synchronized false
+                            }
+                        }
+                    listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
+                        .forEach { if (it.exists() && !it.delete()) return@synchronized false }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
         }
     }
 
@@ -400,68 +696,6 @@ class DebugTrustRepository(
 
     override fun toString(): String = "DebugTrustRepository(profile=[redacted])"
 
-    companion object {
-        private const val DIRECTORY_NAME = "pairing-lab-debug-v1"
-        private const val APPLICATION_ID = 0x4b50544c
-        private const val SCHEMA_VERSION = 1
-        private const val DEVICE_ID_BYTES = 32
-        private const val MAX_TRUSTED_PEERS = 1024
-        private const val MIN_DATABASE_BYTES = 100
-        private const val MAX_DATABASE_BYTES = 4 * 1024 * 1024
-        private const val SQLITE_HEADER_SIZE = 100
-        private const val DIRECTORY_MODE = 0x1c0 // 0700
-        private const val FILE_MODE = 0x180 // 0600
-        private const val PERMISSION_MASK = 0x1ff
-        private const val GROUP_OR_OTHER_PERMISSIONS = 0x3f
-        private const val OWNER_RW_PERMISSIONS = 0x180
-        private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
-        private val FILE_DOMAIN = "org.kryptopass.android.debug-trust.v1\u0000".toByteArray(Charsets.US_ASCII)
-        private val LOCK = Any()
-
-        /** Instrumented-test cleanup; it cannot target the normal emulator profile. */
-        fun resetInstrumentedTest(context: Context, profileId: ProfileId): Boolean {
-            if (!BuildConfig.DEBUG || !profileId.value.startsWith(DebugPairingIdentityStore.TEST_PROFILE_PREFIX)) {
-                return false
-            }
-            return synchronized(LOCK) {
-                val directory = File(context.applicationContext.noBackupFilesDir, DIRECTORY_NAME)
-                try {
-                    if (!directory.exists()) return@synchronized true
-                    val directoryStat = Os.lstat(directory.path)
-                    if (directoryStat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFDIR ||
-                        directoryStat.st_uid != Process.myUid()
-                    ) return@synchronized false
-                    val profile = profileId.canonicalBytes()
-                    val digest = try {
-                        MessageDigest.getInstance("SHA-256").apply { update(FILE_DOMAIN); update(profile) }.digest()
-                    } finally {
-                        profile.fill(0)
-                    }
-                    val file = try {
-                        File(directory, "trust-${digest.joinToString(separator = "") { "%02x".format(it) }}.sqlite3")
-                    } finally {
-                        digest.fill(0)
-                    }
-                    listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
-                        .forEach { candidate ->
-                            try {
-                                val stat = Os.lstat(candidate.path)
-                                if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFREG ||
-                                    stat.st_uid != Process.myUid()
-                                ) return@synchronized false
-                            } catch (error: ErrnoException) {
-                                if (error.errno != OsConstants.ENOENT) return@synchronized false
-                            }
-                        }
-                    listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
-                        .forEach { if (it.exists() && !it.delete()) return@synchronized false }
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-            }
-        }
-    }
 }
 
 /** Redacted failure for corrupt, foreign, mismatched, or unavailable debug trust storage. */

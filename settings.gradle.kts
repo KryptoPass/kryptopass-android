@@ -18,3 +18,4 @@ rootProject.name = "kryptopass-android"
 include(":app")
 include(":core-protocol")
 include(":pairing-lab")
+include(":device-core")

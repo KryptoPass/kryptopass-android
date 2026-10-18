@@ -2,9 +2,14 @@
 
 package org.kryptopass.android.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
@@ -13,16 +18,29 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.res.pluralStringResource as quantityStringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import org.kryptopass.android.R
-
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.kryptopass.android.R
+import org.kryptopass.android.security.ClipboardCleanupPreferences
+import org.kryptopass.android.security.PassphraseLanguage
+import org.kryptopass.android.security.PassphraseOptions
+import org.kryptopass.android.security.PassphraseSeparator
+import org.kryptopass.android.security.PassphraseWordList
+import org.kryptopass.android.security.PasswordGenerator
+import org.kryptopass.android.security.PasswordOptions
+import org.kryptopass.android.security.PasswordStrength
+import org.kryptopass.android.security.PasswordStrengthMeter
+import org.kryptopass.android.security.SensitiveClipboard
+import kotlin.math.roundToInt
 
 @Composable
 fun ToolsScreen(actions: UiActions) {
@@ -152,153 +170,437 @@ fun FilePickerScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) 
     }
 }
 
+private enum class GeneratorMode { RANDOM, PASSPHRASE }
+
 @Composable
 fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
     val extended = LocalKryptoColors.current
-    val isDark = extended.isDark
-    var length by remember { mutableFloatStateOf(20f) }
-    var sample by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+
+    var mode by remember { mutableStateOf(GeneratorMode.RANDOM) }
+    var length by remember { mutableIntStateOf(PasswordGenerator.DEFAULT_LENGTH) }
     var lower by remember { mutableStateOf(true) }
     var upper by remember { mutableStateOf(true) }
     var digits by remember { mutableStateOf(true) }
     var symbols by remember { mutableStateOf(true) }
     var excludeConfusing by remember { mutableStateOf(true) }
+    var wordCount by remember { mutableIntStateOf(PasswordGenerator.DEFAULT_WORD_COUNT) }
+    var wordLanguage by remember { mutableStateOf(PassphraseLanguage.SPANISH) }
+    var separator by remember { mutableStateOf(PassphraseSeparator.HYPHEN) }
+    var capitalize by remember { mutableStateOf(false) }
+    var regenerate by remember { mutableIntStateOf(0) }
+    var revealed by remember { mutableStateOf(true) }
 
-    val passwords = listOf(
-        "K9#mQ2\$vL8!zW4*pT7@bX1",
-        "R5!xP9#kL2\$mN8@qW3*zV6",
-        "A7*yB3!mC9#kD2\$eF8@gH4",
-        "Z1@wX5#vU9*tS3!rQ7\$pM2",
+    val activeSets = listOf(lower, upper, digits, symbols).count { it }
+    val randomOptions = remember(length, lower, upper, digits, symbols, excludeConfusing) {
+        PasswordOptions(
+            length = length,
+            lowercase = lower,
+            uppercase = upper,
+            digits = digits,
+            symbols = symbols,
+            excludeConfusing = excludeConfusing,
+        )
+    }
+    val passphraseOptions = remember(wordCount, separator, capitalize) {
+        PassphraseOptions(wordCount = wordCount, separator = separator, capitalize = capitalize)
+    }
+    val wordList = remember(wordLanguage) { PassphraseWordList.load(context, wordLanguage) }
+    val password = remember(mode, randomOptions, passphraseOptions, wordLanguage, regenerate) {
+        when (mode) {
+            GeneratorMode.RANDOM -> PasswordGenerator.generate(randomOptions)
+            GeneratorMode.PASSPHRASE -> PasswordGenerator.generatePassphrase(passphraseOptions, wordList)
+        }
+    }
+    val entropyBits = remember(mode, randomOptions, passphraseOptions, wordLanguage) {
+        when (mode) {
+            GeneratorMode.RANDOM -> PasswordGenerator.entropyBits(randomOptions)
+            GeneratorMode.PASSPHRASE -> PasswordGenerator.passphraseEntropyBits(passphraseOptions, wordList.size)
+        }
+    }
+    val strength by produceState<PasswordStrength?>(initialValue = null, password) {
+        value = withContext(Dispatchers.Default) { PasswordStrengthMeter.measure(password) }
+    }
+
+    val currentStrength = strength
+    val strengthUi = passwordStrengthUi(currentStrength, extended.isDark)
+    val strengthLabel = s(strengthUi.label)
+    val entropyText = s(R.string.generator_entropy, entropyBits)
+    val progress = if (currentStrength == null) 0.04f else ((currentStrength.score + 1) / 5f).coerceIn(0.2f, 1f)
+    val visibilityLabel = s(if (revealed) R.string.generator_hide else R.string.generator_show)
+    val cleanupSeconds = ClipboardCleanupPreferences.getSeconds(context)
+    val clipboardNote = if (cleanupSeconds == ClipboardCleanupPreferences.NEVER) {
+        s(R.string.generator_clipboard_note_off)
+    } else {
+        s(R.string.generator_clipboard_note, cleanupSeconds)
+    }
+    val copiedMessage = s(R.string.generator_copied)
+    val appliedMessage = s(R.string.generator_applied)
+    val outputTitle = s(
+        if (mode == GeneratorMode.RANDOM) R.string.generator_title else R.string.generator_title_passphrase,
     )
-    val currentPassword = passwords[sample % passwords.size]
+    val regenerateLabel = s(
+        if (mode == GeneratorMode.RANDOM) R.string.generator_regenerate else R.string.generator_regenerate_passphrase,
+    )
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = Color(0xFF3B7BFF),
+        activeTrackColor = Color(0xFF3B7BFF),
+    )
 
     PageBody {
-        // Card 1: Password Display & Actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KryptoFilterChip(
+                selected = mode == GeneratorMode.RANDOM,
+                onClick = { mode = GeneratorMode.RANDOM },
+                label = s(R.string.generator_mode_random),
+                icon = Icons.Outlined.Password,
+            )
+            KryptoFilterChip(
+                selected = mode == GeneratorMode.PASSPHRASE,
+                onClick = { mode = GeneratorMode.PASSPHRASE },
+                label = s(R.string.generator_mode_passphrase),
+                icon = Icons.Outlined.AutoAwesome,
+            )
+        }
+
         KryptoCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "CONTRASEÑA GENERADA",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = extended.textSecondary,
-                )
-                val passBoxBg = if (isDark) Color(0xFF121214) else Color(0xFFF3F2F8)
-                val strengthBg = if (isDark) Color(0xFF132D1E) else Color(0xFFE6F4EA)
-                val strengthTextColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF1E8E3E)
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = passBoxBg,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 12.dp),
-                        contentAlignment = Alignment.Center,
+                    Text(
+                        text = outputTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = extended.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { revealed = !revealed },
+                        modifier = Modifier.size(32.dp),
                     ) {
-                        Text(
-                            text = currentPassword,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = extended.textPrimary,
+                        Icon(
+                            if (revealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = visibilityLabel,
+                            tint = extended.textSecondary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = strengthBg,
+                    color = if (extended.isDark) Color(0xFF121214) else Color(0xFFF3F2F8),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = if (revealed) password else "•".repeat(password.length),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 17.sp,
+                                lineHeight = 23.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = extended.textPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Seguridad: Muy alta (128 bits)",
+                        text = s(R.string.generator_strength, strengthLabel),
                         style = MaterialTheme.typography.labelSmall,
-                        color = strengthTextColor,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        color = strengthUi.color,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = entropyText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extended.textSecondary,
                     )
                 }
+
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(6.dp)
+                        .background(extended.cardBorder, RoundedCornerShape(3.dp)),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(progress).fillMaxHeight()
+                            .background(strengthUi.color, RoundedCornerShape(3.dp)),
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { sample++ },
+                        onClick = { regenerate++ },
                         shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1f).height(46.dp),
                     ) {
                         Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Otra contraseña", fontSize = 12.sp, maxLines = 1)
+                        Text(regenerateLabel, fontSize = 12.sp, maxLines = 1)
                     }
                     Button(
-                        onClick = actions.preview,
+                        onClick = {
+                            SensitiveClipboard.copy(context, password, cleanupSeconds)
+                            actions.notify(copiedMessage)
+                        },
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = extended.accent),
                         modifier = Modifier.weight(1f).height(46.dp),
                     ) {
                         Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp), tint = Color.White)
                         Spacer(Modifier.width(6.dp))
-                        Text("Copiar", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(s(R.string.copy), color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
+
+                Text(
+                    text = clipboardNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extended.textSecondary,
+                )
             }
         }
 
-        // Card 2: Configuration & Parameters
-        KryptoCard {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        when (mode) {
+            GeneratorMode.RANDOM -> KryptoCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s(R.string.generator_length),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = extended.textPrimary,
+                        )
+                        ValuePill(length.toString())
+                    }
+
+                    Slider(
+                        value = length.toFloat(),
+                        onValueChange = {
+                            length = it.roundToInt().coerceIn(PasswordGenerator.MIN_LENGTH, PasswordGenerator.MAX_LENGTH)
+                        },
+                        valueRange = PasswordGenerator.MIN_LENGTH.toFloat()..PasswordGenerator.MAX_LENGTH.toFloat(),
+                        steps = PasswordGenerator.MAX_LENGTH - PasswordGenerator.MIN_LENGTH - 1,
+                        colors = sliderColors,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(12, 16, 20, 24, 32, 48, 64).forEach { preset ->
+                            KryptoFilterChip(
+                                selected = length == preset,
+                                onClick = { length = preset },
+                                label = preset.toString(),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = extended.cardBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+
+                    ToggleRow(
+                        s(R.string.generator_lowercase), lower,
+                        enabled = !lower || activeSets > 1,
+                    ) { lower = it }
+                    ToggleRow(
+                        s(R.string.generator_uppercase), upper,
+                        enabled = !upper || activeSets > 1,
+                    ) { upper = it }
+                    ToggleRow(
+                        s(R.string.generator_numbers), digits,
+                        enabled = !digits || activeSets > 1,
+                    ) { digits = it }
+                    ToggleRow(
+                        s(R.string.generator_symbols), symbols,
+                        enabled = !symbols || activeSets > 1,
+                    ) { symbols = it }
+                    ToggleRow(
+                        s(R.string.generator_exclude_confusing), excludeConfusing,
+                    ) { excludeConfusing = it }
+                }
+            }
+
+            GeneratorMode.PASSPHRASE -> KryptoCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s(R.string.generator_word_count),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = extended.textPrimary,
+                        )
+                        ValuePill(wordCount.toString())
+                    }
+
+                    Slider(
+                        value = wordCount.toFloat(),
+                        onValueChange = {
+                            wordCount = it.roundToInt().coerceIn(
+                                PasswordGenerator.MIN_WORD_COUNT,
+                                PasswordGenerator.MAX_WORD_COUNT,
+                            )
+                        },
+                        valueRange = PasswordGenerator.MIN_WORD_COUNT.toFloat()..PasswordGenerator.MAX_WORD_COUNT.toFloat(),
+                        steps = PasswordGenerator.MAX_WORD_COUNT - PasswordGenerator.MIN_WORD_COUNT - 1,
+                        colors = sliderColors,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        (PasswordGenerator.MIN_WORD_COUNT..PasswordGenerator.MAX_WORD_COUNT).forEach { preset ->
+                            KryptoFilterChip(
+                                selected = wordCount == preset,
+                                onClick = { wordCount = preset },
+                                label = preset.toString(),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = extended.cardBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+
                     Text(
-                        "Longitud de la contraseña",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = s(R.string.generator_word_list),
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = extended.textPrimary,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.5f) else Color(0xFFDCE2F9),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = length.toInt().toString(),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        KryptoFilterChip(
+                            selected = wordLanguage == PassphraseLanguage.SPANISH,
+                            onClick = { wordLanguage = PassphraseLanguage.SPANISH },
+                            label = s(R.string.generator_word_list_spanish),
+                        )
+                        KryptoFilterChip(
+                            selected = wordLanguage == PassphraseLanguage.ENGLISH,
+                            onClick = { wordLanguage = PassphraseLanguage.ENGLISH },
+                            label = s(R.string.generator_word_list_english),
                         )
                     }
+
+                    HorizontalDivider(color = extended.cardBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+
+                    Text(
+                        text = s(R.string.generator_separator),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = extended.textPrimary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KryptoFilterChip(
+                            selected = separator == PassphraseSeparator.HYPHEN,
+                            onClick = { separator = PassphraseSeparator.HYPHEN },
+                            label = s(R.string.generator_separator_hyphen),
+                        )
+                        KryptoFilterChip(
+                            selected = separator == PassphraseSeparator.SPACE,
+                            onClick = { separator = PassphraseSeparator.SPACE },
+                            label = s(R.string.generator_separator_space),
+                        )
+                        KryptoFilterChip(
+                            selected = separator == PassphraseSeparator.DOT,
+                            onClick = { separator = PassphraseSeparator.DOT },
+                            label = s(R.string.generator_separator_dot),
+                        )
+                        KryptoFilterChip(
+                            selected = separator == PassphraseSeparator.NONE,
+                            onClick = { separator = PassphraseSeparator.NONE },
+                            label = s(R.string.generator_separator_none),
+                        )
+                    }
+
+                    HorizontalDivider(color = extended.cardBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+
+                    ToggleRow(s(R.string.generator_capitalize), capitalize) { capitalize = it }
                 }
-                Slider(
-                    value = length,
-                    onValueChange = { length = it },
-                    valueRange = 8f..64f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFF3B7BFF),
-                        activeTrackColor = Color(0xFF3B7BFF),
-                    ),
-                )
-                HorizontalDivider(color = extended.cardBorder, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
-                ToggleRow("Letras minúsculas (a-z)", lower) { lower = it }
-                ToggleRow("Letras mayúsculas (A-Z)", upper) { upper = it }
-                ToggleRow("Números (0-9)", digits) { digits = it }
-                ToggleRow("Símbolos especiales (!@#$...)", symbols) { symbols = it }
-                ToggleRow("Excluir caracteres confusos (l, 1, I, O, 0)", excludeConfusing) { excludeConfusing = it }
             }
         }
 
         val editor = route.editorKey?.let { state.drafts[it] }
         val fieldIndex = route.context.toIntOrNull()
-        if (editor != null && fieldIndex != null) {
+        if (editor != null && fieldIndex != null && fieldIndex in editor.values.indices) {
             PrimaryButton(
-                label = "Usar en el elemento",
+                label = s(R.string.generator_use_in_entry),
                 icon = Icons.Outlined.Check,
             ) {
-                editor.values[fieldIndex] = currentPassword
+                editor.values[fieldIndex] = password
+                actions.notify(appliedMessage)
                 actions.back()
             }
         }
         Spacer(Modifier.height(88.dp))
     }
+}
+
+@Composable
+private fun ValuePill(value: String) {
+    val extended = LocalKryptoColors.current
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (extended.isDark) Color(0xFF1E3A8A).copy(alpha = 0.5f) else Color(0xFFDCE2F9),
+    ) {
+        Text(
+            text = value,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            color = if (extended.isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+private data class PasswordStrengthUi(@StringRes val label: Int, val color: Color)
+
+private fun passwordStrengthUi(strength: PasswordStrength?, isDark: Boolean): PasswordStrengthUi {
+    val score = strength?.score ?: 0
+    val label = when (score) {
+        0 -> R.string.generator_strength_very_low
+        1 -> R.string.generator_strength_low
+        2 -> R.string.generator_strength_medium
+        3 -> R.string.generator_strength_high
+        else -> R.string.generator_strength_very_high
+    }
+    val color = when (score) {
+        0 -> if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+        1 -> if (isDark) Color(0xFFFB923C) else Color(0xFFEA580C)
+        2 -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        3 -> if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+        else -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    }
+    return PasswordStrengthUi(label, color)
 }

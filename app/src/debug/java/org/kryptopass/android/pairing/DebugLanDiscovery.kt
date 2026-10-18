@@ -16,15 +16,26 @@ data class LanPeerEndpoint(
     val serviceName: String,
     val host: String,
     val port: Int,
+    /** Present only for the persistent Desktop recovery service. */
+    val mode: String? = null,
+    /** Untrusted mDNS hint; callers must still validate the complete identity against trust. */
+    val deviceIdHint: String? = null,
 )
 
 /** Debug-only mDNS discovery for KryptoPass WebRTC endpoints. */
 class DebugLanDiscovery(
     context: Context,
     private val listener: Listener,
+    /** Recovery discovery sees only the persistent resume service. Manual search hides it. */
+    private val onlyResume: Boolean = false,
+    /** Optional canonical Desktop DeviceId filter for recovery discovery. */
+    private val deviceIdHint: String? = null,
 ) : AutoCloseable {
     interface Listener {
         fun onEndpointsChanged(endpoints: List<LanPeerEndpoint>)
+
+        /** Called after Android reports discovery active; useful for bounded restart policy. */
+        fun onDiscoveryStarted() = Unit
 
         /** Deliberately carries no peer-controlled name, address, or exception text. */
         fun onError()
@@ -54,6 +65,10 @@ class DebugLanDiscovery(
     private var activeResolve: ResolveRequest? = null
     private val endpoints = LinkedHashMap<String, LanPeerEndpoint>()
     private var diagnosticEvents = 0
+
+    init {
+        require(deviceIdHint == null || isValidDeviceIdHint(deviceIdHint))
+    }
 
     /** Starts discovery explicitly. Repeated calls while running have no effect. */
     fun start() {
@@ -95,6 +110,11 @@ class DebugLanDiscovery(
                     if (isCurrentListener(requestedGeneration, this)) {
                         discoveryRunning = true
                         diagnostic(Stage.STARTED)
+                        try {
+                            listener.onDiscoveryStarted()
+                        } catch (_: Exception) {
+                            // A failed owner callback must not unwind Android's NSD callback.
+                        }
                         discoveryStartTimeout?.let(mainHandler::removeCallbacks)
                         discoveryStartTimeout = null
                     }
@@ -226,13 +246,15 @@ class DebugLanDiscovery(
         if (isStillTracked) trackedRequests.remove(request.key)
 
         if (isStillTracked && isCurrent(request.generation)) {
-            if (resolvedInfo != null && hasRequiredAttributes(resolvedInfo)) {
+            val attributes = resolvedInfo?.let(::validatedAttributes)
+            if (resolvedInfo != null && attributes != null) {
                 val source = request.serviceInfo
                 val name = resolvedInfo.serviceName
                 val addresses = if (Build.VERSION.SDK_INT >= 34) resolvedInfo.hostAddresses
                     else listOfNotNull(resolvedInfo.host)
                 val address = addresses.take(8).mapNotNull { it.hostAddress }
-                    .firstOrNull(DebugLanAddress::isAllowed)
+                    .filter(DebugLanAddress::isAllowed)
+                    .maxByOrNull(DebugLanAddress::priority)
                 val port = resolvedInfo.port
                 val invalidReason = when {
                     name != source.serviceName || name.isNullOrBlank() || name.length > MAX_SERVICE_NAME_CHARS -> Stage.NAME_MISMATCH
@@ -244,7 +266,13 @@ class DebugLanDiscovery(
                 if (invalidReason == null) {
                     val resolvedAddress = checkNotNull(address)
                     val resolvedName = checkNotNull(name)
-                    val endpoint = LanPeerEndpoint(resolvedName, resolvedAddress, port)
+                    val endpoint = LanPeerEndpoint(
+                        serviceName = resolvedName,
+                        host = resolvedAddress,
+                        port = port,
+                        mode = attributes.mode,
+                        deviceIdHint = attributes.deviceId,
+                    )
                     if (endpoints.size < MAX_ENDPOINTS || request.key in endpoints) {
                         val previous = endpoints.put(request.key, endpoint)
                         diagnostic(Stage.RESOLVED)
@@ -330,14 +358,30 @@ class DebugLanDiscovery(
         !closed && started && generation == requestedGeneration && discoveryListener === expectedListener
     }
 
-    private fun hasRequiredAttributes(serviceInfo: NsdServiceInfo): Boolean {
+    private fun validatedAttributes(serviceInfo: NsdServiceInfo): ValidatedAttributes? {
         return try {
-            serviceInfo.attributes[ATTRIBUTE_VERSION]?.toString(Charsets.UTF_8) == ATTRIBUTE_VERSION_VALUE &&
-                serviceInfo.attributes[ATTRIBUTE_TRANSPORT]?.toString(Charsets.UTF_8) == ATTRIBUTE_TRANSPORT_VALUE
+            val attributes = serviceInfo.attributes
+            val version = attributes[ATTRIBUTE_VERSION]?.toString(Charsets.UTF_8)
+            val transport = attributes[ATTRIBUTE_TRANSPORT]?.toString(Charsets.UTF_8)
+            if (version != ATTRIBUTE_VERSION_VALUE || transport != ATTRIBUTE_TRANSPORT_VALUE) return null
+            val mode = attributes[ATTRIBUTE_MODE]?.toString(Charsets.UTF_8)
+            val device = attributes[ATTRIBUTE_DEVICE]?.toString(Charsets.UTF_8)
+            when {
+                onlyResume -> {
+                    if (mode != RESUME_MODE || device == null || !isValidDeviceIdHint(device)) return null
+                    if (deviceIdHint != null && deviceIdHint != device) return null
+                    ValidatedAttributes(mode, device)
+                }
+                mode == RESUME_MODE -> null // Keep the manual device picker free of duplicate resume rows.
+                else -> ValidatedAttributes(mode, null)
+            }
         } catch (_: Exception) {
-            false
+            null
         }
     }
+
+    private fun isValidDeviceIdHint(value: String): Boolean =
+        DEVICE_ID_HINT.matches(value) && value.any { it != '0' }
 
     private fun serviceKey(serviceInfo: NsdServiceInfo): String =
         "${normalizeType(serviceInfo.serviceType)}\u0000${serviceInfo.serviceName}"
@@ -360,6 +404,8 @@ class DebugLanDiscovery(
         NAME_MISMATCH, TYPE_MISMATCH, NO_LAN_ADDRESS, INVALID_PORT,
     }
 
+    private data class ValidatedAttributes(val mode: String?, val deviceId: String?)
+
     private companion object {
         const val LOG_TAG = "KryptoPassLan"
         const val MAX_DIAGNOSTIC_EVENTS = 32
@@ -368,8 +414,12 @@ class DebugLanDiscovery(
         const val ATTRIBUTE_VERSION_VALUE = "1"
         const val ATTRIBUTE_TRANSPORT = "transport"
         const val ATTRIBUTE_TRANSPORT_VALUE = "webrtc"
+        const val ATTRIBUTE_MODE = "mode"
+        const val ATTRIBUTE_DEVICE = "device"
+        const val RESUME_MODE = "resume"
+        val DEVICE_ID_HINT = Regex("[0-9a-f]{64}")
         const val MAX_TRACKED_RESOLVES = 16
-        const val MAX_ENDPOINTS = 32
+        const val MAX_ENDPOINTS = 16
         const val MAX_SERVICE_NAME_CHARS = 128
         const val DISCOVERY_START_TIMEOUT_MS = 15_000L
         const val RESOLVE_TIMEOUT_MS = 5_000L

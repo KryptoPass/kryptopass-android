@@ -16,6 +16,22 @@ object DebugLanAddress {
         return isAllowedIpv4(host) || isAllowedIpv6(host)
     }
 
+    /**
+     * Scores allowed IP addresses so that Wi-Fi / standard home and office LAN subnets (192.168.x.x, 10.x.x.x)
+     * are prioritized over container/bridge interfaces (e.g. Docker 172.17.x.x - 172.31.x.x), link-local, or loopback.
+     */
+    fun priority(host: String): Int {
+        if (!isAllowed(host)) return -1
+        if (host.startsWith("192.168.")) return 100
+        if (host.startsWith("10.")) return 80
+        if (isAllowedIpv6(host) && !host.startsWith("::1")) return 60
+        val octets = host.split('.')
+        if (octets.size == 4 && octets[0] == "172") return 40
+        if (host.startsWith("169.254.")) return 20
+        return 10
+    }
+
+
     private fun isAllowedIpv4(host: String): Boolean {
         if (!ipv4Pattern.matches(host)) return false
         val octets = host.split('.')

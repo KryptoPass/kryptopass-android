@@ -642,14 +642,20 @@ internal object PairingLabRunner {
 
             notifyState(listener, PairingLabState.PERSISTING_TRUST)
             remainingMillis()
-            val established = EstablishedSession(
-                peer = remoteIdentity,
-                mode = mode,
-                sas = sasEmojis,
-                transport = transport,
-                noise = secureTransport,
-                codec = codec,
-            )
+            val sessionLocalDeviceId = localIdentity.deviceId()
+            val established = try {
+                EstablishedSession(
+                    peer = remoteIdentity,
+                    mode = mode,
+                    sas = sasEmojis,
+                    transport = transport,
+                    noise = secureTransport,
+                    codec = codec,
+                    localDeviceId = sessionLocalDeviceId,
+                )
+            } finally {
+                sessionLocalDeviceId.fill(0)
+            }
 
             // Prepare the return value before the final fallible trust operation.
             if (mode == PairingMode.PAIRING) {

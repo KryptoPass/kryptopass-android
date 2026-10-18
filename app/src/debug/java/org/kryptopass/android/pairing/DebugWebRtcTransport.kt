@@ -1,6 +1,10 @@
 package org.kryptopass.android.pairing
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.RouteInfo
 import android.os.Looper
 import android.util.JsonReader
 import android.util.JsonToken
@@ -38,6 +42,8 @@ import org.webrtc.Logging
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RTCStatsCollectorCallback
+import org.webrtc.RTCStatsReport
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 
@@ -46,14 +52,23 @@ import org.webrtc.SessionDescription
  * not authenticate or trust the remote identity. Noise and local approval remain the engine's
  * responsibility.
  */
-class DebugWebRtcTransport(
+class DebugWebRtcTransport private constructor(
     context: Context,
     private val host: String,
     private val port: Int,
-    sessionId: ByteArray,
+    sessionId: ByteArray?,
+    private val resumeMode: Boolean,
+    private val durableLocalDeviceIdHex: String?,
+    private val internetRelayOrigin: String? = null,
+    private val internetRoomHex: String? = null,
+    private val internetLocalDeviceIdHex: String? = null,
+    expectedInternetSessionId: ByteArray? = null,
 ) : DebugConnectableTransport {
+    constructor(context: Context, host: String, port: Int, sessionId: ByteArray) :
+        this(context, host, port, sessionId, false, null)
+
     private val applicationContext = context.applicationContext
-    private val sessionIdBytes = sessionId.copyOf()
+    private var sessionIdBytes = sessionId?.copyOf() ?: ByteArray(SESSION_ID_SIZE)
     private val closedFlag = AtomicBoolean(false)
     private val connectStarted = AtomicBoolean(false)
     private val stateLock = Object()
@@ -65,12 +80,15 @@ class DebugWebRtcTransport(
     private var okHttpClient: OkHttpClient? = null
     private var webSocket: WebSocket? = null
     private var webSocketOpened = false
+    private var resumeReadyReceived = false
+    private var internetReadyReceived = false
+    private val internetExpectedSessionIdBytes = expectedInternetSessionId?.copyOf()
+    private val internetMode = internetRelayOrigin != null
     private var peerConnectionFactory: PeerConnectionFactory? = null
     private var peerConnection: PeerConnection? = null
     private var dataChannel: DataChannel? = null
     private var localOffer: SessionDescription? = null
     private var localDescriptionSet = false
-    private var gatheringComplete = false
     private var candidateEventCount = 0
     private var offerSent = false
     private var answerReceived = false
@@ -80,14 +98,35 @@ class DebugWebRtcTransport(
     private var remoteEof = false
     private var sendInProgress = false
     private var stage = WebRtcStage.FACTORY
+    private var usableLocalCandidateObserved = false
+    private var lastLocalCandidateNanos = 0L
     private var incomingAssembly: IncomingAssembly? = null
     private val incomingFrames = ArrayDeque<LabTransportFrame>()
 
     init {
-        if (port !in 1..65535 || !DebugLanAddress.isAllowed(host) ||
-            sessionIdBytes.size != SESSION_ID_SIZE || sessionIdBytes.all { it == 0.toByte() }
-        ) {
+        val roomHex = internetRoomHex
+        val localDeviceHex = internetLocalDeviceIdHex
+        val expectedInternetSession = internetExpectedSessionIdBytes
+        val durableLocalId = durableLocalDeviceIdHex
+        val validInternet = internetRelayOrigin != null &&
+            DebugInternetTransportConfig.isValidRelayOrigin(internetRelayOrigin) &&
+            roomHex != null && INTERNET_ROOM_ID.matches(roomHex) && roomHex.any { it != '0' } &&
+            localDeviceHex != null && DURABLE_DEVICE_ID.matches(localDeviceHex) && localDeviceHex.any { it != '0' } &&
+            port == 0 && host.isEmpty() && resumeMode &&
+            durableLocalDeviceIdHex == null &&
+            (expectedInternetSession?.let { bytes ->
+                bytes.size == SESSION_ID_SIZE && bytes.any { byte: Byte -> byte != 0.toByte() }
+            } != false)
+        val validLan = internetRelayOrigin == null && internetRoomHex == null && internetLocalDeviceIdHex == null &&
+            internetExpectedSessionIdBytes == null && port in 1..65535 && DebugLanAddress.isAllowed(host) &&
+            (!resumeMode && (sessionIdBytes.size == SESSION_ID_SIZE && sessionIdBytes.any { it != 0.toByte() }) ||
+                (resumeMode && sessionId == null)) &&
+            (!resumeMode && durableLocalDeviceIdHex == null) &&
+            (durableLocalId == null || DURABLE_DEVICE_ID.matches(durableLocalId) &&
+                durableLocalId != "0".repeat(64))
+        if (!validInternet && !validLan) {
             sessionIdBytes.fill(0)
+            internetExpectedSessionIdBytes?.fill(0)
             throw IllegalArgumentException("Invalid LAN transport parameters")
         }
     }
@@ -96,8 +135,12 @@ class DebugWebRtcTransport(
      * Connects to the peer's literal LAN address, negotiates a complete ICE offer/answer, and
      * returns only after the reliable data channel is open. Must be called off the main thread.
      */
-    override fun connect() {
+    override fun connect() = connect(CONNECT_TIMEOUT_MS)
+
+    /** Connects within a caller-owned monotonic deadline. */
+    fun connect(timeoutMillis: Long) {
         requireWorkerThread()
+        if (timeoutMillis <= 0L) throw transportFailure(PairingLabTransportError.TIMEOUT)
         synchronized(stateLock) {
             throwIfTerminatedLocked()
             if (!connectStarted.compareAndSet(false, true)) {
@@ -106,7 +149,7 @@ class DebugWebRtcTransport(
             }
         }
 
-        val connectionDeadline = deadlineAfter(CONNECT_TIMEOUT_MS)
+        val connectionDeadline = deadlineAfter(minOf(timeoutMillis, CONNECT_TIMEOUT_MS))
         try {
             setStage(WebRtcStage.FACTORY)
             createPeerConnection()
@@ -121,6 +164,22 @@ class DebugWebRtcTransport(
             }
             awaitState(minOf(connectionDeadline, deadlineAfter(WEBSOCKET_TIMEOUT_MS))) {
                 webSocketOpened
+            }
+
+            if (internetMode) {
+                setStage(WebRtcStage.RESUME_READY)
+                awaitState(connectionDeadline) { internetReadyReceived }
+                val socket = synchronized(stateLock) {
+                    throwIfTerminatedLocked()
+                    webSocket ?: throw transportFailure(PairingLabTransportError.CLOSED)
+                }
+                if (!socket.send(encodeInternetRequest(checkNotNull(internetLocalDeviceIdHex)))) {
+                    throw transportFailure(PairingLabTransportError.IO)
+                }
+                awaitState(connectionDeadline) { resumeReadyReceived }
+            } else if (resumeMode) {
+                setStage(WebRtcStage.RESUME_READY)
+                awaitState(connectionDeadline) { resumeReadyReceived }
             }
 
             setStage(WebRtcStage.LOCAL_ICE)
@@ -152,6 +211,7 @@ class DebugWebRtcTransport(
             setStage(WebRtcStage.OPEN)
             closeSignalingAfterDataChannelOpen()
             synchronized(stateLock) { throwIfTerminatedLocked() }
+            if (internetMode) logSelectedInternetIcePath()
         } catch (error: PairingLabTransportException) {
             terminate(error.error)
             throw error
@@ -260,6 +320,17 @@ class DebugWebRtcTransport(
     /** Closes the carrier and wakes blocked operations without waiting for native cleanup. */
     override fun close() = terminate(PairingLabTransportError.CLOSED)
 
+    /** Returns the WebSocket-ready session id after resume transport negotiation completes. */
+    fun copyNegotiatedSessionId(): ByteArray = synchronized(stateLock) {
+        throwIfTerminatedLocked()
+        if (!connectStarted.get() || !dataChannelOpen || (resumeMode && !resumeReadyReceived) ||
+            sessionIdBytes.size != SESSION_ID_SIZE || sessionIdBytes.all { it == 0.toByte() }
+        ) {
+            throw transportFailure(PairingLabTransportError.CLOSED)
+        }
+        sessionIdBytes.copyOf()
+    }
+
     override fun toString(): String = "DebugWebRtcTransport([redacted])"
 
     private fun createPeerConnection() {
@@ -270,10 +341,10 @@ class DebugWebRtcTransport(
         }
 
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
-            iceServers = emptyList()
+            iceServers = if (internetMode) DebugInternetTransportConfig.iceServers() else emptyList()
             iceTransportsType = PeerConnection.IceTransportsType.ALL
             tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             iceCandidatePoolSize = 0
         }
         val peer = factory.createPeerConnection(configuration, MediaConstraints(), peerObserver)
@@ -350,11 +421,25 @@ class DebugWebRtcTransport(
         )
 
         val gatheringDeadline = minOf(connectionDeadline, deadlineAfter(ICE_GATHER_TIMEOUT_MS))
-        awaitState(gatheringDeadline) { localDescriptionSet && gatheringComplete }
-        val gathered = synchronized(stateLock) {
-            throwIfTerminatedLocked()
-            peerConnection?.localDescription ?: throw transportFailure(PairingLabTransportError.IO)
+        // Android's network monitor starts asynchronously. COMPLETE can arrive while it
+        // has only loopback; wait for a usable LAN candidate, including late interfaces.
+        awaitState(gatheringDeadline) { localDescriptionSet && usableLocalCandidateObserved }
+        synchronized(stateLock) {
+            while (true) {
+                throwIfTerminatedLocked()
+                val now = System.nanoTime()
+                val settleUntil = minOf(gatheringDeadline, lastLocalCandidateNanos + 250_000_000L)
+                if (now >= settleUntil) break
+                try { waitNanos(stateLock, settleUntil - now) }
+                catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw transportFailure(PairingLabTransportError.CANCELLED)
+                }
+            }
         }
+        // Native getters can invoke the signaling thread; never call one while holding
+        // the observer lock, because that thread also delivers candidate callbacks.
+        val gathered = peer.localDescription ?: throw transportFailure(PairingLabTransportError.IO)
         // connect() filters unsupported local interfaces before applying strict SDP validation.
         return gathered
     }
@@ -380,7 +465,10 @@ class DebugWebRtcTransport(
 
                 override fun onCreateFailure(error: String) = terminate(PairingLabTransportError.IO)
 
-                override fun onSetFailure(error: String) = terminate(PairingLabTransportError.IO)
+                override fun onSetFailure(error: String) {
+                    if (internetMode) Log.w(LOG_TAG, "Internet RTC setRemoteDescription failure")
+                    terminate(PairingLabTransportError.IO)
+                }
             },
             SessionDescription(SessionDescription.Type.ANSWER, sdp),
         )
@@ -390,7 +478,12 @@ class DebugWebRtcTransport(
     private fun createOkHttpClient(): OkHttpClient =
         OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
-            .socketFactory(BoundedSocketFactory(SocketFactory.getDefault(), MAX_SIGNAL_SOCKET_BYTES))
+            .socketFactory(
+                BoundedSocketFactory(
+                    if (internetMode) SocketFactory.getDefault() else lanSocketFactory(applicationContext, host),
+                    MAX_SIGNAL_SOCKET_BYTES,
+                ),
+            )
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
@@ -412,6 +505,16 @@ class DebugWebRtcTransport(
             .build()
 
     private fun signalingUrl(): String {
+        if (internetMode) {
+            val origin = checkNotNull(internetRelayOrigin).trimEnd('/')
+            return "$origin$INTERNET_SIGNALING_PATH_PREFIX${checkNotNull(internetRoomHex)}/join"
+        }
+        if (resumeMode) {
+            val urlHost = if (host.indexOf(':') >= 0) "[$host]" else host
+            val resumePath = durableLocalDeviceIdHex?.let { "$RESUME_SIGNALING_PATH/$it" }
+                ?: RESUME_SIGNALING_PATH
+            return "ws://$urlHost:$port$resumePath"
+        }
         val sessionHex = synchronized(stateLock) {
             throwIfTerminatedLocked()
             buildString(sessionIdBytes.size * 2) {
@@ -424,6 +527,44 @@ class DebugWebRtcTransport(
         }
         val urlHost = if (host.indexOf(':') >= 0) "[$host]" else host
         return "ws://$urlHost:$port$SIGNALING_PATH_PREFIX$sessionHex"
+    }
+
+    /** Prefer the Wi-Fi/Ethernet network that owns a matching private LAN route. */
+    private fun lanSocketFactory(context: Context, literalHost: String): SocketFactory {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return SocketFactory.getDefault()
+        val destination = try {
+            // literalHost has already passed the strict IPv4/IPv6 allowlist; this cannot perform DNS.
+            InetAddress.getByName(literalHost)
+        } catch (_: Exception) {
+            return SocketFactory.getDefault()
+        }
+        val candidates = try { manager.allNetworks.toList() } catch (_: Exception) { emptyList() }
+        var bestNetwork: Network? = null
+        var bestScore = -1
+        for (network in candidates) {
+            val capabilities = try { manager.getNetworkCapabilities(network) } catch (_: Exception) { null } ?: continue
+            val wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            val ethernet = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            if (!wifi && !ethernet) continue
+            val properties = try { manager.getLinkProperties(network) } catch (_: Exception) { null } ?: continue
+            val matchingPrefix = properties.routes.asSequence()
+                .mapNotNull { route -> route.takeIf { matches(it, destination) }?.destination?.prefixLength }
+                .maxOrNull() ?: continue
+            val score = matchingPrefix * 4 + if (wifi) 2 else 1
+            if (score > bestScore) {
+                bestScore = score
+                bestNetwork = network
+            }
+        }
+        return try { bestNetwork?.socketFactory ?: SocketFactory.getDefault() }
+        catch (_: Exception) { SocketFactory.getDefault() }
+    }
+
+    private fun matches(route: RouteInfo, destination: InetAddress): Boolean = try {
+        route.destination?.contains(destination) == true
+    } catch (_: Exception) {
+        false
     }
 
     private fun encodeSignal(type: String, sdp: String): String {
@@ -441,6 +582,26 @@ class DebugWebRtcTransport(
             throw transportFailure(PairingLabTransportError.IO)
         }
         return json
+    }
+
+    private fun encodeInternetRequest(deviceIdHex: String): String {
+        if (!DURABLE_DEVICE_ID.matches(deviceIdHex) || deviceIdHex.all { it == '0' }) {
+            throw transportFailure(PairingLabTransportError.IO)
+        }
+        val output = StringWriter()
+        JsonWriter(output).use { writer ->
+            writer.isLenient = false
+            writer.beginObject()
+                .name("v").value(1)
+                .name("type").value("request")
+                .name("device").value(deviceIdHex)
+                .endObject()
+        }
+        return output.toString().also {
+            if (strictUtf8Length(it, MAX_READY_SIGNAL_BYTES) == null) {
+                throw transportFailure(PairingLabTransportError.IO)
+            }
+        }
     }
 
     private fun parseAnswerSignal(text: String): String? {
@@ -483,7 +644,95 @@ class DebugWebRtcTransport(
         }
     }
 
-    /** Strict, bounded validation of the data-only SDP and every host/prflx ICE candidate. */
+    /** Parses the server's first resume frame before any SDP is exchanged. */
+    private fun parseResumeReadySignal(text: String): ByteArray? {
+        if (text.length > MAX_RESUME_READY_CHARS || strictUtf8Length(text, MAX_RESUME_READY_BYTES) == null) {
+            return null
+        }
+        return try {
+            var version: String? = null
+            var type: String? = null
+            var session: String? = null
+            val names = HashSet<String>(3)
+            JsonReader(StringReader(text)).use { reader ->
+                reader.isLenient = false
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val name = reader.nextName()
+                    if (!names.add(name)) return null
+                    when (name) {
+                        "v" -> {
+                            if (reader.peek() != JsonToken.NUMBER) return null
+                            version = reader.nextString()
+                        }
+                        "type" -> {
+                            if (reader.peek() != JsonToken.STRING) return null
+                            type = reader.nextString()
+                        }
+                        "session" -> {
+                            if (reader.peek() != JsonToken.STRING) return null
+                            session = reader.nextString()
+                        }
+                        else -> return null
+                    }
+                }
+                reader.endObject()
+                if (reader.peek() != JsonToken.END_DOCUMENT) return null
+            }
+            if (names != RESUME_READY_FIELDS || version != "1" || type != "resume") return null
+            val encodedSession = session ?: return null
+            if (!LOWER_HEX_SESSION.matches(encodedSession)) return null
+            val bytes = ByteArray(SESSION_ID_SIZE)
+            for (index in bytes.indices) {
+                val high = encodedSession[index * 2].digitToIntOrNull(16) ?: return null
+                val low = encodedSession[index * 2 + 1].digitToIntOrNull(16) ?: return null
+                bytes[index] = ((high shl 4) or low).toByte()
+            }
+            if (bytes.all { it == 0.toByte() }) {
+                bytes.fill(0)
+                null
+            } else {
+                bytes
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseInternetReadySignal(text: String): Boolean {
+        if (text.length > MAX_READY_SIGNAL_CHARS || strictUtf8Length(text, MAX_READY_SIGNAL_BYTES) == null) return false
+        return try {
+            var version: String? = null
+            var type: String? = null
+            val names = HashSet<String>(2)
+            JsonReader(StringReader(text)).use { reader ->
+                reader.isLenient = false
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val name = reader.nextName()
+                    if (!names.add(name)) return false
+                    when (name) {
+                        "v" -> {
+                            if (reader.peek() != JsonToken.NUMBER) return false
+                            version = reader.nextString()
+                        }
+                        "type" -> {
+                            if (reader.peek() != JsonToken.STRING) return false
+                            type = reader.nextString()
+                        }
+                        else -> return false
+                    }
+                }
+                reader.endObject()
+                if (reader.peek() != JsonToken.END_DOCUMENT) return false
+            }
+            names == READY_SIGNAL_FIELDS && version == "1" && type == "ready"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Strict, bounded validation of data-only SDP and each candidate allowed by its transport. */
     private fun isSafeDataOnlySdp(sdp: String): Boolean {
         val lines = splitSdpLines(sdp) ?: return false
         val mediaLines = lines.filter { it.startsWith("m=") }
@@ -507,6 +756,20 @@ class DebugWebRtcTransport(
         return candidateCount in 1..MAX_CANDIDATES
     }
 
+    private fun hasInternetCandidatePolicyViolation(sdp: String): Boolean {
+        val lines = splitSdpLines(sdp) ?: return false
+        var candidateCount = 0
+        for (line in lines) {
+            if (line.startsWith("a=candidate:")) {
+                candidateCount += 1
+                if (candidateCount > MAX_CANDIDATES || !isAllowedCandidate(line)) return true
+            } else if (line.startsWith("a=candidate")) {
+                return true
+            }
+        }
+        return false
+    }
+
     /** Filters unsafe local interfaces before sending the offer; remote answers remain strict. */
     private fun sanitizeLocalOfferSdp(sdp: String): String? {
         val lines = splitSdpLines(sdp) ?: return null
@@ -515,8 +778,17 @@ class DebugWebRtcTransport(
 
         val safeLines = ArrayList<String>(lines.size)
         var candidateCount = 0
+        var originCount = 0
         for (line in lines) {
             when {
+                internetMode && line.startsWith("o=") -> {
+                    originCount += 1
+                    if (originCount != 1) return null
+                    safeLines += normalizeInternetOfferOrigin(line) ?: return null
+                }
+                internetMode && line.startsWith("c=") -> {
+                    safeLines += normalizeInternetOfferConnection(line) ?: return null
+                }
                 line.startsWith("a=candidate:") -> {
                     if (isAllowedCandidate(line)) {
                         candidateCount += 1
@@ -528,9 +800,37 @@ class DebugWebRtcTransport(
                 else -> safeLines += line
             }
         }
+        if (internetMode && originCount != 1) return null
         if (candidateCount == 0) return null
         val sanitized = safeLines.joinToString(separator = "\r\n", postfix = "\r\n")
         return sanitized.takeIf(::isSafeDataOnlySdp)
+    }
+
+    /** JSEP does not use the origin address for ICE; keep its identity/version fields only. */
+    private fun normalizeInternetOfferOrigin(line: String): String? {
+        if (!line.startsWith("o=")) return null
+        val fields = line.substring(2).split(' ')
+        if (fields.size != 6 || fields.any(String::isEmpty)) return null
+        val username = fields[0]
+        val sessionId = fields[1]
+        val sessionVersion = fields[2]
+        if (!SDP_ORIGIN_USERNAME.matches(username) ||
+            !SDP_ORIGIN_NUMBER.matches(sessionId) || !SDP_ORIGIN_NUMBER.matches(sessionVersion) ||
+            fields[3] != "IN" || fields[4] !in SDP_ADDRESS_TYPES ||
+            !SDP_ADDRESS_TOKEN.matches(fields[5])
+        ) return null
+        return "o=$username $sessionId $sessionVersion IN IP4 0.0.0.0"
+    }
+
+    /** Replace only the local offer's connection address, never an answer or ICE candidate. */
+    private fun normalizeInternetOfferConnection(line: String): String? {
+        if (!line.startsWith("c=")) return null
+        val fields = line.substring(2).split(' ')
+        if (fields.size != 3 || fields.any(String::isEmpty) ||
+            fields[0] != "IN" || fields[1] !in SDP_ADDRESS_TYPES ||
+            !SDP_ADDRESS_TOKEN.matches(fields[2])
+        ) return null
+        return "c=IN IP4 0.0.0.0"
     }
 
     private fun splitSdpLines(sdp: String): List<String>? {
@@ -563,23 +863,36 @@ class DebugWebRtcTransport(
     }
 
     private fun isAllowedCandidate(line: String): Boolean {
-        if (line.length > MAX_CANDIDATE_LINE_CHARS) return false
+        if (!line.startsWith("a=candidate:") || line.length > MAX_CANDIDATE_LINE_CHARS) return false
         val fields = line.substring("a=candidate:".length).split(Regex("[ \\t]+"))
         if (fields.size < 8) return false
         if (!CANDIDATE_FOUNDATION.matches(fields[0]) || fields[1] != "1") return false
-        if (!fields[2].equals("udp", ignoreCase = true)) return false
+        val protocol = fields[2].lowercase(Locale.ROOT)
+        if (protocol != "udp") return false
         val priority = fields[3].toLongOrNull() ?: return false
         if (priority !in 0L..MAX_UINT32) return false
-        if (!DebugLanAddress.isAllowed(fields[4])) return false
+        val candidateType = fields[7].lowercase(Locale.ROOT)
+        val addressAllowed = if (internetMode) {
+            DebugInternetAddress.isAllowed(
+                fields[4],
+                allowPrivateIpv4 = candidateType == "host",
+                allowPrivateIpv6 = candidateType == "host",
+            )
+        } else {
+            DebugLanAddress.isAllowed(fields[4])
+        }
+        if (!addressAllowed) return false
         val portValue = fields[5].toIntOrNull() ?: return false
         if (portValue !in 1..65535 || !fields[6].equals("typ", ignoreCase = true)) return false
-        val candidateType = fields[7].lowercase(Locale.ROOT)
-        if (candidateType != "host" && candidateType != "prflx") return false
+        if (if (internetMode) candidateType !in setOf("host", "srflx", "prflx", "relay")
+            else candidateType !in setOf("host", "prflx")
+        ) return false
         if ((fields.size - 8) % 2 != 0) return false
 
         val extensionNames = HashSet<String>()
         var relatedAddress: String? = null
         var relatedPort: String? = null
+        var tcpType: String? = null
         var index = 8
         while (index < fields.size) {
             val name = fields[index].lowercase(Locale.ROOT)
@@ -594,13 +907,20 @@ class DebugWebRtcTransport(
                 }
                 "ufrag" -> if (!ICE_UFRAG.matches(value)) return false
                 "raddr" -> {
-                    if (!DebugLanAddress.isAllowed(value)) return false
+                    val allowed = if (internetMode) value.length in 1..45 &&
+                        value.all { it.isLetterOrDigit() || it == '.' || it == ':' }
+                    else DebugLanAddress.isAllowed(value)
+                    if (!allowed) return false
                     relatedAddress = value
                 }
                 "rport" -> {
                     val related = value.toIntOrNull() ?: return false
-                    if (related !in 1..65535) return false
+                    if (if (internetMode) related !in 0..65535 else related !in 1..65535) return false
                     relatedPort = value
+                }
+                "tcptype" -> {
+                    if (!internetMode || value.lowercase(Locale.ROOT) !in setOf("active", "passive", "so")) return false
+                    tcpType = value.lowercase(Locale.ROOT)
                 }
                 else -> return false
             }
@@ -608,6 +928,22 @@ class DebugWebRtcTransport(
         }
         if ((relatedAddress == null) != (relatedPort == null)) return false
         if (candidateType == "host" && relatedAddress != null) return false
+        if (internetMode && relatedAddress != null) {
+            val redactedAddress = relatedAddress == "0.0.0.0" || relatedAddress == "::"
+            val numericRelatedPort = relatedPort?.toIntOrNull() ?: return false
+            if (redactedAddress) {
+                if (relatedPort != "0" && relatedPort != "9") return false
+            } else if (!DebugInternetAddress.isAllowed(
+                    relatedAddress,
+                    allowPrivateIpv4 = true,
+                    allowPrivateIpv6 = true,
+                ) ||
+                numericRelatedPort !in 1..65535
+            ) {
+                return false
+            }
+        }
+        if ((protocol == "tcp") != (tcpType != null)) return false
         return true
     }
 
@@ -617,6 +953,69 @@ class DebugWebRtcTransport(
         }
         socket?.close(WEBSOCKET_NORMAL_CLOSE, "")
     }
+
+    /** Emits only candidate types and address family; candidate addresses and SDP stay private. */
+    private fun logSelectedInternetIcePath() {
+        val connection = synchronized(stateLock) {
+            if (closed) null else peerConnection
+        } ?: return
+        try {
+            connection.getStats(RTCStatsCollectorCallback { report ->
+                val summary = summarizeSelectedInternetPath(report) ?: return@RTCStatsCollectorCallback
+                if (!closed) {
+                    Log.i(
+                        LOG_TAG,
+                        "Internet ICE path local=${summary.localType} remote=${summary.remoteType} " +
+                            "family=${summary.family} wanProof=${summary.wanProof}",
+                    )
+                }
+            })
+        } catch (_: Exception) {
+            // Stats are diagnostic only; a failure must not affect the secure session.
+        }
+    }
+
+    private fun summarizeSelectedInternetPath(report: RTCStatsReport): InternetIcePathSummary? {
+        val stats = report.statsMap
+        val selectedPairId = stats.values
+            .firstOrNull { it.type == "transport" }
+            ?.members
+            ?.get("selectedCandidatePairId") as? String
+        val pair = selectedPairId?.let(stats::get)?.takeIf { it.type == "candidate-pair" }
+            ?: stats.values.firstOrNull { candidatePair ->
+                if (candidatePair.type != "candidate-pair") return@firstOrNull false
+                val members = candidatePair.members
+                members["selected"] == true ||
+                    (members["nominated"] == true && members["state"] == "succeeded")
+            }
+            ?: return null
+        val members = pair.members
+        val local = (members["localCandidateId"] as? String)?.let(stats::get) ?: return null
+        val remote = (members["remoteCandidateId"] as? String)?.let(stats::get) ?: return null
+        val localType = local.members["candidateType"] as? String ?: return null
+        val remoteType = remote.members["candidateType"] as? String ?: return null
+        if (localType !in INTERNET_CANDIDATE_TYPES || remoteType !in INTERNET_CANDIDATE_TYPES) return null
+        val families = listOf(local, remote).mapNotNull { candidate ->
+            (candidate.members["address"] as? String)?.let { address ->
+                if (':' in address) "IPv6" else "IPv4"
+            }
+        }.distinct()
+        val family = when (families.size) {
+            0 -> "unknown"
+            1 -> families.single()
+            else -> "mixed"
+        }
+        // Host-to-host paths can be two devices sharing a LAN, so they never prove WAN traversal.
+        val wanProof = localType != "host" || remoteType != "host"
+        return InternetIcePathSummary(localType, remoteType, family, wanProof)
+    }
+
+    private data class InternetIcePathSummary(
+        val localType: String,
+        val remoteType: String,
+        val family: String,
+        val wanProof: Boolean,
+    )
 
     private fun installClient(value: OkHttpClient) {
         val installed = synchronized(stateLock) {
@@ -707,6 +1106,7 @@ class DebugWebRtcTransport(
             remoteAnswer = null
             clearIncomingLocked()
             sessionIdBytes.fill(0)
+            internetExpectedSessionIdBytes?.fill(0)
             stateLock.notifyAll()
 
             CleanupResources(
@@ -720,7 +1120,7 @@ class DebugWebRtcTransport(
         if (reason == PairingLabTransportError.IO || reason == PairingLabTransportError.TIMEOUT) {
             Log.w(LOG_TAG, "WebRTC ${failedStage.name} ${reason.name}")
         }
-        scheduleCleanup(resources)
+        scheduleCleanup(resources, drainOutput = reason == PairingLabTransportError.CLOSED)
     }
 
     /** Marks native peer shutdown as a drainable EOF after an opened data channel. */
@@ -742,6 +1142,7 @@ class DebugWebRtcTransport(
                 incomingAssembly?.bytes?.fill(0)
                 incomingAssembly = null
                 sessionIdBytes.fill(0)
+                internetExpectedSessionIdBytes?.fill(0)
                 stateLock.notifyAll()
 
                 CleanupResources(
@@ -766,8 +1167,8 @@ class DebugWebRtcTransport(
         while (incomingFrames.isNotEmpty()) incomingFrames.removeFirst().close()
     }
 
-    private fun scheduleCleanup(resources: CleanupResources) {
-        val worker = Thread({ cleanup(resources) }, "pairing-webrtc-cleanup").apply { isDaemon = true }
+    private fun scheduleCleanup(resources: CleanupResources, drainOutput: Boolean = false) {
+        val worker = Thread({ cleanup(resources, drainOutput) }, "pairing-webrtc-cleanup").apply { isDaemon = true }
         try {
             worker.start()
         } catch (_: RuntimeException) {
@@ -775,9 +1176,25 @@ class DebugWebRtcTransport(
         }
     }
 
-    private fun cleanup(resources: CleanupResources) {
+    private fun cleanup(resources: CleanupResources, drainOutput: Boolean) {
         runCatching { resources.webSocket?.cancel() }
         resources.dataChannel?.let { channel ->
+            if (drainOutput) {
+                // Only the cleanup worker waits: give the authenticated close frame
+                // a bounded chance to leave SCTP before releasing the native peer.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                try {
+                    while (channel.state() == DataChannel.State.OPEN &&
+                        channel.bufferedAmount() > 0L && System.nanoTime() < deadline
+                    ) {
+                        Thread.sleep(10)
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (_: Exception) {
+                    // Cleanup still runs if the native channel has already closed.
+                }
+            }
             runCatching { channel.unregisterObserver() }
             runCatching { channel.close() }
         }
@@ -846,6 +1263,17 @@ class DebugWebRtcTransport(
 
     private fun terminateFromCallback(error: PairingLabTransportError) = terminate(error)
 
+    private fun shouldIgnoreSignaling(webSocket: WebSocket): Boolean = synchronized(stateLock) {
+        closed || dataChannelOpen || this@DebugWebRtcTransport.webSocket !== webSocket
+    }
+
+    private fun failSignalingBeforeDataChannelOpen(webSocket: WebSocket) {
+        val fail = synchronized(stateLock) {
+            !closed && !dataChannelOpen && this@DebugWebRtcTransport.webSocket === webSocket
+        }
+        if (fail) terminateFromCallback(PairingLabTransportError.IO)
+    }
+
     private val signalingListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
             var reject = false
@@ -864,10 +1292,90 @@ class DebugWebRtcTransport(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (closed) return
+            if (shouldIgnoreSignaling(webSocket)) return
+            if (internetMode) {
+                val internetStage = synchronized(stateLock) {
+                    when {
+                        !internetReadyReceived -> 0
+                        !resumeReadyReceived -> 1
+                        else -> 2
+                    }
+                }
+                if (internetStage == 0) {
+                    if (!parseInternetReadySignal(text)) {
+                        failSignalingBeforeDataChannelOpen(webSocket)
+                        return
+                    }
+                    val accepted = synchronized(stateLock) {
+                        if (closed || this@DebugWebRtcTransport.webSocket !== webSocket || internetReadyReceived) false
+                        else {
+                            internetReadyReceived = true
+                            stateLock.notifyAll()
+                            true
+                        }
+                    }
+                    if (!accepted) failSignalingBeforeDataChannelOpen(webSocket)
+                    return
+                }
+                if (internetStage == 1) {
+                    val negotiated = parseResumeReadySignal(text)
+                    if (negotiated == null) {
+                        failSignalingBeforeDataChannelOpen(webSocket)
+                        return
+                    }
+                    val expected = internetExpectedSessionIdBytes
+                    val accepted = synchronized(stateLock) {
+                        if (closed || this@DebugWebRtcTransport.webSocket !== webSocket || resumeReadyReceived ||
+                            (expected != null && !expected.contentEquals(negotiated))
+                        ) false
+                        else {
+                            sessionIdBytes.fill(0)
+                            sessionIdBytes = negotiated
+                            resumeReadyReceived = true
+                            stateLock.notifyAll()
+                            true
+                        }
+                    }
+                    if (!accepted) {
+                        negotiated.fill(0)
+                        failSignalingBeforeDataChannelOpen(webSocket)
+                    }
+                    return
+                }
+            }
+            val expectsReady = synchronized(stateLock) {
+                resumeMode && !resumeReadyReceived && !offerSent
+            }
+            if (expectsReady) {
+                val readySessionId = parseResumeReadySignal(text)
+                if (readySessionId == null) {
+                    failSignalingBeforeDataChannelOpen(webSocket)
+                    return
+                }
+                var accepted = false
+                synchronized(stateLock) {
+                    if (!closed && this@DebugWebRtcTransport.webSocket === webSocket &&
+                        !resumeReadyReceived && !offerSent
+                    ) {
+                        sessionIdBytes.fill(0)
+                        sessionIdBytes = readySessionId
+                        resumeReadyReceived = true
+                        stateLock.notifyAll()
+                        accepted = true
+                    }
+                }
+                if (!accepted) {
+                    readySessionId.fill(0)
+                    failSignalingBeforeDataChannelOpen(webSocket)
+                }
+                return
+            }
             val answer = parseAnswerSignal(text)
             if (answer == null || !isSafeDataOnlySdp(answer)) {
-                terminateFromCallback(PairingLabTransportError.IO)
+                if (internetMode && answer != null && hasInternetCandidatePolicyViolation(answer)) {
+                    Log.w(LOG_TAG, "Internet SDP candidate_policy")
+                }
+                failSignalingBeforeDataChannelOpen(webSocket)
                 return
             }
             var rejected = false
@@ -881,32 +1389,36 @@ class DebugWebRtcTransport(
                     stateLock.notifyAll()
                 }
             }
-            if (rejected) terminateFromCallback(PairingLabTransportError.IO)
+            if (rejected) failSignalingBeforeDataChannelOpen(webSocket)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (!closed) terminateFromCallback(PairingLabTransportError.IO)
+            failSignalingBeforeDataChannelOpen(webSocket)
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            val acceptedAnswer = synchronized(stateLock) { !closed && answerReceived }
-            if (!closed && (!acceptedAnswer || code != WEBSOCKET_NORMAL_CLOSE)) {
-                terminateFromCallback(PairingLabTransportError.IO)
-            } else if (acceptedAnswer) {
-                webSocket.close(code, "")
+            val accepted = synchronized(stateLock) {
+                !closed && (dataChannelOpen ||
+                    (code == WEBSOCKET_NORMAL_CLOSE && answerReceived))
+            }
+            if (!closed && !accepted) {
+                failSignalingBeforeDataChannelOpen(webSocket)
+            } else if (accepted) {
+                webSocket.close(WEBSOCKET_NORMAL_CLOSE, "")
             }
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            val acceptedAnswer = synchronized(stateLock) { !closed && answerReceived }
-            if (!closed && (!acceptedAnswer || code != WEBSOCKET_NORMAL_CLOSE)) {
-                terminateFromCallback(PairingLabTransportError.IO)
+            val accepted = synchronized(stateLock) {
+                closed || dataChannelOpen ||
+                    (code == WEBSOCKET_NORMAL_CLOSE && answerReceived)
             }
+            if (!accepted) failSignalingBeforeDataChannelOpen(webSocket)
         }
 
         override fun onFailure(webSocket: WebSocket, error: Throwable, response: okhttp3.Response?) {
-            val acceptedAnswer = synchronized(stateLock) { !closed && answerReceived }
-            if (!closed && !acceptedAnswer) terminateFromCallback(PairingLabTransportError.IO)
+            val opened = synchronized(stateLock) { !closed && dataChannelOpen }
+            if (!closed && !opened) failSignalingBeforeDataChannelOpen(webSocket)
         }
     }
 
@@ -937,8 +1449,7 @@ class DebugWebRtcTransport(
 
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
             synchronized(stateLock) {
-                if (!closed && state == PeerConnection.IceGatheringState.COMPLETE) {
-                    gatheringComplete = true
+                if (!closed) {
                     stateLock.notifyAll()
                 }
             }
@@ -950,6 +1461,12 @@ class DebugWebRtcTransport(
                 if (!closed) {
                     candidateEventCount += 1
                     excessive = candidateEventCount > MAX_CANDIDATES
+                    val line = if (candidate.sdp.startsWith("a=")) candidate.sdp else "a=${candidate.sdp}"
+                    if (isAllowedCandidate(line)) {
+                        usableLocalCandidateObserved = true
+                        lastLocalCandidateNanos = System.nanoTime()
+                    }
+                    stateLock.notifyAll()
                 }
             }
             if (excessive) terminateFromCallback(PairingLabTransportError.IO)
@@ -1105,6 +1622,7 @@ class DebugWebRtcTransport(
     private enum class WebRtcStage {
         FACTORY,
         WEBSOCKET,
+        RESUME_READY,
         LOCAL_ICE,
         REMOTE_ANSWER,
         DATA_CHANNEL,
@@ -1157,13 +1675,20 @@ class DebugWebRtcTransport(
 
     companion object {
         private const val SESSION_ID_SIZE = 16
+        private const val INTERNET_ROOM_SIZE = 32
+        private const val DEVICE_ID_SIZE = 32
         private const val DATA_CHANNEL_LABEL = "kryptopass-v1"
         private const val SIGNALING_PATH_PREFIX = "/kp/lan/v1/"
+        private const val RESUME_SIGNALING_PATH = "/kp/lan/v1/resume"
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val ICE_GATHER_TIMEOUT_MS = 15_000L
         private const val WEBSOCKET_TIMEOUT_MS = 10_000L
         private const val SEND_TIMEOUT_MS = 10_000L
         private const val MAX_SIGNAL_BYTES = 256 * 1024
+        private const val MAX_RESUME_READY_CHARS = 256
+        private const val MAX_RESUME_READY_BYTES = 256
+        private const val MAX_READY_SIGNAL_CHARS = 128
+        private const val MAX_READY_SIGNAL_BYTES = 128
         private const val MAX_SIGNAL_SOCKET_BYTES = 262_144L + 16_384L
         private const val MAX_CANDIDATES = 64
         private const val MAX_CANDIDATE_LINE_CHARS = 1024
@@ -1181,21 +1706,128 @@ class DebugWebRtcTransport(
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val MAX_UINT32 = 0xffff_ffffL
         private const val HEX = "0123456789abcdef"
+        private const val INTERNET_SIGNALING_PATH_PREFIX = "/kp/relay/v1/"
         private val SIGNAL_FIELDS = setOf("v", "type", "sdp")
+        private val RESUME_READY_FIELDS = setOf("v", "type", "session")
+        private val LOWER_HEX_SESSION = Regex("[0-9a-f]{32}")
+        private val DURABLE_DEVICE_ID = Regex("[0-9a-f]{64}")
+        private val INTERNET_ROOM_ID = Regex("[0-9a-f]{64}")
         private val CANDIDATE_FOUNDATION = Regex("[A-Za-z0-9+/_-]{1,32}")
+        private val SDP_ORIGIN_USERNAME = Regex("[A-Za-z0-9._~-]{1,128}")
+        private val SDP_ORIGIN_NUMBER = Regex("[0-9]{1,20}")
+        private val SDP_ADDRESS_TOKEN = Regex("[A-Za-z0-9.:%_-]{1,255}")
+        private val SDP_ADDRESS_TYPES = setOf("IP4", "IP6")
         private val ICE_UFRAG = Regex("[A-Za-z0-9+/_-]{4,256}")
+        private val READY_SIGNAL_FIELDS = setOf("v", "type")
+        private val INTERNET_CANDIDATE_TYPES = setOf("host", "srflx", "prflx", "relay")
         private val initializationLock = Any()
         @Volatile
         private var webRtcInitialized = false
+
+        /** Creates a fresh WebRTC connection using the server-allocated resume session id. */
+        fun forReconnect(context: Context, host: String, port: Int): DebugWebRtcTransport =
+            DebugWebRtcTransport(context, host, port, null, true, null)
+
+        /** Creates a durable resume request scoped to this already-authenticated local DeviceId. */
+        fun forDurableReconnect(
+            context: Context,
+            host: String,
+            port: Int,
+            localDeviceId: ByteArray,
+        ): DebugWebRtcTransport {
+            if (localDeviceId.size != 32 || localDeviceId.all { it == 0.toByte() }) {
+                throw IllegalArgumentException("Invalid local DeviceId")
+            }
+            val hex = buildString(localDeviceId.size * 2) {
+                localDeviceId.forEach { byte ->
+                    val value = byte.toInt() and 0xff
+                    append(HEX[value ushr 4])
+                    append(HEX[value and 0x0f])
+                }
+            }
+            return DebugWebRtcTransport(context, host, port, null, true, hex)
+        }
+
+        /** Creates a fresh Internet session bound to the exact session id carried out of band. */
+        fun forInternetPairing(
+            context: Context,
+            relayOrigin: String,
+            roomId: ByteArray,
+            expectedSessionId: ByteArray,
+            localDeviceId: ByteArray,
+        ): DebugWebRtcTransport {
+            requireInternetBytes(roomId, INTERNET_ROOM_SIZE)
+            requireInternetBytes(expectedSessionId, SESSION_ID_SIZE)
+            requireInternetBytes(localDeviceId, DEVICE_ID_SIZE)
+            if (!DebugInternetTransportConfig.isValidRelayOrigin(relayOrigin)) {
+                throw IllegalArgumentException("Invalid Internet relay origin")
+            }
+            val roomHex = toLowerHex(roomId)
+            val sessionHexBytes = expectedSessionId.copyOf()
+            return try {
+                DebugWebRtcTransport(
+                    context,
+                    "",
+                    0,
+                    sessionHexBytes,
+                    true,
+                    null,
+                    relayOrigin,
+                    roomHex,
+                    toLowerHex(localDeviceId),
+                    expectedSessionId,
+                )
+            } finally {
+                sessionHexBytes.fill(0)
+            }
+        }
+
+        /** Creates a fresh Internet reconnect; the room host supplies a new per-attempt session id. */
+        fun forInternetReconnect(
+            context: Context,
+            relayOrigin: String,
+            roomId: ByteArray,
+            localDeviceId: ByteArray,
+        ): DebugWebRtcTransport {
+            requireInternetBytes(roomId, INTERNET_ROOM_SIZE)
+            requireInternetBytes(localDeviceId, DEVICE_ID_SIZE)
+            if (!DebugInternetTransportConfig.isValidRelayOrigin(relayOrigin)) {
+                throw IllegalArgumentException("Invalid Internet relay origin")
+            }
+            return DebugWebRtcTransport(
+                context,
+                "",
+                0,
+                null,
+                true,
+                null,
+                relayOrigin,
+                toLowerHex(roomId),
+                toLowerHex(localDeviceId),
+                null,
+            )
+        }
+
+        private fun requireInternetBytes(bytes: ByteArray, size: Int) {
+            require(bytes.size == size && bytes.any { it != 0.toByte() })
+        }
+
+        private fun toLowerHex(bytes: ByteArray): String = buildString(bytes.size * 2) {
+            bytes.forEach { byte ->
+                val value = byte.toInt() and 0xff
+                append(HEX[value ushr 4])
+                append(HEX[value and 0x0f])
+            }
+        }
 
         private fun createFactory(context: Context): PeerConnectionFactory {
             synchronized(initializationLock) {
                 if (!webRtcInitialized) {
                     PeerConnectionFactory.initialize(
                         PeerConnectionFactory.InitializationOptions.builder(context)
+                            .setInjectableLogger({ _, _, _ -> }, Logging.Severity.LS_NONE)
                             .createInitializationOptions(),
                     )
-                    Logging.enableLogToDebugOutput(Logging.Severity.LS_NONE)
                     webRtcInitialized = true
                 }
             }

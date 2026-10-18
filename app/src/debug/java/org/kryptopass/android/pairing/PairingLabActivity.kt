@@ -1,5 +1,6 @@
 package org.kryptopass.android.pairing
 
+
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Build
@@ -55,6 +56,7 @@ class PairingLabActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT < 28) { finish(); return }
         title = "Vincular con Desktop · pruebas"
         val density = resources.displayMetrics.density
         val padding = (20 * density).toInt()
@@ -307,7 +309,7 @@ class PairingLabActivity : AppCompatActivity() {
             code.text.clear()
             sas.text = ""
         }
-        val running = value in setOf(PairingLabUiStatus.LOADING_PROFILE, PairingLabUiStatus.CONNECTING, PairingLabUiStatus.HANDSHAKE, PairingLabUiStatus.VERIFYING_IDENTITY, PairingLabUiStatus.AWAITING_SAS, PairingLabUiStatus.CONFIRMING, PairingLabUiStatus.SAVING_TRUST, PairingLabUiStatus.CLOSING)
+        val running = value in setOf(PairingLabUiStatus.MAINTENANCE, PairingLabUiStatus.LOADING_PROFILE, PairingLabUiStatus.CONNECTING, PairingLabUiStatus.HANDSHAKE, PairingLabUiStatus.VERIFYING_IDENTITY, PairingLabUiStatus.AWAITING_SAS, PairingLabUiStatus.CONFIRMING, PairingLabUiStatus.SAVING_TRUST, PairingLabUiStatus.CLOSING)
         networkBusy = running
         code.isEnabled = !running
         lanHost.isEnabled = !running
@@ -326,6 +328,7 @@ class PairingLabActivity : AppCompatActivity() {
             PairingLabUiStatus.PROFILE_READY -> "Perfil cargado. Pega una invitación nueva de Desktop."
             PairingLabUiStatus.PROFILE_ERROR -> "El perfil falta o no es válido. No se generó un sustituto."
             PairingLabUiStatus.TRUST_ERROR -> "No se pudo abrir o guardar el registro de confianza de Android. No se completó el emparejamiento."
+            PairingLabUiStatus.MAINTENANCE -> "Eliminando los datos del perfil de vinculación…"
             PairingLabUiStatus.LOADING_PROFILE -> "Abriendo el perfil y comprobando el registro de confianza…"
             PairingLabUiStatus.CONNECTING -> "Conectando con Desktop…"
             PairingLabUiStatus.HANDSHAKE -> "Estableciendo el canal Noise…"
@@ -339,6 +342,9 @@ class PairingLabActivity : AppCompatActivity() {
             PairingLabUiStatus.EXPIRED -> "La invitación caducó. Crea otra en Desktop."
             PairingLabUiStatus.CANCELLED -> "Emparejamiento cancelado."
             PairingLabUiStatus.TIMED_OUT -> "Se agotó el tiempo. Crea una invitación nueva."
+            PairingLabUiStatus.INVALID_CODE -> "Código inválido. Copia el código completo o escanea su QR."
+            PairingLabUiStatus.NEEDS_PAIRING -> "Desktop no está autorizado en este perfil. Usa una invitación de vinculación nueva y verifica los siete emojis."
+            PairingLabUiStatus.WRONG_DEVICE -> "El código no corresponde al dispositivo seleccionado."
             PairingLabUiStatus.FAILED -> "No se pudo completar el emparejamiento. Comprueba el código y Desktop."
             PairingLabUiStatus.CONNECTION_ERROR -> "No se pudo abrir el canal con Desktop. Crea un código nuevo en Desktop y vuelve a pegarlo aquí. El perfil se conserva."
             PairingLabUiStatus.CLOSING -> "Cerrando la conexión y cancelando el intento…"

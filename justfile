@@ -44,3 +44,33 @@ test-pairing-emulator:
 
 clean:
     ./gradlew clean
+
+# Real device parser checks: install in place, never uninstall/clear application data.
+# Use this instead of connectedDebugAndroidTest on a phone with a pairing profile.
+test-bootstrap device:
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/debug/app-debug.apk
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.BootstrapInputTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner
+
+# Separate instrumented-test identities; preserve the user's pairing profile.
+test-reconnect-trust device:
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/debug/app-debug.apk
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.ReconnectTrustRequirementTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner
+
+# Durable routing/intention and reset regressions in separately named test profiles.
+test-recovery device:
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/debug/app-debug.apk
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.RecoveryMetadataStoreTest,org.kryptopass.android.pairing.ReconnectTrustRequirementTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner
+
+# Internet QR parser and migration checks, plus isolated recovery/trust regressions.
+# Installs in place; never uninstall or clear the normal application profile.
+test-internet device:
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/debug/app-debug.apk
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.WebRtcSdpPolicyTest,org.kryptopass.android.pairing.InternetBootstrapTest,org.kryptopass.android.pairing.RecoveryMetadataStoreTest,org.kryptopass.android.pairing.ReconnectTrustRequirementTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner
