@@ -2,6 +2,7 @@
 
 package org.kryptopass.android.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,16 +27,12 @@ fun KeyListScreen(actions: UiActions) {
     var privateOnly by remember { mutableStateOf(false) }
 
     PageBody {
-        Text(s(R.string.key_list_subtitle), style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
-        SearchField(search) { search = it }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val chipColors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = extended.chipSelectedBackground,
-                selectedLabelColor = extended.chipSelectedText,
-            )
-            FilterChip(!privateOnly, { privateOnly = false }, label = { Text(s(R.string.all_keys)) }, colors = chipColors)
-            FilterChip(privateOnly, { privateOnly = true }, label = { Text(s(R.string.own_keys)) }, colors = chipColors)
-            AssistChip(actions.preview, label = { Text(s(R.string.refresh)) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)) })
+        Text("Tus claves de cifrado, firma digital y contactos de confianza.", style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
+        SearchField(search, placeholder = "Buscar por nombre, correo o huella...") { search = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KryptoFilterChip(!privateOnly, { privateOnly = false }, "Todas")
+            KryptoFilterChip(privateOnly, { privateOnly = true }, "Con clave privada")
+            KryptoFilterChip(false, actions.preview, "Refrescar", Icons.Outlined.Refresh)
         }
         val keys = previewKeys.filter { (!privateOnly || it.privateKey) && (it.name.contains(search, true) || it.email.contains(search, true) || it.fingerprint.contains(search, true)) }
         if (keys.isEmpty()) EmptyPanel(s(R.string.no_matches), s(R.string.key_search_hint), s(R.string.clear_search)) { search = ""; privateOnly = false }
@@ -56,7 +53,7 @@ fun KeyListScreen(actions: UiActions) {
                                 Icon(
                                     if (key.privateKey) Icons.Outlined.Key else Icons.Outlined.Shield,
                                     contentDescription = null,
-                                    tint = if (key.privateKey) Color(0xFF3B82F6) else Color(0xFF94A3B8),
+                                    tint = if (key.privateKey) Color(0xFF3B82F6) else (if (extended.isDark) Color(0xFF94A3B8) else Color(0xFF64748B)),
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
@@ -67,9 +64,10 @@ fun KeyListScreen(actions: UiActions) {
                         }
                         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = extended.textSecondary, modifier = Modifier.size(18.dp))
                     }
+                    val isDark = extended.isDark
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF141318),
+                        color = if (isDark) Color(0xFF141416) else Color(0xFFF4F3F8),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -83,26 +81,45 @@ fun KeyListScreen(actions: UiActions) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (key.privateKey) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFF334155).copy(alpha = 0.4f),
+                            color = if (key.privateKey) {
+                                if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFDCE2F9)
+                            } else {
+                                if (isDark) Color(0xFF334155).copy(alpha = 0.4f) else Color(0xFFE2E8F0)
+                            },
                         ) {
                             Text(
                                 s(if (key.privateKey) R.string.private_available else R.string.public_only),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (key.privateKey) Color(0xFF93C5FD) else Color(0xFFCBD5E1),
+                                fontWeight = FontWeight.Medium,
+                                color = if (key.privateKey) {
+                                    if (isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A)
+                                } else {
+                                    if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+                                },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF064E3B).copy(alpha = 0.4f),
+                            color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else Color(0xFFD1FADF),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Outlined.Check, null, tint = Color(0xFF6EE7B7), modifier = Modifier.size(12.dp))
-                                Text(s(R.string.valid_key), style = MaterialTheme.typography.labelSmall, color = Color(0xFF6EE7B7))
+                                Icon(
+                                    Icons.Outlined.Check,
+                                    null,
+                                    tint = if (isDark) Color(0xFF6EE7B7) else Color(0xFF027A48),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    s(R.string.valid_key),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF027A48),
+                                )
                             }
                         }
                     }

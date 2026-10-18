@@ -1,0 +1,111 @@
+# Contrato Kotlin del protocolo P2P v1
+
+El esquema normativo es
+[`protocol.proto`](../core-protocol/src/main/proto/protocol.proto), paquete
+`org.kryptopass.protocol.v1`. Wire genera modelos Kotlin. El esquema coincide
+byte a byte con Desktop; `:core-protocol:verifyProtocolSchema` comprueba su hash
+registrado. Protobuf transporta datos; sus bytes no son una representación
+canónica para firmas.
+
+## Frames y validación
+
+Cada frame contiene un `Envelope` completo, sin prefijo adicional de longitud.
+El transporte futuro debe conservar sus límites y el orden global por dirección,
+incluidos los dos canales lógicos.
+
+| Campo | Regla |
+|---|---|
+| `protocol_version` | Exactamente 1 |
+| `session_id` | 16 bytes, no todos cero, igual a la sesión configurada |
+| `message_id` | uint64 no cero; empieza en 1 y aumenta exactamente uno por dirección |
+| `message_type` | Enum definido, no cero; `PairingInvite` está prohibido dentro de sesión |
+| `payload` | Protobuf del tipo declarado, con validación de campos y límites |
+
+`SessionCodec` mantiene contadores de envío y recepción independientes. Rechaza
+repeticiones, saltos, sesión/versión incorrectas y mensajes malformados. Un error
+de validación no consume el contador de recepción. `encode` sí consume el de
+envío al devolver bytes: ante un envío fallido deben reintentarse esos mismos
+bytes. Si se desconoce si el transporte los aceptó, se abandona esa sesión.
+Los contadores no continúan tras reconectar. Los `Long` de Wire conservan los
+bits de uint64; la comparación de secuencia es unsigned.
+
+`decode(frame, channel)` verifica el canal recibido. La variante sin canal solo
+valida el frame; no demuestra por qué transporte llegó. `SyncChunk` y
+`KeyTransferChunk` usan DATA; los demás mensajes de sesión, CONTROL. El codec
+no autentica, descifra ni verifica firmas.
+
+| Recurso | Máximo |
+|---|---|
+| Frame | 65.536 bytes |
+| Payload | 65.472 bytes |
+| Invitación fuera de banda | 512 bytes |
+| Datos por fragmento | 48 KiB |
+| Transferencia declarada | 8 MiB / 256 fragmentos |
+| Manifest / request / conflicto | 1.024 / 256 / 16 entradas |
+
+El preflight acota listas y fragmentos antes de construir modelos. Los campos
+desconocidos siguen las reglas Protobuf; los enums desconocidos se rechazan.
+La futura capa de ensamblado deberá comprobar hash, tamaño final, metadatos,
+presupuesto global, duplicados, cancelación y expiración. Esta entrega valida
+fragmentos individuales; todavía no ensambla transferencias.
+
+Las familias pairing, sync y key transfer están definidas en el esquema.
+`PairingInvitation` valida, redacta y serializa la invitación fuera de banda.
+Su token de 32 bytes es una credencial: los bytes QR y los modelos Wire no se
+registran. Validar su fecha uint64 no comprueba expiración ni consumo único;
+esas políticas pertenecen al futuro motor de pairing.
+
+## Bytes canónicos compartidos
+
+Todos los dominios siguientes son ASCII y terminan en un byte NUL. Los enteros
+son big endian de ancho fijo. `version` es u32 = 1; `mode` es u8 = 1 para
+pairing, 2 para reconexión. El orden es siempre iniciador Noise (`I`) y
+respondedor Noise (`R`), no orden lexicográfico de claves. El anfitrión de la
+invitación es R.
+
+```text
+tokenHash = SHA256("org.kryptopass.invitation-token-hash.v1\0" || token32)
+deviceId  = SHA256("org.kryptopass.device-id.v1\0" || signingPublic32)
+
+prologue = "org.kryptopass.noise-prologue.v1\0"
+        || version_u32 || mode_u8 || session16 || invite16 || token32 || expiry_u64
+
+C = "org.kryptopass.pairing.context.v1\0"
+ || version_u32 || mode_u8 || session16 || invite16 || tokenHash32 || expiry_u64
+ || finalNoiseHash32 || staticI32 || staticR32 || signingI32 || signingR32
+
+proof = "org.kryptopass.pairing.identity-proof.v1\0" || signerRole_u8 || C
+```
+
+Las claves estáticas son X25519; las de firma, Ed25519. `signerRole` es 0 para I
+y 1 para R. En reconexión los campos invite, token/tokenHash y expiry son cero.
+La suite es `Noise_XX_25519_AESGCM_SHA256`. Los mensajes XX transportan payload
+vacío en m1, clave Ed25519 de R en m2 y de I en m3. Las pruebas de posesión
+Ed25519 deben intercambiarse después del handshake por el canal Noise.
+
+`CanonicalContext` conserva copias del contexto y del mismo hash final usado
+en él; la API SAS solo recibe ese objeto. HKDF-SHA256 usa salt = hash final,
+IKM = C, info = ASCII `org.kryptopass.pairing.sas-emoji.v1\0`, salida = 6 bytes.
+Los primeros 42 bits, de mayor a menor peso, se dividen en siete índices de
+6 bits para el catálogo oficial Matrix de 64 entradas. Se reutiliza únicamente
+la representación visual, no el protocolo Matrix.
+
+El fixture compartido produce índices `[33, 49, 42, 55, 57, 17, 47]`:
+Glasses, Telephone, Book, Trophy, Guitar, Cactus, Key. Los vectores bajo
+`core-protocol/src/test/resources/fixtures/` contienen claves deterministas
+exclusivamente de prueba; nunca deben usarse en producción.
+
+## Límite de implementación Android
+
+`NoiseHandshakeOrder` verifica turnos 1 → 2 → 3; no ejecuta Noise. Torann se
+evalúa solo en tests JVM contra Snow. `PairingBackends.default` permanece
+UNAVAILABLE. No hay identidad de dispositivo persistida, trust store ni
+transición TRUSTED en Android todavía.
+
+Un motor operativo deberá completar Noise, verificar posesión y asociación de
+identidades, exigir aprobación humana local y confirmación remota autenticada,
+y persistir la confianza transaccionalmente antes de exponerla. Ni un protobuf
+válido, ni `PairingComplete`, ni coincidencia SAS calculada aisladamente hacen
+confiable a un dispositivo. Ver
+[fronteras de seguridad](android-security-foundation.md) y
+[progreso](android-security-progress.md).

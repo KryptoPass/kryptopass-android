@@ -19,8 +19,9 @@ android {
         applicationId = "org.kryptopass.android"
         minSdk = 23
         targetSdk = 37
-        versionCode = 1
+        versionCode = 4
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
@@ -48,6 +49,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-protocol"))
+    implementation(libs.androidx.biometric)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
@@ -56,4 +59,12 @@ dependencies {
     implementation(libs.google.android.material)
     implementation(libs.androidx.compose.material.icons)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(project(":pairing-lab"))
+    debugImplementation("io.github.webrtc-sdk:android:150.7871.01")
+    debugImplementation("com.squareup.okhttp3:okhttp:5.5.0")
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.espresso)
 }

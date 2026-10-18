@@ -1,14 +1,17 @@
 package org.kryptopass.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -88,129 +91,181 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         },
     )
     val roots = listOf(Page.VAULT, Page.KEY_LIST, Page.TOOLS, Page.SETTINGS)
-    val root = route.page in roots
-    BackHandler(enabled = stack.size > 1 || drawer.isOpen || route.page == Page.ENTRY_EDITOR) {
-        if (drawer.isOpen) scope.launch { drawer.close() } else goBack()
+    val isRoot = route.page in roots && route.reference.isEmpty()
+    BackHandler(enabled = stack.size > 1 || route.page == Page.ENTRY_EDITOR) {
+        goBack()
     }
     KdeTheme(LocalContext.current, state.theme, state.dynamicColors) {
         val extended = LocalKryptoColors.current
-        ModalNavigationDrawer(modifier = Modifier.fillMaxSize().testTag("app-viewport"), drawerState = drawer, gesturesEnabled = root, drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.fillMaxHeight().testTag("navigation-drawer-sheet")) {
-                Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
-                Spacer(Modifier.height(24.dp))
-                Text(s(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
-                Text(s(R.string.preview_notice), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(24.dp))
-                listOf("all" to R.string.all_entries, "favorites" to R.string.favorites, "trash" to R.string.trash).forEach { (id, label) ->
-                    NavigationDrawerItem(label = { Text(s(label)) }, selected = state.scope == id,
-                        icon = { Icon(when (id) { "favorites" -> Icons.Outlined.FavoriteBorder; "trash" -> Icons.Outlined.DeleteOutline; else -> Icons.Outlined.Inventory2 }, null) },
-                        onClick = { state.scope = id; stack.clear(); stack.add(UiRoute(Page.VAULT)); scope.launch { drawer.close() } },
-                        modifier = Modifier.padding(horizontal = 12.dp))
-                }
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
-                state.folders.forEach { folder ->
-                    NavigationDrawerItem(label = { Text(folder.name) }, selected = state.scope == folder.id,
-                        icon = { Icon(Icons.Outlined.Folder, null) },
-                        onClick = { state.scope = folder.id; stack.clear(); stack.add(UiRoute(Page.VAULT)); scope.launch { drawer.close() } },
-                        modifier = Modifier.padding(start = if (folder.parent.isEmpty()) 12.dp else 28.dp, end = 12.dp))
-                }
-                NavigationDrawerItem(label = { Text(s(R.string.manage_folders)) }, selected = false,
-                    icon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { scope.launch { drawer.close() }; actions.open(UiRoute(Page.FOLDERS)) },
-                    modifier = Modifier.padding(horizontal = 12.dp))
-                Spacer(Modifier.height(16.dp))
-                }
+        val titleText = when (route.page) {
+            Page.VAULT -> if (route.reference.isNotEmpty()) {
+                state.folders.find { it.id == route.reference }?.name ?: s(R.string.folder)
+            } else "Bóveda"
+            Page.KEY_LIST -> "Claves OpenPGP"
+            Page.KEY_DETAIL -> previewKeys.find { it.id == route.reference }?.name ?: "Detalle de clave"
+            Page.KEY_OPERATION -> {
+                val act = KeyAction.entries.firstOrNull { it.name == route.context }
+                if (act != null) s(act.title) else "Gestionar clave"
             }
-        }) {
-            Scaffold(
-                modifier = Modifier.testTag("screen-${route.page.name}"),
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                containerColor = extended.cardBackground,
-                topBar = {
-                    TopAppBar(
-                        modifier = Modifier.testTag("app-top-bar"),
-                        title = {
-                            Text(
-                                text = s(route.page.title),
-                                maxLines = 1,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp,
-                                modifier = Modifier.semantics { heading() }
-                            )
-                        },
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = extended.topBarBackground,
-                            titleContentColor = extended.textPrimary,
-                            navigationIconContentColor = extended.textPrimary,
-                            actionIconContentColor = extended.textPrimary,
-                        ),
-                        navigationIcon = {
-                            HintIconButton(
-                                s(if (root) R.string.open_navigation else R.string.go_back),
-                                if (root) Icons.Outlined.Menu else Icons.AutoMirrored.Outlined.ArrowBack,
-                            ) { if (root) scope.launch { drawer.open() } else goBack() }
-                        },
-                        actions = {
-                            if (route.page == Page.VAULT) {
-                                HintIconButton(s(R.string.new_entry), Icons.Outlined.Add, Modifier.testTag("create-entry-action")) {
-                                    showTypeChooser = true
-                                }
-                            }
-                            if (root) {
-                                HintIconButton(s(R.string.lock_preview), Icons.Outlined.Lock) {
-                                    actions.open(UiRoute(Page.LOCKED))
-                                }
-                            }
-                        }
-                    )
-                },
-                bottomBar = {
-                    if (root) {
-                        NavigationBar(
-                            windowInsets = WindowInsets(0, 0, 0, 0),
-                            containerColor = extended.bottomNavBackground,
-                        ) {
-                            roots.forEach { page ->
-                                NavigationBarItem(
-                                    selected = route.page == page,
-                                    onClick = { stack.clear(); stack.add(UiRoute(page)) },
-                                    label = { Text(s(page.title)) },
-                                    icon = {
-                                        Icon(when (page) {
-                                            Page.VAULT -> Icons.Outlined.Shield; Page.KEY_LIST -> Icons.Outlined.Key
-                                            Page.TOOLS -> Icons.Outlined.GridView; else -> Icons.Outlined.Settings
-                                        }, null)
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        indicatorColor = extended.chipSelectedBackground,
-                                        selectedIconColor = extended.chipSelectedText,
-                                        selectedTextColor = extended.textPrimary,
-                                        unselectedIconColor = extended.textSecondary,
-                                        unselectedTextColor = extended.textSecondary,
-                                    )
-                                )
-                            }
-                        }
-                    }
-                },
-                floatingActionButton = {
-                    if (route.page == Page.VAULT) {
-                        KryptoFab(onClick = { showTypeChooser = true })
-                    } else if (route.page == Page.KEY_LIST) {
-                        ExtendedFloatingActionButton(
-                            onClick = { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) },
-                            icon = { Icon(Icons.Outlined.Add, null) },
-                            text = { Text(s(R.string.create_key)) },
-                            containerColor = Color(0xFF3B7BFF),
-                            contentColor = Color.White,
+            Page.CONTACTS -> "Contactos OpenPGP"
+            Page.CONTACT_EDITOR -> if (route.reference == "new") "Nuevo contacto" else "Editar contacto"
+            Page.CONTACT_LINK -> "Vincular contacto"
+            Page.TOOLS -> "Herramientas"
+            Page.PASSWORD_GENERATOR -> "Generador de contraseñas"
+            Page.IMPORT -> "Importar bóveda"
+            Page.IMPORT_REVIEW -> "Revisar importación"
+            Page.BACKUP -> "Copia de seguridad"
+            Page.RESTORE -> "Restaurar copia"
+            Page.RESTORE_REVIEW -> "Revisar restauración"
+            Page.BROWSER -> "Extensión de navegador"
+            Page.BROWSER_PAIRING -> "Vincular navegador"
+            Page.BROWSER_ACCESS -> "Solicitud de autorrelleno"
+            Page.SETTINGS -> "Ajustes"
+            Page.ABOUT -> "Acerca de KryptoPass"
+            Page.SHORTCUTS -> "Atajos de teclado"
+            Page.ONLINE -> "Servicios online"
+            Page.LOCKED -> "Bóveda bloqueada"
+            Page.ERROR -> "Error"
+            Page.EMPTY -> "Bóveda vacía"
+            Page.ENTRY_DETAIL -> "Detalle del elemento"
+            Page.ENTRY_EDITOR -> if (route.reference == "new") "Nuevo elemento" else "Editar elemento"
+            Page.VERSION_DETAIL -> "Detalle de versión"
+            Page.FOLDERS -> "Gestionar carpetas"
+            Page.FOLDER_EDITOR -> if (route.reference.isEmpty() || route.reference == "new") "Nueva carpeta" else "Editar carpeta"
+            Page.MOVE_ENTRY -> if (route.context == "related") "Elemento relacionado" else "Elegir carpeta"
+            Page.MOVE_FOLDER -> "Mover carpeta"
+            Page.RECIPIENTS -> "Quién tiene acceso"
+            Page.APPEARANCE -> "Icono y color"
+            Page.HISTORY -> "Historial"
+            Page.ACTIVITY -> "Actividad"
+            Page.QR -> "Código QR"
+            Page.FILE_PICKER -> "Elegir archivo"
+            Page.TYPE_PICKER -> "Nuevo elemento"
+        }
+
+        Scaffold(
+            modifier = Modifier.testTag("screen-${route.page.name}"),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    modifier = Modifier.testTag("app-top-bar"),
+                    title = {
+                        Text(
+                            text = titleText,
+                            maxLines = 1,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                            modifier = Modifier
+                                .padding(start = if (isRoot) 8.dp else 0.dp)
+                                .semantics { heading() },
                         )
+                    },
+                    windowInsets = WindowInsets.statusBars,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = extended.topBarBackground,
+                        titleContentColor = extended.textPrimary,
+                        navigationIconContentColor = extended.textPrimary,
+                        actionIconContentColor = extended.textPrimary,
+                    ),
+                    navigationIcon = {
+                        if (!isRoot) {
+                            IconButton(onClick = ::goBack, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s(R.string.go_back))
+                            }
+                        }
+                    },
+                    actions = {
+                        if (isRoot) {
+                            IconButton(onClick = { actions.open(UiRoute(Page.LOCKED)) }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Outlined.Lock, contentDescription = s(R.string.lock_preview))
+                            }
+                        }
                     }
-                },
-                snackbarHost = { SnackbarHost(snackbar) },
-            ) { padding ->
-                Box(Modifier.padding(padding)) {
-                    key(route) {
+                )
+            },
+            bottomBar = {
+                if (isRoot && route.page != Page.LOCKED) {
+                    Surface(
+                        color = extended.bottomNavBackground,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .height(64.dp)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceAround,
+                        ) {
+                            val navItems = listOf(
+                                Triple(Page.VAULT, "Bóveda", Icons.Outlined.Shield),
+                                Triple(Page.KEY_LIST, "Claves", Icons.Outlined.Key),
+                                Triple(Page.TOOLS, "Herramientas", Icons.Outlined.Build),
+                                Triple(Page.SETTINGS, "Ajustes", Icons.Outlined.Settings),
+                            )
+                            navItems.forEach { (page, label, icon) ->
+                                val selected = route.page == page
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable {
+                                            if (route.page != page) {
+                                                stack.clear()
+                                                stack.add(UiRoute(page))
+                                            }
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) extended.chipSelectedBackground else Color.Transparent,
+                                        modifier = Modifier.size(width = 56.dp, height = 28.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                icon,
+                                                contentDescription = label,
+                                                tint = if (selected) extended.chipSelectedText else extended.textSecondary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) extended.chipSelectedText else extended.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (route.page == Page.VAULT) {
+                    KryptoFab(onClick = { showTypeChooser = true })
+                } else if (route.page == Page.KEY_LIST) {
+                    ExtendedFloatingActionButton(
+                        onClick = { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name)) },
+                        icon = { Icon(Icons.Outlined.Add, null) },
+                        text = { Text("Crear clave") },
+                        containerColor = Color(0xFF3B7BFF),
+                        contentColor = Color.White,
+                    )
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            Box(Modifier.padding(padding)) {
+                key(route) {
                     when (route.page) {
-                        Page.VAULT -> VaultScreen(state, actions)
+                        Page.VAULT -> VaultScreen(state, actions, route)
                         Page.TYPE_PICKER -> TypePickerScreen(route, actions)
                         Page.ENTRY_DETAIL, Page.VERSION_DETAIL -> EntryDetailScreen(route, state, actions)
                         Page.ENTRY_EDITOR -> EntryEditorScreen(route, state, actions)
@@ -226,7 +281,6 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         Page.FILE_PICKER -> FilePickerScreen(route, state, actions)
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)
                         Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.LOCKED, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
-                    }
                     }
                 }
             }

@@ -1,0 +1,471 @@
+package org.kryptopass.android.pairing
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.os.Build
+import android.os.Process
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+import org.kryptopass.android.BuildConfig
+import org.kryptopass.android.security.ProfileId
+import org.kryptopass.core.protocol.PairingCrypto
+import org.kryptopass.pairinglab.LabPublicIdentity
+import org.kryptopass.pairinglab.TrustRepository
+
+/** Durable, profile-bound trust for the explicitly labelled debug pairing identity. */
+class DebugTrustRepository(
+    context: Context,
+    private val profileId: ProfileId,
+    localDeviceId: ByteArray,
+) : TrustRepository {
+    private var storageStep = "open"
+    private val appContext = context.applicationContext
+    private val directory = File(appContext.noBackupFilesDir, DIRECTORY_NAME)
+    private val expectedLocalDeviceId = localDeviceId.copyOf()
+
+    init {
+        require(expectedLocalDeviceId.size == DEVICE_ID_BYTES && expectedLocalDeviceId.any { it != 0.toByte() })
+    }
+
+    override fun localDeviceId(): ByteArray = synchronized(LOCK) { expectedLocalDeviceId.copyOf() }
+
+    /** Checks local persistence before a handshake; this creates no trusted peer. */
+    fun prepare() = synchronized(LOCK) {
+        try {
+            openOrCreateValidated(databaseFile()).close()
+        } catch (error: Exception) {
+            android.util.Log.w("KryptoPassPairing", "Trust storage: $storageStep (${error.javaClass.simpleName})")
+            throw DebugTrustStoreException()
+        }
+    }
+
+    override fun lookupTrustedPeer(deviceId: ByteArray): LabPublicIdentity? = synchronized(LOCK) {
+        requireValidDeviceId(deviceId)
+        val file = databaseFile()
+        if (!file.exists()) {
+            if (sidecarExists(file)) throw DebugTrustStoreException()
+            return@synchronized null
+        }
+        val database = openExistingValidated(file)
+        try {
+            database.rawQuery(
+                "SELECT signing_public_key, static_public_key FROM trusted_peers " +
+                    "WHERE hex(device_id) = ? AND revoked = 0",
+                arrayOf(deviceId.toHex().uppercase()),
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) return@synchronized null
+                val signing = cursor.getBlob(0)
+                val static = cursor.getBlob(1)
+                try {
+                    validateIdentity(deviceId, signing, static)
+                    LabPublicIdentity(deviceId, signing, static)
+                } finally {
+                    signing.fill(0)
+                    static.fill(0)
+                }
+            }
+        } catch (_: Exception) {
+            throw DebugTrustStoreException()
+        } finally {
+            database.close()
+        }
+    }
+
+    override fun commitTrustedPeer(peer: LabPublicIdentity) = synchronized(LOCK) {
+        val peerId = peer.deviceId()
+        val signingKey = peer.signingPublicKey()
+        val staticKey = peer.staticPublicKey()
+        try {
+            requireValidDeviceId(peerId)
+            validateIdentity(peerId, signingKey, staticKey)
+            val file = databaseFile()
+            val database = openOrCreateValidated(file)
+            try {
+                database.beginTransaction()
+                try {
+                    val existing = database.rawQuery(
+                        "SELECT signing_public_key, static_public_key, revoked FROM trusted_peers " +
+                            "WHERE hex(device_id) = ?",
+                        arrayOf(peerId.toHex().uppercase()),
+                    ).use { cursor ->
+                        if (!cursor.moveToFirst()) null else {
+                            val signing = cursor.getBlob(0)
+                            val static = cursor.getBlob(1)
+                            val revoked = cursor.getInt(2) != 0
+                            try {
+                                if (revoked || !signing.contentEquals(signingKey) || !static.contentEquals(staticKey)) {
+                                    throw DebugTrustStoreException()
+                                }
+                            } finally {
+                                signing.fill(0)
+                                static.fill(0)
+                            }
+                            true
+                        }
+                    }
+                    if (existing == true) {
+                        database.setTransactionSuccessful()
+                        return@synchronized
+                    }
+                    val count = database.rawQuery("SELECT COUNT(*) FROM trusted_peers", null).use { cursor ->
+                        if (!cursor.moveToFirst()) throw DebugTrustStoreException()
+                        cursor.getLong(0)
+                    }
+                    if (count >= MAX_TRUSTED_PEERS) throw DebugTrustStoreException()
+                    val values = ContentValues().apply {
+                        put("device_id", peerId)
+                        put("signing_public_key", signingKey)
+                        put("static_public_key", staticKey)
+                        put("revoked", 0)
+                    }
+                    if (database.insertOrThrow("trusted_peers", null, values) == -1L) {
+                        throw DebugTrustStoreException()
+                    }
+                    database.setTransactionSuccessful()
+                } finally {
+                    database.endTransaction()
+                }
+            } finally {
+                database.close()
+            }
+        } finally {
+            peerId.fill(0)
+            signingKey.fill(0)
+            staticKey.fill(0)
+        }
+    }
+
+    private fun openOrCreateValidated(file: File): SQLiteDatabase {
+        ensureDirectory()
+        if (file.exists()) {
+            validateFilesystemRecord(file)
+            openExistingValidated(file).close()
+            val database = openDatabase(file, writable = true)
+            try {
+                validateDatabase(database)
+                setDatabasePermissions(file)
+                return database
+            } catch (_: Exception) {
+                database.close()
+                throw DebugTrustStoreException()
+            }
+        }
+        if (sidecarExists(file)) throw DebugTrustStoreException()
+        val database = openDatabase(file, writable = true, create = true)
+        try {
+            storageStep = "begin-schema"
+            database.beginTransaction()
+            try {
+                storageStep = "application-id"
+                database.execSQL("PRAGMA application_id=$APPLICATION_ID")
+                storageStep = "schema-version"
+                database.execSQL("PRAGMA user_version=$SCHEMA_VERSION")
+                storageStep = "create-meta"
+                database.execSQL(
+                    "CREATE TABLE store_meta (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL)",
+                )
+                storageStep = "create-peers"
+                database.execSQL(
+                    "CREATE TABLE trusted_peers (" +
+                        "device_id BLOB PRIMARY KEY NOT NULL CHECK(length(device_id) = 32), " +
+                        "signing_public_key BLOB NOT NULL CHECK(length(signing_public_key) = 32), " +
+                        "static_public_key BLOB NOT NULL CHECK(length(static_public_key) = 32), " +
+                        "revoked INTEGER NOT NULL CHECK(revoked IN (0, 1)))",
+                )
+                storageStep = "create-index"
+                database.execSQL("CREATE INDEX trusted_peers_active ON trusted_peers(revoked, device_id)")
+                storageStep = "bind-local-identity"
+                database.execSQL("INSERT INTO store_meta(key, value) VALUES('local_device_id', ?)", arrayOf(expectedLocalDeviceId))
+                storageStep = "validate-schema"
+                validateDatabase(database)
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+            storageStep = "permissions"
+            setDatabasePermissions(file)
+            storageStep = "validate-committed-schema"
+            validateDatabase(database)
+            return database
+        } catch (_: Exception) {
+            database.close()
+            throw DebugTrustStoreException()
+        }
+    }
+
+    private fun openExistingValidated(file: File): SQLiteDatabase {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw DebugTrustStoreException()
+        validateFilesystemRecord(file)
+        val database = openDatabase(file, writable = false)
+        try {
+            validateDatabase(database)
+            return database
+        } catch (_: Exception) {
+            database.close()
+            throw DebugTrustStoreException()
+        }
+    }
+
+    private fun validateDatabase(database: SQLiteDatabase) {
+        storageStep = "validate-application-id"
+        val appId = pragmaLong(database, "application_id")
+        if (appId != APPLICATION_ID.toLong()) throw DebugTrustStoreException()
+        storageStep = "validate-schema-version"
+        val version = pragmaLong(database, "user_version")
+        if (version != SCHEMA_VERSION.toLong()) throw DebugTrustStoreException()
+        storageStep = "validate-journal"
+        val journalMode = database.rawQuery("PRAGMA journal_mode", null).use { cursor ->
+            if (!cursor.moveToFirst()) throw DebugTrustStoreException()
+            cursor.getString(0)
+        }
+        if (!journalMode.equals("delete", ignoreCase = true)) {
+            throw DebugTrustStoreException()
+        }
+        val tables = mutableSetOf<String>()
+        storageStep = "validate-tables"
+        // Android owns android_metadata; only the application tables form our trust schema.
+        database.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type = 'table' " +
+                "AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) tables += cursor.getString(0)
+        }
+        if (tables != setOf("store_meta", "trusted_peers")) throw DebugTrustStoreException()
+        storageStep = "validate-columns"
+        validateColumns(database, "store_meta", listOf("key", "value"))
+        validateColumns(database, "trusted_peers", listOf("device_id", "signing_public_key", "static_public_key", "revoked"))
+
+        storageStep = "validate-local-binding"
+        val bindings = database.rawQuery("SELECT value FROM store_meta WHERE key = 'local_device_id'", null).use { cursor ->
+            if (!cursor.moveToFirst()) throw DebugTrustStoreException()
+            val value = cursor.getBlob(0)
+            val hasDuplicate = cursor.moveToNext()
+            if (hasDuplicate) {
+                value.fill(0)
+                throw DebugTrustStoreException()
+            }
+            value
+        }
+        try {
+            if (bindings.size != DEVICE_ID_BYTES || !MessageDigest.isEqual(bindings, expectedLocalDeviceId)) {
+                throw DebugTrustStoreException()
+            }
+        } finally {
+            bindings.fill(0)
+        }
+        storageStep = "validate-peer-count"
+        val count = database.rawQuery("SELECT COUNT(*) FROM trusted_peers", null).use { cursor ->
+            if (!cursor.moveToFirst()) throw DebugTrustStoreException()
+            cursor.getLong(0)
+        }
+        if (count !in 0..MAX_TRUSTED_PEERS) throw DebugTrustStoreException()
+    }
+
+    private fun validateColumns(database: SQLiteDatabase, table: String, expected: List<String>) {
+        val actual = mutableListOf<String>()
+        database.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            while (cursor.moveToNext()) actual += cursor.getString(1)
+        }
+        if (actual != expected) throw DebugTrustStoreException()
+    }
+
+    private fun openDatabase(file: File, writable: Boolean, create: Boolean = false): SQLiteDatabase {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw DebugTrustStoreException()
+        storageStep = if (writable) "open-writable" else "open-readonly"
+        var flags = if (writable) SQLiteDatabase.OPEN_READWRITE else SQLiteDatabase.OPEN_READONLY
+        if (create) flags = flags or SQLiteDatabase.CREATE_IF_NECESSARY
+        // OpenParams reapplies the policy on every connection, including reopen. A one-off
+        // journal_mode PRAGMA is replaced by Android's default when a writer is reopened.
+        val parameters = SQLiteDatabase.OpenParams.Builder()
+            .setOpenFlags(flags)
+            .setJournalMode("DELETE")
+            .setSynchronousMode("FULL")
+            .setErrorHandler { throw DebugTrustStoreException() }
+            .build()
+        return SQLiteDatabase.openDatabase(file, parameters)
+    }
+
+    private fun pragmaLong(database: SQLiteDatabase, name: String): Long =
+        database.rawQuery("PRAGMA $name", null).use { cursor ->
+            if (!cursor.moveToFirst()) throw DebugTrustStoreException()
+            cursor.getLong(0)
+        }
+
+    private fun validateFilesystemRecord(file: File) {
+        validateDirectory()
+        val stat = checkedRegularFile(file) ?: throw DebugTrustStoreException()
+        if (stat.st_size !in MIN_DATABASE_BYTES.toLong()..MAX_DATABASE_BYTES.toLong()) {
+            throw DebugTrustStoreException()
+        }
+        if (sidecarExists(file)) throw DebugTrustStoreException()
+        FileInputStream(file).use { input ->
+            val header = ByteArray(SQLITE_HEADER_SIZE)
+            try {
+                var offset = 0
+                while (offset < header.size) {
+                    val count = input.read(header, offset, header.size - offset)
+                    if (count < 0) throw DebugTrustStoreException()
+                    offset += count
+                }
+                if (!header.copyOfRange(0, SQLITE_MAGIC.size).contentEquals(SQLITE_MAGIC) ||
+                    header[18] != 1.toByte() || header[19] != 1.toByte()
+                ) {
+                    throw DebugTrustStoreException()
+                }
+            } finally {
+                header.fill(0)
+            }
+        }
+    }
+
+    private fun setDatabasePermissions(file: File) {
+        Os.chmod(file.path, FILE_MODE)
+        if (checkedRegularFile(file) == null) throw DebugTrustStoreException()
+    }
+
+    private fun ensureDirectory() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw DebugTrustStoreException()
+        if (!directory.exists() && !directory.mkdir() && !directory.isDirectory) throw DebugTrustStoreException()
+        validateDirectory()
+        Os.chmod(directory.path, DIRECTORY_MODE)
+    }
+
+    private fun validateDirectory() {
+        val stat = Os.lstat(directory.path)
+        if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFDIR || stat.st_uid != Process.myUid()) {
+            throw DebugTrustStoreException()
+        }
+    }
+
+    private fun checkedRegularFile(file: File): android.system.StructStat? {
+        val stat = try {
+            Os.lstat(file.path)
+        } catch (error: ErrnoException) {
+            if (error.errno == OsConstants.ENOENT) return null
+            throw error
+        }
+        if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFREG ||
+            stat.st_uid != Process.myUid() ||
+            stat.st_mode and PERMISSION_MASK and GROUP_OR_OTHER_PERMISSIONS != 0 ||
+            stat.st_mode and PERMISSION_MASK and OWNER_RW_PERMISSIONS != OWNER_RW_PERMISSIONS
+        ) {
+            throw DebugTrustStoreException()
+        }
+        return stat
+    }
+
+    private fun sidecarExists(file: File): Boolean =
+        File(file.path + "-wal").exists() || File(file.path + "-shm").exists() || File(file.path + "-journal").exists()
+
+    private fun databaseFile(): File {
+        val profile = profileId.canonicalBytes()
+        val digest = try {
+            MessageDigest.getInstance("SHA-256").apply {
+                update(FILE_DOMAIN)
+                update(profile)
+            }.digest()
+        } finally {
+            profile.fill(0)
+        }
+        return try {
+            File(directory, "trust-${digest.joinToString(separator = "") { "%02x".format(it) }}.sqlite3")
+        } finally {
+            digest.fill(0)
+        }
+    }
+
+    private fun validateIdentity(deviceId: ByteArray, signingKey: ByteArray, staticKey: ByteArray) {
+        if (deviceId.size != DEVICE_ID_BYTES || signingKey.size != DEVICE_ID_BYTES || staticKey.size != DEVICE_ID_BYTES) {
+            throw DebugTrustStoreException()
+        }
+        val calculated = PairingCrypto.deviceId(signingKey)
+        try {
+            if (!MessageDigest.isEqual(deviceId, calculated)) throw DebugTrustStoreException()
+        } finally {
+            calculated.fill(0)
+        }
+    }
+
+    private fun requireValidDeviceId(deviceId: ByteArray) {
+        if (deviceId.size != DEVICE_ID_BYTES || deviceId.all { it == 0.toByte() }) throw DebugTrustStoreException()
+    }
+
+    private fun ByteArray.toHex(): String = joinToString(separator = "") { "%02x".format(it) }
+
+    override fun toString(): String = "DebugTrustRepository(profile=[redacted])"
+
+    companion object {
+        private const val DIRECTORY_NAME = "pairing-lab-debug-v1"
+        private const val APPLICATION_ID = 0x4b50544c
+        private const val SCHEMA_VERSION = 1
+        private const val DEVICE_ID_BYTES = 32
+        private const val MAX_TRUSTED_PEERS = 1024
+        private const val MIN_DATABASE_BYTES = 100
+        private const val MAX_DATABASE_BYTES = 4 * 1024 * 1024
+        private const val SQLITE_HEADER_SIZE = 100
+        private const val DIRECTORY_MODE = 0x1c0 // 0700
+        private const val FILE_MODE = 0x180 // 0600
+        private const val PERMISSION_MASK = 0x1ff
+        private const val GROUP_OR_OTHER_PERMISSIONS = 0x3f
+        private const val OWNER_RW_PERMISSIONS = 0x180
+        private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+        private val FILE_DOMAIN = "org.kryptopass.android.debug-trust.v1\u0000".toByteArray(Charsets.US_ASCII)
+        private val LOCK = Any()
+
+        /** Instrumented-test cleanup; it cannot target the normal emulator profile. */
+        fun resetInstrumentedTest(context: Context, profileId: ProfileId): Boolean {
+            if (!BuildConfig.DEBUG || !profileId.value.startsWith(DebugPairingIdentityStore.TEST_PROFILE_PREFIX)) {
+                return false
+            }
+            return synchronized(LOCK) {
+                val directory = File(context.applicationContext.noBackupFilesDir, DIRECTORY_NAME)
+                try {
+                    if (!directory.exists()) return@synchronized true
+                    val directoryStat = Os.lstat(directory.path)
+                    if (directoryStat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFDIR ||
+                        directoryStat.st_uid != Process.myUid()
+                    ) return@synchronized false
+                    val profile = profileId.canonicalBytes()
+                    val digest = try {
+                        MessageDigest.getInstance("SHA-256").apply { update(FILE_DOMAIN); update(profile) }.digest()
+                    } finally {
+                        profile.fill(0)
+                    }
+                    val file = try {
+                        File(directory, "trust-${digest.joinToString(separator = "") { "%02x".format(it) }}.sqlite3")
+                    } finally {
+                        digest.fill(0)
+                    }
+                    listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
+                        .forEach { candidate ->
+                            try {
+                                val stat = Os.lstat(candidate.path)
+                                if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFREG ||
+                                    stat.st_uid != Process.myUid()
+                                ) return@synchronized false
+                            } catch (error: ErrnoException) {
+                                if (error.errno != OsConstants.ENOENT) return@synchronized false
+                            }
+                        }
+                    listOf(file, File(file.path + "-wal"), File(file.path + "-shm"), File(file.path + "-journal"))
+                        .forEach { if (it.exists() && !it.delete()) return@synchronized false }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+    }
+}
+
+/** Redacted failure for corrupt, foreign, mismatched, or unavailable debug trust storage. */
+class DebugTrustStoreException : IllegalStateException("Debug trust storage unavailable") {
+    override fun toString(): String = "DebugTrustStoreException([redacted])"
+}
+

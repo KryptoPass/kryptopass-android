@@ -33,7 +33,7 @@ enum class Page(@StringRes val title: Int) {
 }
 
 data class UiRoute(
-    val page: Page, val reference: String = "mail", val context: String = "login",
+    val page: Page, val reference: String = "", val context: String = "",
     val editorKey: String? = null, val selectionKey: Int? = null,
     val linkToEditorKey: String? = null, val linkToEntryId: String? = null, val token: Int = 0,
 )
@@ -57,7 +57,7 @@ enum class EntryKind(
 
 data class PreviewField(@StringRes val label: Int, val value: String = "", val secret: Boolean = false, val multiline: Boolean = false, val customLabel: String? = null)
 data class PreviewEntry(val id: String, val title: String, val kind: EntryKind, val folder: String, val favorite: Boolean = false, val trashed: Boolean = false, val presentation: EntryPresentation? = null)
-data class PreviewFolder(val id: String, val name: String, val parent: String = "", val color: Long = 0xff3daee9)
+data class PreviewFolder(val id: String, val name: String, val parent: String = "", val color: Long = 0xFF3DAEE9L)
 data class PreviewKey(val id: String, val name: String, val email: String, val privateKey: Boolean, val fingerprint: String)
 
 // Presentation fixtures only. No repository, native bridge, device data or persistence is used.
@@ -67,7 +67,14 @@ class PreviewUiState {
     var nextRouteId = 1
     var nextEntryId = 100
     val entries = mutableStateListOf(
-        PreviewEntry("mail", "Correo personal", EntryKind.LOGIN, "personal", true),
+        PreviewEntry(
+            "mail", "Correo personal", EntryKind.LOGIN, "personal", true,
+            presentation = EntryPresentation(
+                fields = previewFields(EntryKind.LOGIN),
+                appearance = EntryAppearance(icon = "kp-google", image = "kp-google", favicon = "https://www.google.com/favicon.ico", color = 0xff3daee9L),
+                recipients = listOf("ana")
+            )
+        ),
         PreviewEntry("note", "Ideas para este mes", EntryKind.NOTE, "personal", true),
         PreviewEntry("card", "Tarjeta de ejemplo", EntryKind.CARD, "finance"),
         PreviewEntry("totp", "Autenticador de ejemplo", EntryKind.TOTP, "work"),
@@ -79,8 +86,10 @@ class PreviewUiState {
         PreviewEntry("old", "Nota antigua", EntryKind.NOTE, "personal", trashed = true),
     )
     val folders = mutableStateListOf(
-        PreviewFolder("personal", "Personal"), PreviewFolder("finance", "Finanzas", "personal", 0xff27ae60),
-        PreviewFolder("work", "Trabajo", color = 0xff9b59b6), PreviewFolder("projects", "Proyectos", "work", 0xfff67400),
+        PreviewFolder("personal", "Personal", color = 0xFF3DAEE9L),
+        PreviewFolder("finance", "Finanzas", "personal", color = 0xFF27AE60L),
+        PreviewFolder("work", "Trabajo", color = 0xFF9B59B6L),
+        PreviewFolder("projects", "Proyectos", "work", color = 0xFFF67400L),
     )
     val selectedKeys = mutableStateListOf("ana")
     var scope by mutableStateOf("all")
@@ -94,7 +103,7 @@ class PreviewUiState {
     var dynamicColors by mutableStateOf(true)
 }
 
-data class EntryAppearance(val icon: String = "", val color: Long? = null, val image: String = "")
+data class EntryAppearance(val icon: String = "", val color: Long? = null, val image: String = "", val favicon: String = "")
 data class ExtraFieldUi(val id: Int, val values: List<String>)
 data class TextRowUi(val id: Int, val value: String)
 data class EntryPresentation(
@@ -125,8 +134,10 @@ class EntryDraftUi(val kind: EntryKind, entry: PreviewEntry?, initialFolder: Str
     private val baseline = entry?.presentation ?: initialPresentation(kind, entry != null)
     private val originalTitle = entry?.title.orEmpty()
     private val originalFolder = entry?.folder ?: initialFolder
+    private val originalFavorite = entry?.favorite ?: false
     var title by mutableStateOf(originalTitle)
     var folder by mutableStateOf(originalFolder)
+    var favorite by mutableStateOf(originalFavorite)
     val values = mutableStateListOf<String>().apply { addAll(baseline.fields.map { it.value }) }
     var notes by mutableStateOf(baseline.notes)
     val extraRows = mutableStateListOf<ExtraFieldUi>().apply { addAll(baseline.extraFields) }
@@ -148,7 +159,7 @@ class EntryDraftUi(val kind: EntryKind, entry: PreviewEntry?, initialFolder: Str
         customHidden = customHidden, customMultiline = customMultiline,
         hiddenNetwork = hiddenNetwork, sourceFile = sourceFile,
     )
-    val dirty: Boolean get() = title != originalTitle || folder != originalFolder || snapshot() != baseline
+    val dirty: Boolean get() = title != originalTitle || folder != originalFolder || favorite != originalFavorite || snapshot() != baseline
 }
 
 class AppearancePickerUi(initial: EntryAppearance) {

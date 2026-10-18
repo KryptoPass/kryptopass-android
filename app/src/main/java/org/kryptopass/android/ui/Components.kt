@@ -1,8 +1,10 @@
 package org.kryptopass.android.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -77,24 +79,37 @@ fun PageBody(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun SectionTitle(label: String) {
+fun SectionTitle(label: String, color: Color? = null) {
+    val extended = LocalKryptoColors.current
     Text(
         text = label,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
+        fontSize = 16.sp,
+        color = color ?: extended.textPrimary,
         modifier = Modifier.semantics { heading() }.padding(top = 8.dp, bottom = 4.dp),
     )
 }
 
 @Composable
 fun InfoCard(text: String, warning: Boolean = false) {
+    val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
     val borderColor = if (warning) Color(0xFFF59E0B) else Color(0xFF3B82F6)
-    val bgColor = if (warning) Color(0xFF291B05) else Color(0xFF0F1E36)
+    val bgColor = if (warning) {
+        if (isDark) Color(0xFF291B05) else Color(0xFFFEF3C7)
+    } else {
+        if (isDark) Color(0xFF0F1E36) else Color(0xFFEFF6FF)
+    }
+    val textColor = if (warning) {
+        if (isDark) Color(0xFFEFF0F1) else Color(0xFF92400E)
+    } else {
+        if (isDark) Color(0xFFEFF0F1) else Color(0xFF1E40AF)
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
-        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, borderColor.copy(alpha = if (isDark) 0.6f else 0.4f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -104,7 +119,7 @@ fun InfoCard(text: String, warning: Boolean = false) {
                 tint = borderColor,
                 modifier = Modifier.size(22.dp),
             )
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFEFF0F1))
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = textColor)
         }
     }
 }
@@ -120,13 +135,106 @@ fun KryptoCard(
     val extended = LocalKryptoColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = containerColor ?: extended.cardBackground,
         border = border ?: BorderStroke(1.dp, extended.cardBorder),
         onClick = onClick ?: {},
         enabled = onClick != null,
     ) {
         Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+data class KindPalette(val bgDark: Color, val fgDark: Color, val bgLight: Color, val fgLight: Color)
+
+val KindPalettes = mapOf(
+    EntryKind.LOGIN to KindPalette(Color(0xFF1A2E4C), Color(0xFF60A5FA), Color(0xFFDBEAFE), Color(0xFF1D4ED8)),
+    EntryKind.NOTE to KindPalette(Color(0xFF3D2A08), Color(0xFFFBBF24), Color(0xFFFEF3C7), Color(0xFFB45309)),
+    EntryKind.CARD to KindPalette(Color(0xFF064030), Color(0xFF34D399), Color(0xFFD1FAE5), Color(0xFF047857)),
+    EntryKind.TOTP to KindPalette(Color(0xFF32164A), Color(0xFFC084FC), Color(0xFFF3E8FF), Color(0xFF7E22CE)),
+    EntryKind.WIFI to KindPalette(Color(0xFF113847), Color(0xFF38BDF8), Color(0xFFCFFAFE), Color(0xFF0369A1)),
+    EntryKind.SSH to KindPalette(Color(0xFF1E293B), Color(0xFF94A3B8), Color(0xFFE2E8F0), Color(0xFF334155)),
+    EntryKind.LICENSE to KindPalette(Color(0xFF3D1428), Color(0xFFFB7185), Color(0xFFFFE4E6), Color(0xFFBE123C)),
+    EntryKind.IDENTITY to KindPalette(Color(0xFF24154D), Color(0xFF818CF8), Color(0xFFE0E7FF), Color(0xFF4338CA)),
+    EntryKind.CUSTOM to KindPalette(Color(0xFF27272A), Color(0xFFA1A1AA), Color(0xFFF4F4F5), Color(0xFF52525B)),
+)
+
+val FolderPalette = KindPalette(Color(0xFF3D2A08), Color(0xFFF59E0B), Color(0xFFFEF3C7), Color(0xFFD97706))
+
+@Composable
+fun KindBadge(
+    kind: EntryKind?,
+    modifier: Modifier = Modifier,
+    appearance: EntryAppearance = EntryAppearance(),
+    title: String? = null,
+    size: androidx.compose.ui.unit.Dp = 48.dp,
+    radius: androidx.compose.ui.unit.Dp = 14.dp,
+    isFolder: Boolean = false,
+) {
+    val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
+    val isGoogle = !isFolder && (
+        appearance.image == "kp-google" ||
+        appearance.icon == "kp-google" ||
+        appearance.favicon.contains("google", ignoreCase = true) ||
+        (title != null && (title.contains("correo", ignoreCase = true) || title.contains("google", ignoreCase = true)))
+    )
+    val hasFavicon = !isFolder && (isGoogle || appearance.favicon.isNotEmpty())
+
+    val palette = if (isFolder) FolderPalette else KindPalettes[kind] ?: KindPalettes.getValue(EntryKind.LOGIN)
+    val customCol = appearance.color?.let { Color(it.toInt()) }
+    val badgeBg = when {
+        hasFavicon -> Color.White
+        customCol != null -> if (isDark) customCol.copy(alpha = 0.25f) else customCol.copy(alpha = 0.16f)
+        isDark -> palette.bgDark
+        else -> palette.bgLight
+    }
+    val badgeFg = when {
+        customCol != null -> customCol
+        isDark -> palette.fgDark
+        else -> palette.fgLight
+    }
+
+    val icon = when {
+        isFolder -> Icons.Outlined.Folder
+        appearance.icon == "shield" -> Icons.Outlined.Shield
+        appearance.icon == "folder" -> Icons.Outlined.Folder
+        appearance.icon == "work" -> Icons.Outlined.WorkOutline
+        appearance.icon == "home" -> Icons.Outlined.Home
+        appearance.icon == "star" -> Icons.Outlined.StarOutline
+        appearance.icon == "key" -> Icons.Outlined.Key
+        kind != null -> kind.icon
+        else -> Icons.Outlined.AccountCircle
+    }
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(radius),
+        color = badgeBg,
+        border = if (hasFavicon && !isDark) BorderStroke(1.dp, Color(0xFFE2E8F0)) else null,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (isGoogle) {
+                Image(
+                    painter = painterResource(R.drawable.ic_google_logo),
+                    contentDescription = "Google",
+                    modifier = Modifier.size(size * 0.62f),
+                )
+            } else if (hasFavicon) {
+                Icon(
+                    Icons.Outlined.Language,
+                    contentDescription = null,
+                    tint = Color(0xFF3B82F6),
+                    modifier = Modifier.size(size * 0.58f),
+                )
+            } else {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = badgeFg,
+                    modifier = Modifier.size(size * 0.52f),
+                )
+            }
+        }
     }
 }
 
@@ -137,32 +245,46 @@ fun KindIconBox(
     customColor: Long? = null,
     customIcon: String = "",
 ) {
-    val brand = customColor?.let { Color(it) } ?: kind.brandColor
-    val icon = when (customIcon) {
-        "shield" -> Icons.Outlined.Shield; "folder" -> Icons.Outlined.Folder
-        "work" -> Icons.Outlined.WorkOutline; "home" -> Icons.Outlined.Home
-        "star" -> Icons.Outlined.StarOutline; "key" -> Icons.Outlined.Key
-        else -> kind.icon
-    }
-    Surface(
-        modifier = modifier.size(46.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = brand.copy(alpha = 0.16f),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = brand, modifier = Modifier.size(24.dp))
-        }
-    }
+    KindBadge(kind = kind, modifier = modifier, appearance = EntryAppearance(icon = customIcon, color = customColor))
 }
 
 @Composable
-fun KindBadge(kind: EntryKind, modifier: Modifier = Modifier, appearance: EntryAppearance = EntryAppearance()) {
-    KindIconBox(
-        kind = kind,
-        modifier = modifier,
-        customColor = appearance.color,
-        customIcon = appearance.icon,
-    )
+fun KryptoFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+) {
+    val extended = LocalKryptoColors.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) extended.chipSelectedBackground else Color.Transparent,
+        border = if (selected) null else BorderStroke(1.dp, extended.cardBorder),
+        modifier = modifier.height(32.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = extended.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (selected) extended.chipSelectedText else extended.textPrimary,
+            )
+        }
+    }
 }
 
 @Composable
@@ -181,11 +303,17 @@ fun KryptoFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ActionRow(title: String, icon: ImageVector = Icons.Outlined.ChevronRight, subtitle: String? = null, onClick: () -> Unit) {
+fun ActionRow(
+    title: String,
+    icon: ImageVector? = null,
+    subtitle: String? = null,
+    iconTint: Color? = null,
+    onClick: () -> Unit,
+) {
     val extended = LocalKryptoColors.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = extended.cardBackground,
         border = BorderStroke(1.dp, extended.cardBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -193,18 +321,39 @@ fun ActionRow(title: String, icon: ImageVector = Icons.Outlined.ChevronRight, su
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (icon != Icons.Outlined.ChevronRight) {
-                Icon(icon, contentDescription = null, tint = extended.textSecondary, modifier = Modifier.size(22.dp))
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = iconTint ?: extended.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = extended.textPrimary)
-                if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = extended.textPrimary,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 13.sp,
+                        color = extended.textSecondary,
+                    )
                 }
             }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = extended.textSecondary, modifier = Modifier.size(18.dp))
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = extended.textSecondary,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -236,20 +385,77 @@ fun ChoiceRow(title: String, selected: Boolean, subtitle: String? = null, onClic
 }
 
 @Composable
+fun KryptoAssistChip(
+    text: String,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconColor: Color? = null,
+) {
+    val extended = LocalKryptoColors.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, extended.cardBorder),
+        modifier = modifier.height(34.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = iconColor ?: extended.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = extended.textPrimary,
+            )
+        }
+    }
+}
+
+@Composable
 fun FormField(field: PreviewField, value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier) {
     var visible by remember { mutableStateOf(false) }
+    val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
+    val containerBg = if (isDark) Color(0xFF202024) else Color.White
+    val normalBorder = if (isDark) Color(0xFF3F3F46) else Color(0xFFCAC4D0)
+
     OutlinedTextField(
-        value = value, onValueChange = onValue,
+        value = value,
+        onValueChange = onValue,
         label = { Text(field.customLabel ?: s(field.label)) },
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         singleLine = !field.multiline,
         minLines = if (field.multiline) 3 else 1,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = containerBg,
+            unfocusedContainerColor = containerBg,
+            focusedBorderColor = extended.accent,
+            unfocusedBorderColor = normalBorder,
+            focusedTextColor = extended.textPrimary,
+            unfocusedTextColor = extended.textPrimary,
+            focusedLabelColor = extended.accent,
+            unfocusedLabelColor = extended.textSecondary,
+        ),
         visualTransformation = if (field.secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-        trailingIcon = if (field.secret) {{ HintIconButton(
-            s(if (visible) R.string.hide_field else R.string.show_field, s(field.label)),
-            if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-        ) { visible = !visible } }} else null,
+        trailingIcon = if (field.secret) {{
+            HintIconButton(
+                s(if (visible) R.string.hide_field else R.string.show_field, field.customLabel ?: s(field.label)),
+                if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+            ) { visible = !visible }
+        }} else null,
     )
 }
 
@@ -258,78 +464,134 @@ fun ValueCard(field: PreviewField, actions: UiActions) {
     var visible by remember(field) { mutableStateOf(false) }
     val extended = LocalKryptoColors.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = extended.cardBackground,
         border = BorderStroke(1.dp, extended.cardBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
-                Text(field.customLabel ?: s(field.label), style = MaterialTheme.typography.labelMedium, color = extended.textSecondary)
-                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = field.customLabel ?: s(field.label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = extended.textSecondary,
+                )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (field.secret && !visible) "••••••••••••" else field.value.ifEmpty { "—" },
-                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 16.sp,
                     color = extended.textPrimary,
                     fontFamily = if (field.secret || field.multiline) FontFamily.Monospace else FontFamily.Default,
+                    letterSpacing = if (field.secret && !visible) 2.sp else 0.sp,
                 )
             }
-            if (field.secret) HintIconButton(
-                s(if (visible) R.string.hide_field else R.string.show_field, field.customLabel ?: s(field.label)),
-                if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-            ) { visible = !visible }
-            HintIconButton(s(R.string.copy_field, field.customLabel ?: s(field.label)), Icons.Outlined.ContentCopy, onClick = actions.preview)
+            if (field.secret) {
+                IconButton(
+                    onClick = { visible = !visible },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = s(if (visible) R.string.hide_field else R.string.show_field, field.customLabel ?: s(field.label)),
+                        tint = extended.textPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            IconButton(
+                onClick = actions.preview,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.ContentCopy,
+                    contentDescription = s(R.string.copy_field, field.customLabel ?: s(field.label)),
+                    tint = extended.textPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-fun TotpDisplayCard(code: String = "123 456", progress: Float = 0.7f, actions: UiActions) {
+fun TotpDisplayCard(
+    code: String = "123  456",
+    progress: Float = 0.65f,
+    actions: UiActions? = null,
+    onQrClick: () -> Unit = { actions?.preview?.invoke() },
+    onCopySeedClick: () -> Unit = { actions?.preview?.invoke() },
+) {
     val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
+
+    val cardBg = if (isDark) Color(0xFF1E3050) else Color(0xFFDBE4F6)
+    val cardBorder = if (isDark) Color.Transparent else Color(0xFFBFDBFE)
+    val titleColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+    val codeColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val trackColor = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.1f)
+    val subtitleColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = extended.totpCardBackground,
+        color = cardBg,
+        border = if (isDark) null else BorderStroke(1.dp, cardBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Código de ejemplo", style = MaterialTheme.typography.labelMedium, color = Color(0xFF93C5FD))
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Código de ejemplo",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = titleColor,
+            )
             Text(
                 text = code,
-                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, letterSpacing = 4.sp),
-                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Normal,
                 fontFamily = FontFamily.Monospace,
-                color = Color.White,
+                letterSpacing = 2.sp,
+                color = codeColor,
             )
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(4.dp),
-                color = Color(0xFF3B7BFF),
-                trackColor = Color(0xFF334155),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(trackColor, RoundedCornerShape(2.dp)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction = progress)
+                        .fillMaxHeight()
+                        .background(extended.accent, RoundedCornerShape(2.dp)),
+                )
+            }
             Text(
                 "Vista estática. No es un código de autenticación válido.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+                color = subtitleColor,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = actions.preview,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFF475569)),
-                ) {
-                    Icon(Icons.Outlined.QrCode, null, modifier = Modifier.size(18.dp), tint = Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Ver código QR", color = Color.White)
-                }
-                OutlinedButton(
-                    onClick = actions.preview,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFF475569)),
-                ) {
-                    Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp), tint = Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Copiar semilla", color = Color.White)
-                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                KryptoAssistChip(
+                    text = "Ver código QR",
+                    icon = Icons.Outlined.QrCode,
+                    onClick = onQrClick,
+                )
+                KryptoAssistChip(
+                    text = "Copiar semilla",
+                    icon = Icons.Outlined.ContentCopy,
+                    onClick = onCopySeedClick,
+                )
             }
         }
     }
@@ -433,16 +695,29 @@ fun TypeChooserBottomSheet(
 }
 
 @Composable
-fun PrimaryButton(label: String, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+fun PrimaryButton(
+    label: String,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    containerColor: Color? = null,
+    onClick: () -> Unit,
+) {
+    val extended = LocalKryptoColors.current
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(24.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B7BFF)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor ?: extended.accent,
+            contentColor = Color.White,
+        ),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
-        if (icon != null) { Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(label, fontWeight = FontWeight.SemiBold)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color.White)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
     }
 }
 
@@ -467,20 +742,42 @@ fun ConfirmDialog(title: String, message: String, confirm: String, onDismiss: ()
 }
 
 @Composable
-fun SearchField(value: String, onValue: (String) -> Unit) {
+fun SearchField(
+    value: String,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Buscar",
+    onValue: (String) -> Unit,
+) {
     val extended = LocalKryptoColors.current
     OutlinedTextField(
         value = value,
         onValueChange = onValue,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth().height(56.dp),
+        shape = RoundedCornerShape(4.dp),
         singleLine = true,
-        placeholder = { Text("Buscar", color = extended.textSecondary) },
-        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = extended.textSecondary) },
-        trailingIcon = if (value.isNotEmpty()) {{ HintIconButton(s(R.string.clear_search), Icons.Outlined.Close) { onValue("") } }} else null,
+        placeholder = { Text(placeholder, color = extended.textSecondary, fontSize = 16.sp) },
+        leadingIcon = {
+            Icon(
+                Icons.Outlined.Search,
+                contentDescription = null,
+                tint = extended.textPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+        },
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(onClick = { onValue("") }) {
+                    Icon(Icons.Outlined.Close, contentDescription = s(R.string.clear_search), tint = extended.textSecondary)
+                }
+            }
+        } else null,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = extended.accent,
             unfocusedBorderColor = extended.cardBorder,
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
+            focusedTextColor = extended.textPrimary,
+            unfocusedTextColor = extended.textPrimary,
         ),
     )
 }

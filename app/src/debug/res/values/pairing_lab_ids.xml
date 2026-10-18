@@ -1,0 +1,17 @@
+<resources>
+    <item name="pairing_bootstrap_input" type="id" />
+    <item name="pairing_create_profile" type="id" />
+    <item name="pairing_load_profile" type="id" />
+    <item name="pairing_connect" type="id" />
+    <item name="pairing_reconnect" type="id" />
+    <item name="pairing_cancel" type="id" />
+    <item name="pairing_disconnect" type="id" />
+    <item name="pairing_status" type="id" />
+    <item name="pairing_sas" type="id" />
+    <item name="pairing_confirm" type="id" />
+    <item name="pairing_reject" type="id" />
+    <item name="pairing_lan_host" type="id" />
+    <item name="pairing_discover" type="id" />
+    <item name="pairing_discovered" type="id" />
+    <item name="pairing_discovery_status" type="id" />
+</resources>

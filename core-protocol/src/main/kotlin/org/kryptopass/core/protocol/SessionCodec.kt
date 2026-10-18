@@ -1,0 +1,555 @@
+package org.kryptopass.core.protocol
+
+import com.squareup.wire.FieldEncoding
+import com.squareup.wire.Message
+import com.squareup.wire.ProtoReader
+import okio.Buffer
+import okio.ByteString
+import org.kryptopass.protocol.v1.AbortCode
+import org.kryptopass.protocol.v1.AckStatus
+import org.kryptopass.protocol.v1.Envelope
+import org.kryptopass.protocol.v1.KeyTransferAbort
+import org.kryptopass.protocol.v1.KeyTransferChunk
+import org.kryptopass.protocol.v1.KeyTransferComplete
+import org.kryptopass.protocol.v1.KeyTransferOffer
+import org.kryptopass.protocol.v1.MessageType
+import org.kryptopass.protocol.v1.NoiseHandshake
+import org.kryptopass.protocol.v1.PairingAbort
+import org.kryptopass.protocol.v1.PairingComplete
+import org.kryptopass.protocol.v1.PairingConfirmation
+import org.kryptopass.protocol.v1.PairingHello
+import org.kryptopass.protocol.v1.PairingIdentity
+import org.kryptopass.protocol.v1.PairingInvite
+import org.kryptopass.protocol.v1.RequestedRevision
+import org.kryptopass.protocol.v1.RevisionHead
+import org.kryptopass.protocol.v1.SyncAck
+import org.kryptopass.protocol.v1.SyncChunk
+import org.kryptopass.protocol.v1.SyncCommit
+import org.kryptopass.protocol.v1.SyncConflict
+import org.kryptopass.protocol.v1.SyncHello
+import org.kryptopass.protocol.v1.SyncManifest
+import org.kryptopass.protocol.v1.SyncRequest
+
+/** A message that passed envelope, channel, sequence, preflight, and field validation. */
+class DecodedMessage internal constructor(
+    val messageId: Long,
+    val messageType: MessageType,
+    val channel: Channel,
+    /** Generated Wire message. Avoid logging generated messages; their `toString()` is not redacted. */
+    val payload: Message<*, *>,
+) {
+    override fun toString(): String =
+        "DecodedMessage(messageId=$messageId, messageType=$messageType, channel=$channel, payload=[redacted])"
+}
+
+/**
+ * Session-scoped Protocol Buffers codec. Create one instance per peer direction
+ * and session; it is safe to share between threads. IDs are unsigned 64-bit
+ * values represented as raw `Long` bits and must be consumed without gaps.
+ */
+class SessionCodec(sessionId: ByteArray) {
+    private val sessionId = sessionId.copyOf()
+    private var nextSendId: Long? = 1L
+    private var nextReceiveId: Long? = 1L
+
+    /** Returns a defensive copy of the configured session identifier. */
+    fun sessionId(): ByteArray = synchronized(this) { sessionId.copyOf() }
+
+    /** Validates, serializes, and envelopes a generated Wire message. */
+    fun encode(type: MessageType, payload: Message<*, *>): ByteArray = synchronized(this) {
+        validateSessionId()
+        val messageId = nextSendId ?: fail(ProtocolErrorCode.SEQUENCE_EXHAUSTED)
+        if (type == MessageType.MESSAGE_TYPE_UNSPECIFIED) {
+            fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+        }
+        if (type == MessageType.MESSAGE_TYPE_PAIRING_INVITE) {
+            fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
+        }
+        validatePayloadType(type, payload)
+        validatePayload(type, payload)
+        val payloadBytes = payload.encode()
+        if (payloadBytes.size > ProtocolLimits.MAX_PAYLOAD_SIZE) {
+            fail(ProtocolErrorCode.PAYLOAD_TOO_LARGE)
+        }
+        preflightPayload(type, payloadBytes)
+        val frame = encodeEnvelope(type, messageId, payloadBytes)
+        nextSendId = nextAfter(messageId)
+        frame
+    }
+
+    /**
+     * Encodes already serialized payload bytes after running the same validation
+     * as the typed API. This is useful to protocol layers that already hold a
+     * Wire-encoded payload; it does not permit malformed payloads onto the wire.
+     */
+    fun encodePayload(type: MessageType, payloadBytes: ByteArray): ByteArray = synchronized(this) {
+        validateSessionId()
+        val messageId = nextSendId ?: fail(ProtocolErrorCode.SEQUENCE_EXHAUSTED)
+        if (type == MessageType.MESSAGE_TYPE_UNSPECIFIED) {
+            fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+        }
+        if (type == MessageType.MESSAGE_TYPE_PAIRING_INVITE) {
+            fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
+        }
+        if (payloadBytes.size > ProtocolLimits.MAX_PAYLOAD_SIZE) {
+            fail(ProtocolErrorCode.PAYLOAD_TOO_LARGE)
+        }
+        val payloadSnapshot = payloadBytes.copyOf()
+        try {
+            preflightPayload(type, payloadSnapshot)
+            val decodedPayload = decodePayload(type, payloadSnapshot)
+            validatePayload(type, decodedPayload)
+            val frame = encodeEnvelope(type, messageId, payloadSnapshot)
+            nextSendId = nextAfter(messageId)
+            frame
+        } finally {
+            payloadSnapshot.fill(0)
+        }
+    }
+
+    /** Decodes a frame when its transport lane is not separately available. */
+    fun decode(frame: ByteArray): DecodedMessage = decodeInner(frame, null)
+
+    /** Decodes one frame and checks its declared logical transport lane. */
+    fun decode(frame: ByteArray, receivedChannel: Channel): DecodedMessage = decodeInner(frame, receivedChannel)
+
+    private fun decodeInner(frame: ByteArray, receivedChannel: Channel?): DecodedMessage = synchronized(this) {
+        validateSessionId()
+        if (frame.size > ProtocolLimits.MAX_FRAME_SIZE) {
+            fail(ProtocolErrorCode.FRAME_TOO_LARGE)
+        }
+        val frameSnapshot = frame.copyOf()
+        try {
+            val rawType = preflightEnvelope(frameSnapshot)
+            val envelope = try {
+                Envelope.ADAPTER.decode(frameSnapshot)
+            } catch (_: Exception) {
+                fail(ProtocolErrorCode.MALFORMED_ENVELOPE)
+            }
+            if (envelope.protocol_version != ProtocolLimits.VERSION) {
+                fail(ProtocolErrorCode.UNSUPPORTED_VERSION)
+            }
+            val actualSession = envelope.session_id.toByteArray()
+            if (actualSession.size != SESSION_ID_SIZE || actualSession.all { it == 0.toByte() }) {
+                fail(ProtocolErrorCode.INVALID_SESSION_ID)
+            }
+            if (!actualSession.contentEquals(sessionId)) {
+                fail(ProtocolErrorCode.SESSION_MISMATCH)
+            }
+            val messageId = envelope.message_id
+            if (messageId == 0L) fail(ProtocolErrorCode.INVALID_MESSAGE_ID)
+            val expectedId = nextReceiveId ?: fail(ProtocolErrorCode.SEQUENCE_EXHAUSTED)
+            if (messageId != expectedId) {
+                if (compareUnsigned(messageId, expectedId) < 0) {
+                    fail(ProtocolErrorCode.REPLAY)
+                } else {
+                    fail(ProtocolErrorCode.OUT_OF_ORDER)
+                }
+            }
+            val type = MessageType.fromValue(rawType) ?: fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+            if (type == MessageType.MESSAGE_TYPE_UNSPECIFIED) {
+                fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+            }
+            if (type == MessageType.MESSAGE_TYPE_PAIRING_INVITE) {
+                fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
+            }
+            val channel = channelForType(type)
+            if (receivedChannel != null && receivedChannel != channel) {
+                fail(ProtocolErrorCode.WRONG_CHANNEL)
+            }
+            val payloadBytes = envelope.payload.toByteArray()
+            if (payloadBytes.size > ProtocolLimits.MAX_PAYLOAD_SIZE) {
+                fail(ProtocolErrorCode.PAYLOAD_TOO_LARGE)
+            }
+            preflightPayload(type, payloadBytes)
+            val payload = decodePayload(type, payloadBytes)
+            validatePayload(type, payload)
+            nextReceiveId = nextAfter(messageId)
+            DecodedMessage(messageId, type, channel, payload)
+        } finally {
+            frameSnapshot.fill(0)
+        }
+    }
+
+    private fun encodeEnvelope(type: MessageType, messageId: Long, payloadBytes: ByteArray): ByteArray {
+        val envelope = Envelope(
+            protocol_version = ProtocolLimits.VERSION,
+            session_id = ByteString.of(*sessionId),
+            message_id = messageId,
+            message_type = type,
+            payload = ByteString.of(*payloadBytes),
+        )
+        val frame = Envelope.ADAPTER.encode(envelope)
+        if (frame.size > ProtocolLimits.MAX_FRAME_SIZE) fail(ProtocolErrorCode.FRAME_TOO_LARGE)
+        return frame
+    }
+
+    private fun validateSessionId() {
+        if (sessionId.size != SESSION_ID_SIZE || sessionId.all { it == 0.toByte() }) {
+            fail(ProtocolErrorCode.INVALID_SESSION_ID)
+        }
+    }
+
+    private fun preflightEnvelope(frame: ByteArray): Int {
+        val reader = ProtoReader(Buffer().write(frame))
+        val token = try {
+            reader.beginMessage()
+        } catch (_: Exception) {
+            fail(ProtocolErrorCode.MALFORMED_ENVELOPE)
+        }
+        var messageType: Int? = null
+        try {
+            while (true) {
+                val tag = reader.nextTag()
+                if (tag == -1) break
+                if (tag == ENVELOPE_MESSAGE_TYPE_TAG) {
+                    if (reader.peekFieldEncoding() != FieldEncoding.VARINT) {
+                        fail(ProtocolErrorCode.MALFORMED_ENVELOPE)
+                    }
+                    val value = reader.readVarint32()
+                    val parsed = MessageType.fromValue(value)
+                        ?: fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+                    if (parsed == MessageType.MESSAGE_TYPE_UNSPECIFIED) {
+                        fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+                    }
+                    messageType = value
+                } else {
+                    reader.skip()
+                }
+            }
+            reader.endMessageAndGetUnknownFields(token)
+        } catch (error: ProtocolException) {
+            throw error
+        } catch (_: Exception) {
+            fail(ProtocolErrorCode.MALFORMED_ENVELOPE)
+        }
+        return messageType ?: fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+    }
+
+    /** Count repeated fields and inspect large byte fields without materializing values. */
+    private fun preflightPayload(type: MessageType, payload: ByteArray) {
+        val repeatedTagAndLimit = when (type) {
+            MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> 2 to ProtocolLimits.MAX_MANIFEST_HEADS
+            MessageType.MESSAGE_TYPE_SYNC_REQUEST -> 2 to ProtocolLimits.MAX_REQUESTED_REVISIONS
+            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> 2 to ProtocolLimits.MAX_CONFLICT_REVISIONS
+            else -> null
+        }
+        val isChunk = type == MessageType.MESSAGE_TYPE_SYNC_CHUNK ||
+            type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK
+        val reader = ProtoReader(Buffer().write(payload))
+        val token = try {
+            reader.beginMessage()
+        } catch (_: Exception) {
+            fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+        }
+        var repeatedCount = 0
+        try {
+            while (true) {
+                val tag = reader.nextTag()
+                if (tag == -1) break
+                val encoding = reader.peekFieldEncoding()
+                if (type == MessageType.MESSAGE_TYPE_PAIRING_ABORT && tag == 1 ||
+                    type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT && tag == 2
+                ) {
+                    validateEnumField(reader, encoding, AbortCode::class.java) { raw ->
+                        AbortCode.fromValue(raw)?.takeIf { it != AbortCode.ABORT_CODE_UNSPECIFIED } != null
+                    }
+                    continue
+                }
+                if (type == MessageType.MESSAGE_TYPE_SYNC_ACK && tag == 2) {
+                    validateEnumField(reader, encoding, AckStatus::class.java) { raw ->
+                        AckStatus.fromValue(raw)?.takeIf { it != AckStatus.ACK_STATUS_UNSPECIFIED } != null
+                    }
+                    continue
+                }
+                if (repeatedTagAndLimit?.first == tag && encoding == FieldEncoding.LENGTH_DELIMITED) {
+                    repeatedCount++
+                    if (repeatedCount > repeatedTagAndLimit.second) {
+                        fail(ProtocolErrorCode.LIMIT_EXCEEDED)
+                    }
+                    val fieldSize = reader.nextFieldMinLengthInBytes()
+                    if (type == MessageType.MESSAGE_TYPE_SYNC_CONFLICT && fieldSize != ID_SIZE.toLong()) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "revision_ids")
+                    }
+                }
+                if (isChunk && tag == CHUNK_DATA_TAG && encoding == FieldEncoding.LENGTH_DELIMITED) {
+                    if (reader.nextFieldMinLengthInBytes() > ProtocolLimits.MAX_FRAGMENT_SIZE) {
+                        fail(ProtocolErrorCode.LIMIT_EXCEEDED)
+                    }
+                }
+                reader.skip()
+            }
+            reader.endMessageAndGetUnknownFields(token)
+        } catch (error: ProtocolException) {
+            throw error
+        } catch (_: Exception) {
+            fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+        }
+    }
+
+    private fun validateEnumField(
+        reader: ProtoReader,
+        encoding: FieldEncoding?,
+        enumClass: Class<*>,
+        isAllowed: (Int) -> Boolean,
+    ) {
+        if (encoding != FieldEncoding.VARINT) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+        val raw = reader.readVarint32()
+        if (!isAllowed(raw)) fail(ProtocolErrorCode.INVALID_FIELD, enumClass.simpleName)
+    }
+
+    private fun decodePayload(type: MessageType, payload: ByteArray): Message<*, *> = try {
+        when (type) {
+            MessageType.MESSAGE_TYPE_PAIRING_HELLO -> PairingHello.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_NOISE_HANDSHAKE -> NoiseHandshake.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_PAIRING_IDENTITY -> PairingIdentity.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_PAIRING_CONFIRMATION -> PairingConfirmation.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_PAIRING_COMPLETE -> PairingComplete.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_PAIRING_ABORT -> PairingAbort.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_HELLO -> SyncHello.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> SyncManifest.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_REQUEST -> SyncRequest.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_CHUNK -> SyncChunk.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_COMMIT -> SyncCommit.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_ACK -> SyncAck.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> SyncConflict.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> KeyTransferOffer.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> KeyTransferChunk.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> KeyTransferComplete.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> KeyTransferAbort.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_PAIRING_INVITE -> fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
+            MessageType.MESSAGE_TYPE_UNSPECIFIED -> fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+        }
+    } catch (error: ProtocolException) {
+        throw error
+    } catch (_: Exception) {
+        fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+    }
+
+    private fun validatePayloadType(type: MessageType, payload: Message<*, *>) {
+        val matches = when (type) {
+            MessageType.MESSAGE_TYPE_PAIRING_HELLO -> payload is PairingHello
+            MessageType.MESSAGE_TYPE_NOISE_HANDSHAKE -> payload is NoiseHandshake
+            MessageType.MESSAGE_TYPE_PAIRING_IDENTITY -> payload is PairingIdentity
+            MessageType.MESSAGE_TYPE_PAIRING_CONFIRMATION -> payload is PairingConfirmation
+            MessageType.MESSAGE_TYPE_PAIRING_COMPLETE -> payload is PairingComplete
+            MessageType.MESSAGE_TYPE_PAIRING_ABORT -> payload is PairingAbort
+            MessageType.MESSAGE_TYPE_SYNC_HELLO -> payload is SyncHello
+            MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> payload is SyncManifest
+            MessageType.MESSAGE_TYPE_SYNC_REQUEST -> payload is SyncRequest
+            MessageType.MESSAGE_TYPE_SYNC_CHUNK -> payload is SyncChunk
+            MessageType.MESSAGE_TYPE_SYNC_COMMIT -> payload is SyncCommit
+            MessageType.MESSAGE_TYPE_SYNC_ACK -> payload is SyncAck
+            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> payload is SyncConflict
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> payload is KeyTransferOffer
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> payload is KeyTransferChunk
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> payload is KeyTransferComplete
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> payload is KeyTransferAbort
+            MessageType.MESSAGE_TYPE_PAIRING_INVITE -> false
+            MessageType.MESSAGE_TYPE_UNSPECIFIED -> false
+        }
+        if (!matches) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+    }
+
+    private fun validatePayload(type: MessageType, payload: Message<*, *>) {
+        when (type) {
+            MessageType.MESSAGE_TYPE_PAIRING_HELLO -> {
+                val value = payload as PairingHello
+                requireId(value.invite_id, ID_SIZE, "invite_id")
+            }
+            MessageType.MESSAGE_TYPE_NOISE_HANDSHAKE -> {
+                val value = payload as NoiseHandshake
+                if (value.step !in 1..3) fail(ProtocolErrorCode.INVALID_FIELD, "step")
+                if (value.handshake_message.size == 0 || value.handshake_message.size > ProtocolLimits.MAX_PAYLOAD_SIZE) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "handshake_message")
+                }
+            }
+            MessageType.MESSAGE_TYPE_PAIRING_IDENTITY -> {
+                val value = payload as PairingIdentity
+                requireId(value.device_id, 32, "device_id")
+                requireLength(value.signing_public_key, 32, "signing_public_key")
+                requireLength(value.transcript_hash, 32, "transcript_hash")
+                requireLength(value.proof, 64, "proof")
+            }
+            MessageType.MESSAGE_TYPE_PAIRING_CONFIRMATION ->
+                requireLength((payload as PairingConfirmation).transcript_hash, 32, "transcript_hash")
+            MessageType.MESSAGE_TYPE_PAIRING_COMPLETE ->
+                requireLength((payload as PairingComplete).transcript_hash, 32, "transcript_hash")
+            MessageType.MESSAGE_TYPE_PAIRING_ABORT -> {
+                val code = (payload as PairingAbort).code
+                if (code == AbortCode.ABORT_CODE_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "code")
+            }
+            MessageType.MESSAGE_TYPE_SYNC_HELLO -> {
+                val value = payload as SyncHello
+                requireId(value.vault_id, ID_SIZE, "vault_id")
+                requireId(value.device_id, 32, "device_id")
+                if (unsignedGreaterThan(value.known_revision_count, MAX_REVISION_COUNT)) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "known_revision_count")
+                }
+            }
+            MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> {
+                val value = payload as SyncManifest
+                requireId(value.snapshot_id, ID_SIZE, "snapshot_id")
+                if (value.heads.size > ProtocolLimits.MAX_MANIFEST_HEADS) fail(ProtocolErrorCode.LIMIT_EXCEEDED)
+                val seen = HashSet<Pair<ByteString, ByteString>>(value.heads.size)
+                value.heads.forEach { head: RevisionHead ->
+                    requireId(head.record_id, ID_SIZE, "record_id")
+                    requireId(head.revision_id, ID_SIZE, "revision_id")
+                    requireLength(head.revision_hash, 32, "revision_hash")
+                    if (!seen.add(head.record_id to head.revision_id)) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_manifest_revision")
+                    }
+                }
+            }
+            MessageType.MESSAGE_TYPE_SYNC_REQUEST -> {
+                val value = payload as SyncRequest
+                requireId(value.snapshot_id, ID_SIZE, "snapshot_id")
+                if (value.revisions.size > ProtocolLimits.MAX_REQUESTED_REVISIONS) fail(ProtocolErrorCode.LIMIT_EXCEEDED)
+                val seen = HashSet<Pair<ByteString, ByteString>>(value.revisions.size)
+                value.revisions.forEach { revision: RequestedRevision ->
+                    requireId(revision.record_id, ID_SIZE, "record_id")
+                    requireId(revision.revision_id, ID_SIZE, "revision_id")
+                    if (!seen.add(revision.record_id to revision.revision_id)) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_requested_revision")
+                    }
+                }
+            }
+            MessageType.MESSAGE_TYPE_SYNC_CHUNK -> {
+                val value = payload as SyncChunk
+                validateChunk(
+                    value.transfer_id,
+                    value.chunk_index,
+                    value.chunk_count,
+                    value.total_size,
+                    value.sha256_digest,
+                    value.data_,
+                )
+            }
+            MessageType.MESSAGE_TYPE_SYNC_COMMIT -> {
+                val value = payload as SyncCommit
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                requireLength(value.sha256_digest, 32, "sha256_digest")
+            }
+            MessageType.MESSAGE_TYPE_SYNC_ACK -> {
+                val value = payload as SyncAck
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                if (value.status == AckStatus.ACK_STATUS_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "status")
+            }
+            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> {
+                val value = payload as SyncConflict
+                requireId(value.record_id, ID_SIZE, "record_id")
+                if (value.revision_ids.size !in 2..ProtocolLimits.MAX_CONFLICT_REVISIONS) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "revision_ids")
+                }
+                val seen = HashSet<ByteString>(value.revision_ids.size)
+                value.revision_ids.forEach { id ->
+                    requireId(id, ID_SIZE, "revision_ids")
+                    if (!seen.add(id)) fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_revision_id")
+                }
+            }
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> {
+                val value = payload as KeyTransferOffer
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                requireFingerprint(value.openpgp_fingerprint)
+                if (unsignedGreaterThan(value.total_size, ProtocolLimits.MAX_TRANSFER_SIZE.toLong()) || value.total_size == 0L) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "total_size")
+                }
+            }
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> {
+                val value = payload as KeyTransferChunk
+                validateChunk(
+                    value.transfer_id,
+                    value.chunk_index,
+                    value.chunk_count,
+                    value.total_size,
+                    value.sha256_digest,
+                    value.data_,
+                )
+            }
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> {
+                val value = payload as KeyTransferComplete
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                requireFingerprint(value.openpgp_fingerprint)
+            }
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> {
+                val value = payload as KeyTransferAbort
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                if (value.code == AbortCode.ABORT_CODE_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "code")
+            }
+            MessageType.MESSAGE_TYPE_PAIRING_INVITE -> fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
+            MessageType.MESSAGE_TYPE_UNSPECIFIED -> fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+        }
+    }
+
+    private fun validateChunk(
+        transferId: ByteString,
+        chunkIndex: Int,
+        chunkCount: Int,
+        totalSize: Long,
+        digest: ByteString,
+        data: ByteString,
+    ) {
+        requireId(transferId, ID_SIZE, "transfer_id")
+        if (chunkCount !in 1..ProtocolLimits.MAX_FRAGMENT_COUNT || chunkIndex < 0 || chunkIndex >= chunkCount) {
+            fail(ProtocolErrorCode.INVALID_FIELD, "chunk_index")
+        }
+        requireLength(digest, 32, "sha256_digest")
+        if (data.size == 0 || data.size > ProtocolLimits.MAX_FRAGMENT_SIZE) {
+            fail(ProtocolErrorCode.INVALID_FIELD, "data")
+        }
+        if (totalSize <= 0L || unsignedGreaterThan(totalSize, ProtocolLimits.MAX_TRANSFER_SIZE.toLong())) {
+            fail(ProtocolErrorCode.INVALID_FIELD, "total_size")
+        }
+        val total = totalSize.toInt()
+        if (total < chunkCount || total > chunkCount * ProtocolLimits.MAX_FRAGMENT_SIZE || data.size > total) {
+            fail(ProtocolErrorCode.INVALID_FIELD, "total_size")
+        }
+    }
+
+    private fun requireFingerprint(value: ByteString) {
+        if (value.size != 20 && value.size != 32) fail(ProtocolErrorCode.INVALID_FIELD, "openpgp_fingerprint")
+    }
+
+    private fun requireId(value: ByteString, expectedSize: Int, field: String) {
+        requireLength(value, expectedSize, field)
+        if (allZero(value)) fail(ProtocolErrorCode.INVALID_FIELD, field)
+    }
+
+    private fun requireLength(value: ByteString, expectedSize: Int, field: String) {
+        if (value.size != expectedSize) fail(ProtocolErrorCode.INVALID_FIELD, field)
+    }
+
+    private fun allZero(value: ByteString): Boolean {
+        for (index in 0 until value.size) if (value[index] != 0.toByte()) return false
+        return true
+    }
+
+    private fun unsignedGreaterThan(value: Long, maximum: Long): Boolean =
+        compareUnsigned(value, maximum) > 0
+
+    private fun compareUnsigned(first: Long, second: Long): Int =
+        (first xor Long.MIN_VALUE).compareTo(second xor Long.MIN_VALUE)
+
+    private fun nextAfter(value: Long): Long? = if (value == -1L) null else value + 1L
+
+    private fun fail(code: ProtocolErrorCode, field: String? = null): Nothing =
+        throw ProtocolException(code, field)
+
+    companion object {
+        private const val SESSION_ID_SIZE = 16
+        private const val ID_SIZE = 16
+        private const val ENVELOPE_MESSAGE_TYPE_TAG = 4
+        private const val CHUNK_DATA_TAG = 6
+        private const val MAX_REVISION_COUNT = 1_000_000L
+
+        /** Maps a generated message type to the channel required by the protocol. */
+        @JvmStatic
+        fun channelForType(type: MessageType): Channel = when (type) {
+            MessageType.MESSAGE_TYPE_SYNC_CHUNK,
+            MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK,
+            -> Channel.DATA
+            MessageType.MESSAGE_TYPE_UNSPECIFIED -> throw ProtocolException(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
+            else -> Channel.CONTROL
+        }
+    }
+}

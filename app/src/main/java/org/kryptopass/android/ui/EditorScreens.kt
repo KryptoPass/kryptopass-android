@@ -2,13 +2,18 @@
 
 package org.kryptopass.android.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.semantics.contentDescription
@@ -16,11 +21,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource as quantityStringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
 
 @Composable
 fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
+    val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
     val existing = state.entries.find { it.id == route.reference }
     val draft = state.editorDraft(route)
     val kind = draft.kind
@@ -29,9 +38,27 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
     fun open(page: Page, context: String = "") = actions.open(UiRoute(page, route.reference, context, editorKey = editorKey))
     PageBody {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            KindBadge(kind, appearance = draft.appearance)
-            Column(Modifier.weight(1f)) { Text(s(kind.title), style = MaterialTheme.typography.titleLarge); Text(s(R.string.editor_hint), style = MaterialTheme.typography.bodySmall) }
-            HintIconButton(s(R.string.change_icon), Icons.Outlined.Palette, Modifier.testTag("entry-appearance")) { open(Page.APPEARANCE) }
+            KindBadge(kind, appearance = draft.appearance, title = draft.title)
+            Column(Modifier.weight(1f)) {
+                Text(s(kind.title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = extended.textPrimary)
+                Text(s(R.string.editor_hint), style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
+            }
+            Surface(
+                onClick = { open(Page.APPEARANCE) },
+                shape = CircleShape,
+                color = extended.cardBackground,
+                border = if (isDark) null else BorderStroke(1.dp, extended.cardBorder),
+                modifier = Modifier.size(44.dp).testTag("entry-appearance"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Outlined.Palette,
+                        contentDescription = s(R.string.change_icon),
+                        tint = extended.textPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
         }
         FormField(PreviewField(R.string.title), draft.title, { draft.title = it }, Modifier.testTag("entry-title"))
         Box(Modifier.testTag("entry-folder")) {
@@ -44,8 +71,16 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 else FormField(field.copy(secret = if (kind == EntryKind.CUSTOM && index % 2 == 1) draft.customHidden else field.secret,
                     multiline = field.multiline || (kind == EntryKind.CUSTOM && index % 2 == 1 && draft.customMultiline)),
                     draft.values[index], { draft.values[index] = it }, Modifier.testTag("entry-field-$index"))
-                if (field.label == R.string.password) TextButton(onClick = { open(Page.PASSWORD_GENERATOR, index.toString()) }) {
-                    Icon(Icons.Outlined.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text(s(R.string.password_generator))
+                if (field.label == R.string.password) {
+                    TextButton(
+                        onClick = { open(Page.PASSWORD_GENERATOR, index.toString()) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = extended.accent),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, null, tint = extended.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(s(R.string.password_generator), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = extended.accent)
+                    }
                 }
             }
         }
@@ -80,14 +115,80 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
         Box(Modifier.testTag("entry-related")) {
             ActionRow(s(R.string.related_entry), Icons.Outlined.Link, state.entries.find { it.id == draft.relatedEntry }?.title ?: s(R.string.no_related_entry)) { open(Page.MOVE_ENTRY, "related") }
         }
-        Button(onClick = {
-            val updated = (existing ?: PreviewEntry("preview-${state.nextEntryId++}", draft.title, kind, draft.folder))
-                .copy(title = draft.title, folder = draft.folder, presentation = draft.snapshot())
-            actions.saveEntry(route, updated)
-        }, enabled = draft.title.isNotBlank() && draft.recipients.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entry-save")) {
-            Icon(Icons.Outlined.Check, null); Spacer(Modifier.width(8.dp)); Text(s(R.string.save_preview))
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = extended.cardBackground,
+            border = if (isDark) null else BorderStroke(1.dp, extended.cardBorder),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    if (draft.favorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                    contentDescription = null,
+                    tint = if (draft.favorite) Color(0xFFF59E0B) else extended.textSecondary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = "Marcar como favorito",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = extended.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = draft.favorite,
+                    onCheckedChange = { draft.favorite = it },
+                )
+            }
         }
-        if (draft.title.isBlank()) Text(s(R.string.title_required), style = MaterialTheme.typography.bodySmall)
+        val canSave = draft.title.isNotBlank() && draft.recipients.isNotEmpty()
+        Button(
+            onClick = {
+                val updated = (existing ?: PreviewEntry("preview-${state.nextEntryId++}", draft.title, kind, draft.folder))
+                    .copy(title = draft.title, folder = draft.folder, favorite = draft.favorite, presentation = draft.snapshot())
+                actions.saveEntry(route, updated)
+            },
+            enabled = canSave,
+            shape = RoundedCornerShape(25.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = extended.accent,
+                contentColor = Color.White,
+                disabledContainerColor = if (isDark) Color(0xFF333338) else Color(0xFFD0CFE0),
+                disabledContentColor = if (isDark) Color(0xFF666670) else Color(0xFF8E8D9E),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("entry-save"),
+        ) {
+            Icon(
+                Icons.Outlined.Check,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = if (canSave) Color.White else (if (isDark) Color(0xFF666670) else Color(0xFF8E8D9E)),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Guardar elemento",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (canSave) Color.White else (if (isDark) Color(0xFF666670) else Color(0xFF8E8D9E)),
+            )
+        }
+        if (!canSave) {
+            Text(
+                text = if (draft.title.isBlank()) "El título es obligatorio para guardar." else "Selecciona al menos una clave en destinatarios.",
+                fontSize = 12.sp,
+                color = Color(0xFFEF4444),
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

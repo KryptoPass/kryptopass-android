@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 
 @Immutable
 data class KryptoExtendedColors(
+    val isDark: Boolean,
     val cardBackground: Color,
     val cardBackgroundPressed: Color,
     val cardBorder: Color,
@@ -34,31 +35,33 @@ data class KryptoExtendedColors(
 )
 
 val KryptoDarkExtended = KryptoExtendedColors(
+    isDark = true,
     cardBackground = Color(0xFF252528),
     cardBackgroundPressed = Color(0xFF2A2932),
     cardBorder = Color(0xFF2C2B33),
     topBarBackground = Color(0xFF17171A),
     bottomNavBackground = Color(0xFF17171A),
-    totpCardBackground = Color(0xFF1E293B),
+    totpCardBackground = Color(0xFF1E3050),
     textPrimary = Color(0xFFEFF0F1),
-    textSecondary = Color(0xFFD4D5DE),
+    textSecondary = Color(0xFF8F909A),
     accent = Color(0xFF3B7BFF),
-    chipSelectedBackground = Color(0xFF41485C),
-    chipSelectedText = Color(0xFFE0E3F8),
+    chipSelectedBackground = Color(0xFF33323B),
+    chipSelectedText = Color(0xFFFFFFFF),
 )
 
 val KryptoLightExtended = KryptoExtendedColors(
+    isDark = false,
     cardBackground = Color(0xFFFFFFFF),
     cardBackgroundPressed = Color(0xFFEDEAF5),
     cardBorder = Color(0xFFE8E7EF),
     topBarBackground = Color(0xFFF3F1F6),
     bottomNavBackground = Color(0xFFF3F1F6),
-    totpCardBackground = Color(0xFFE8EDF8),
+    totpCardBackground = Color(0xFFDBE4F6),
     textPrimary = Color(0xFF232629),
-    textSecondary = Color(0xFF46464F),
+    textSecondary = Color(0xFF666666),
     accent = Color(0xFF3B7BFF),
     chipSelectedBackground = Color(0xFFDCE2F9),
-    chipSelectedText = Color(0xFF30384E),
+    chipSelectedText = Color(0xFF1E3A8A),
 )
 
 val LocalKryptoColors = staticCompositionLocalOf { KryptoDarkExtended }

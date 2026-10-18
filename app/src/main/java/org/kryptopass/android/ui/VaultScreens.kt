@@ -27,110 +27,201 @@ import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
 
 @Composable
-fun VaultScreen(state: PreviewUiState, actions: UiActions) {
+fun VaultScreen(state: PreviewUiState, actions: UiActions, route: UiRoute = UiRoute(Page.VAULT)) {
     val extended = LocalKryptoColors.current
     var search by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf<EntryKind?>(null) }
-    val kindLabels = EntryKind.entries.associateWith { s(it.title) }
-    val filtered = state.entries.filter {
-        (when (state.scope) { "favorites" -> it.favorite && !it.trashed; "trash" -> it.trashed; "all" -> !it.trashed; else -> it.folder == state.scope && !it.trashed }) &&
-            (kind == null || it.kind == kind) && (it.title.contains(search, true) || kindLabels.getValue(it.kind).contains(search, true))
-    }.let { if (sort) it.sortedBy { entry -> entry.title } else it }
+    var mode by remember { mutableStateOf(if (route.reference.isNotEmpty() && route.reference != "mail") "browse" else "all") }
+    val reference = if (mode == "browse") route.reference.takeIf { it != "mail" && it != "new" }.orEmpty() else ""
+    val searching = search.trim().isNotEmpty()
+
+    fun getFolderPath(folderId: String): String {
+        val names = mutableListOf<String>()
+        var current = state.folders.find { it.id == folderId }
+        val visited = mutableSetOf<String>()
+        while (current != null && current.id !in visited) {
+            names.add(0, current.name)
+            visited.add(current.id)
+            current = state.folders.find { it.id == current.parent }
+        }
+        return if (names.isEmpty()) "Raíz" else names.joinToString(" / ")
+    }
+
+    val shownFolders = if (mode == "browse" && !searching) {
+        state.folders.filter { it.parent == reference }
+    } else {
+        emptyList()
+    }
+
+    val matching = state.entries.filter { e ->
+        val inScope = when (mode) {
+            "trash" -> e.trashed
+            "favorites" -> e.favorite && !e.trashed
+            else -> !e.trashed
+        }
+        val location = searching || mode != "browse" || e.folder == reference
+        val kindMatch = kind == null || e.kind == kind
+        val term = search.trim().lowercase()
+        val termMatch = term.isEmpty() || (e.title + " " + s(e.kind.title) + " " + getFolderPath(e.folder)).lowercase().contains(term)
+        inScope && location && kindMatch && termMatch
+    }
+    val shown = if (sort) matching.sortedBy { it.title } else matching
 
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
             Text(
-                s(R.string.vault_greeting),
+                if (reference.isNotEmpty()) getFolderPath(reference) else "Todo lo importante, a mano",
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                 color = extended.textPrimary,
             )
         }
         item {
             Text(
-                s(R.string.vault_subtitle),
-                style = MaterialTheme.typography.bodySmall,
+                "Organiza tus accesos, notas y documentos.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                 color = extended.textSecondary,
             )
         }
         item {
             Spacer(Modifier.height(4.dp))
-            SearchField(search) { search = it }
+            SearchField(search, placeholder = "Buscar") { search = it }
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val chipColors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = extended.chipSelectedBackground,
-                    selectedLabelColor = extended.chipSelectedText,
+                KryptoFilterChip(
+                    selected = mode == "all",
+                    onClick = { mode = "all" },
+                    label = "Todos",
                 )
-                FilterChip(state.scope == "all", { state.scope = "all" }, label = { Text(s(R.string.all_entries)) }, colors = chipColors)
-                FilterChip(state.scope == "favorites", { state.scope = "favorites" }, label = { Text(s(R.string.favorites)) }, leadingIcon = { Icon(Icons.Outlined.StarOutline, null, Modifier.size(18.dp)) }, colors = chipColors)
-                FilterChip(state.scope == "trash", { state.scope = "trash" }, label = { Text(s(R.string.trash)) }, colors = chipColors)
-                AssistChip({ actions.open(UiRoute(Page.FOLDERS)) }, label = { Text(s(R.string.folders)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp)) })
+                KryptoFilterChip(
+                    selected = mode == "favorites",
+                    onClick = { mode = "favorites" },
+                    label = "Favoritos",
+                    icon = Icons.Outlined.StarOutline,
+                )
+                KryptoFilterChip(
+                    selected = mode == "trash",
+                    onClick = { mode = "trash" },
+                    label = "Papelera",
+                    icon = Icons.Outlined.DeleteOutline,
+                )
+                KryptoFilterChip(
+                    selected = mode == "browse",
+                    onClick = { mode = "browse" },
+                    label = "Carpetas",
+                    icon = Icons.Outlined.Folder,
+                )
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    quantityStringResource(R.plurals.entry_count, filtered.size, filtered.size),
+                    if (shown.size == 1) "1 elemento" else "${shown.size} elementos",
                     Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                     color = extended.textPrimary,
                 )
                 TextButton(onClick = { sort = !sort }) {
                     Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp), tint = extended.accent)
                     Spacer(Modifier.width(6.dp))
-                    Text(s(if (sort) R.string.sort_name else R.string.sort_recent), color = extended.accent)
+                    Text(
+                        text = if (sort) "Nombre" else "Recientes",
+                        fontSize = 14.sp,
+                        color = extended.accent,
+                    )
                 }
             }
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val chipColors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = extended.chipSelectedBackground,
-                    selectedLabelColor = extended.chipSelectedText,
-                )
                 EntryKind.entries.forEach { item ->
-                    FilterChip(kind == item, { kind = if (kind == item) null else item }, label = { Text(s(item.title)) }, colors = chipColors)
+                    KryptoFilterChip(
+                        selected = kind == item,
+                        onClick = { kind = if (kind == item) null else item },
+                        label = s(item.title),
+                    )
                 }
             }
         }
-        if (filtered.isEmpty()) item {
-            EmptyPanel(s(R.string.no_matches), s(R.string.no_matches_hint), s(R.string.clear_filters)) {
-                search = ""; kind = null; state.scope = "all"
+        if (shown.isEmpty() && shownFolders.isEmpty()) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(48.dp), tint = extended.textSecondary)
+                    Text("Sin coincidencias", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = extended.textPrimary)
+                    Text("Prueba otra búsqueda o cambia los filtros.", style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
+                }
             }
         }
-        items(filtered, key = { it.id }) { entry ->
+        items(shownFolders, key = { "folder-${it.id}" }) { folder ->
+            KryptoCard(onClick = { actions.open(UiRoute(Page.VAULT, reference = folder.id)) }) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    KindBadge(null, isFolder = true, appearance = EntryAppearance(color = folder.color))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            folder.name,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = extended.textPrimary,
+                        )
+                        Text(
+                            getFolderPath(folder.id),
+                            fontSize = 12.sp,
+                            color = extended.textSecondary,
+                        )
+                    }
+                }
+            }
+        }
+        items(shown, key = { it.id }) { entry ->
+            val subtitle = when {
+                searching -> getFolderPath(entry.folder)
+                entry.kind == EntryKind.LOGIN -> {
+                    (entry.presentation?.fields ?: previewFields(entry.kind)).firstOrNull { it.label == R.string.username }?.value ?: "ana@example.test"
+                }
+                else -> s(entry.kind.title)
+            }
             KryptoCard(onClick = { actions.open(UiRoute(Page.ENTRY_DETAIL, entry.id)) }) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    KindBadge(entry.kind, appearance = entry.presentation?.appearance ?: EntryAppearance())
+                    KindBadge(entry.kind, appearance = entry.presentation?.appearance ?: EntryAppearance(), title = entry.title)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             entry.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
                             color = extended.textPrimary,
+                            maxLines = 1,
                         )
                         Text(
-                            if (entry.kind == EntryKind.LOGIN) (entry.presentation?.fields ?: previewFields(entry.kind)).firstOrNull { it.label == R.string.username }?.value.orEmpty() else s(entry.kind.title),
-                            style = MaterialTheme.typography.bodySmall,
+                            subtitle,
+                            fontSize = 12.sp,
                             color = extended.textSecondary,
+                            maxLines = 1,
                         )
                     }
                     if (entry.favorite) {
                         Icon(
                             Icons.Outlined.Star,
-                            s(R.string.favorite),
-                            tint = Color(0xFF3B7BFF),
-                            modifier = Modifier.size(20.dp),
+                            contentDescription = s(R.string.favorite),
+                            tint = extended.accent,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
@@ -174,7 +265,7 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
     var deleting by remember { mutableStateOf(false) }
     PageBody {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            KindBadge(entry.kind, Modifier.size(56.dp), presentation.appearance)
+            KindBadge(entry.kind, Modifier.size(56.dp), presentation.appearance, title = entry.title)
             Column(Modifier.weight(1f)) {
                 Text(entry.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)
                 Text(s(entry.kind.title), color = extended.textSecondary)
@@ -185,12 +276,26 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip({ actions.open(UiRoute(Page.MOVE_ENTRY, entry.id)) }, label = { Text(state.folders.find { it.id == entry.folder }?.name ?: s(R.string.no_folder)) }, leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(18.dp)) })
-            AssistChip({ actions.open(UiRoute(Page.RECIPIENTS, entry.id)) }, label = { Text(quantityStringResource(R.plurals.access_count, presentation.recipients.size, presentation.recipients.size)) }, leadingIcon = { Icon(Icons.Outlined.Key, null, Modifier.size(18.dp)) })
+            KryptoAssistChip(
+                text = state.folders.find { it.id == entry.folder }?.name ?: s(R.string.no_folder),
+                icon = Icons.Outlined.Folder,
+                onClick = { actions.open(UiRoute(Page.MOVE_ENTRY, entry.id)) },
+            )
+            KryptoAssistChip(
+                text = quantityStringResource(R.plurals.access_count, presentation.recipients.size, presentation.recipients.size),
+                icon = Icons.Outlined.Key,
+                onClick = { actions.open(UiRoute(Page.RECIPIENTS, entry.id)) },
+            )
         }
         if (route.page == Page.VERSION_DETAIL) InfoCard(s(R.string.historical_version_notice))
         if (entry.kind in listOf(EntryKind.TOTP, EntryKind.LOGIN)) {
-            TotpDisplayCard("123 456", 0.65f, actions)
+            TotpDisplayCard(
+                code = "123  456",
+                progress = 0.65f,
+                actions = actions,
+                onQrClick = { actions.open(UiRoute(Page.QR, entry.id)) },
+                onCopySeedClick = actions.preview,
+            )
         }
         if (entry.kind == EntryKind.NOTE) {
             KryptoCard {
@@ -230,7 +335,17 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 val index = state.entries.indexOf(entry); state.entries[index] = entry.copy(trashed = false); actions.back()
             }
         }
-        TextButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth()) { Text(s(if (entry.trashed) R.string.delete_permanently else R.string.move_to_trash), color = MaterialTheme.colorScheme.error) }
+        TextButton(
+            onClick = { deleting = true },
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+        ) {
+            Text(
+                text = s(if (entry.trashed) R.string.delete_permanently else R.string.move_to_trash),
+                color = Color(0xFFEF4444),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
     if (deleting) ConfirmDialog(s(if (entry.trashed) R.string.delete_permanently else R.string.move_to_trash), s(R.string.preview_delete_notice), s(R.string.confirm),
         onDismiss = { deleting = false }, onConfirm = {

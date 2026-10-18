@@ -3,6 +3,7 @@
 package org.kryptopass.android.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
@@ -26,20 +27,14 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun ToolsScreen(actions: UiActions) {
     val extended = LocalKryptoColors.current
-    val tools = listOf(
-        Triple(Page.PASSWORD_GENERATOR, Icons.Outlined.Key, R.string.generator_subtitle),
-        Triple(Page.IMPORT, Icons.Outlined.FileDownload, R.string.import_subtitle),
-        Triple(Page.BACKUP, Icons.Outlined.Save, R.string.backup_subtitle),
-        Triple(Page.RESTORE, Icons.Outlined.Restore, R.string.restore_subtitle),
-        Triple(Page.BROWSER, Icons.Outlined.Language, R.string.browser_subtitle),
-        Triple(Page.CONTACTS, Icons.Outlined.Person, R.string.contacts_subtitle),
-        Triple(Page.ONLINE, Icons.Outlined.Link, R.string.online_subtitle),
-    )
     PageBody {
         Text("Herramientas de bóveda y seguridad", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = extended.textPrimary)
-        tools.forEach { (page, icon, subtitle) ->
-            ActionRow(s(page.title), icon, s(subtitle)) { actions.open(UiRoute(page)) }
-        }
+        ActionRow("Generador de contraseñas", Icons.Outlined.Key, "Genera claves seguras, aleatorias y personalizadas") { actions.open(UiRoute(Page.PASSWORD_GENERATOR)) }
+        ActionRow("Importar datos", Icons.Outlined.FileDownload, "Migra contraseñas desde Proton Pass, Bitwarden o ZIP") { actions.open(UiRoute(Page.IMPORT)) }
+        ActionRow("Crear copia de seguridad", Icons.Outlined.Save, "Exporta tu bóveda cifrada a un archivo seguro") { actions.open(UiRoute(Page.BACKUP)) }
+        ActionRow("Restaurar copia", Icons.Outlined.Restore, "Recupera tus datos desde una copia existente") { actions.open(UiRoute(Page.RESTORE)) }
+        ActionRow("Extensión de navegador", Icons.Outlined.Language, "Conexión local y autorrelleno en Chrome/Firefox") { actions.open(UiRoute(Page.BROWSER)) }
+        ActionRow("Contactos OpenPGP", Icons.Outlined.Person, "Libreta de claves públicas para compartir accesos") { actions.open(UiRoute(Page.CONTACTS)) }
         Spacer(Modifier.height(88.dp))
     }
 }
@@ -160,6 +155,7 @@ fun FilePickerScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) 
 @Composable
 fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
     val extended = LocalKryptoColors.current
+    val isDark = extended.isDark
     var length by remember { mutableFloatStateOf(20f) }
     var sample by remember { mutableIntStateOf(0) }
     var lower by remember { mutableStateOf(true) }
@@ -186,9 +182,13 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                     fontWeight = FontWeight.Bold,
                     color = extended.textSecondary,
                 )
+                val passBoxBg = if (isDark) Color(0xFF121214) else Color(0xFFF3F2F8)
+                val strengthBg = if (isDark) Color(0xFF132D1E) else Color(0xFFE6F4EA)
+                val strengthTextColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF1E8E3E)
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF141318),
+                    color = passBoxBg,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Box(
@@ -206,12 +206,12 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF064E3B).copy(alpha = 0.4f),
+                    color = strengthBg,
                 ) {
                     Text(
                         text = "Seguridad: Muy alta (128 bits)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF6EE7B7),
+                        color = strengthTextColor,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -222,16 +222,17 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                     OutlinedButton(
                         onClick = { sample++ },
                         shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1f).height(46.dp),
                     ) {
                         Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Otra contraseña", fontSize = 13.sp)
+                        Text("Otra contraseña", fontSize = 12.sp, maxLines = 1)
                     }
                     Button(
                         onClick = actions.preview,
                         shape = RoundedCornerShape(24.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B7BFF)),
+                        colors = ButtonDefaults.buttonColors(containerColor = extended.accent),
                         modifier = Modifier.weight(1f).height(46.dp),
                     ) {
                         Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp), tint = Color.White)
@@ -258,13 +259,13 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                     )
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF1E3A8A).copy(alpha = 0.5f),
+                        color = if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.5f) else Color(0xFFDCE2F9),
                     ) {
                         Text(
                             text = length.toInt().toString(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = Color(0xFF93C5FD),
+                            color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -290,7 +291,10 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
         val editor = route.editorKey?.let { state.drafts[it] }
         val fieldIndex = route.context.toIntOrNull()
         if (editor != null && fieldIndex != null) {
-            PrimaryButton(s(R.string.use_example)) {
+            PrimaryButton(
+                label = "Usar en el elemento",
+                icon = Icons.Outlined.Check,
+            ) {
                 editor.values[fieldIndex] = currentPassword
                 actions.back()
             }
