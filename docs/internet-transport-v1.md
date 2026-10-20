@@ -145,3 +145,12 @@ Los candidatos host de IPv6 ULA fc00::/7 son admisibles para conectividad local
 también en el modo Internet. Android mantiene ese permiso separado de los
 destinos reflexivos/relay globales. Los raddr privados son metadatos y no cambian
 la validación de la dirección/puerto principal del candidato.
+
+
+## TURN temporal
+
+El emisor HTTPS autenticado, su lista de acceso independiente, los vectores
+Rust/Kotlin y la configuración local están en [TURN credentials v1](turn-credentials-v1.md).
+El relay de señalización conserva su contrato; las credenciales no viajan por
+QR ni por los mensajes del relay. El tipo de candidato elegido y las pruebas
+reales se registran en el progreso de cada app.

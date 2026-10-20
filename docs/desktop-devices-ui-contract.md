@@ -156,3 +156,11 @@ preparación automática de identidad nueva al confirmar una invitación válida
 solo si identidad/trust están ausentes. No cambia las reglas de corrupción ni
 la aprobación SAS. Interfaz vigente y límites de recuperación:
 [Flujo simple Android](android-pairing-ux.md).
+
+
+## Ruta real de la sesión — 2026-10-19
+
+Las pantallas muestran la ruta ICE observada (directa, directa en red privada
+o TURN) y la familia IPv4/IPv6; la configuración LAN/Internet no determina esa
+etiqueta. API tipada Rust/Kotlin, campos Qt, actualización, limpieza y límites
+en [Ruta activa de conexión](connection-path-ui-v1.md).

@@ -32,6 +32,7 @@ import org.kryptopass.pairinglab.LabTransportFrame
 import org.kryptopass.pairinglab.PairingLabTransportError
 import org.kryptopass.pairinglab.PairingLabTransportException
 import okhttp3.OkHttpClient
+import okhttp3.Call
 import okhttp3.Request
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -42,6 +43,9 @@ import org.webrtc.Logging
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.kryptopass.pairinglab.LabConnectionInfo
+import org.kryptopass.pairinglab.LabConnectionRoute
+import org.kryptopass.pairinglab.LabConnectionFamily
 import org.webrtc.RTCStatsCollectorCallback
 import org.webrtc.RTCStatsReport
 import org.webrtc.SdpObserver
@@ -78,6 +82,84 @@ class DebugWebRtcTransport private constructor(
     private var closed = false
     private var terminalError: PairingLabTransportError? = null
     private var okHttpClient: OkHttpClient? = null
+    private var turnBrokerCall: Call? = null
+    private var internetIceBundle: DebugInternetIceBundle? = null
+    private var observedInfo: LabConnectionInfo? = null
+    private var observedInfoAt = 0L
+    private var statsRequestedAt = 0L
+    private var statsPending = false
+
+    override fun connectionInfo(): LabConnectionInfo? {
+        var query: PeerConnection? = null
+        val now = System.nanoTime()
+        val cached = synchronized(stateLock) {
+            if (closed || !dataChannelOpen) return null
+            if ((statsRequestedAt == 0L || now - statsRequestedAt >= 2_000_000_000L) &&
+                (!statsPending || now - statsRequestedAt >= 5_000_000_000L)) {
+                statsRequestedAt = now
+                statsPending = true
+                query = peerConnection
+            }
+            observedInfo.takeIf { now - observedInfoAt < 6_000_000_000L }
+        }
+        query?.let { connection ->
+            try {
+                connection.getStats(RTCStatsCollectorCallback { report ->
+                    val info = runCatching {
+                        val summary = summarizeSelectedInternetPath(report)
+                        summary?.let {
+                            val stats = report.statsMap
+                            val pairId = stats.values.firstOrNull { stat -> stat.type == "transport" }
+                                ?.members?.get("selectedCandidatePairId") as? String
+                            val pair = pairId?.let(stats::get)?.takeIf { it.type == "candidate-pair" } ?: stats.values.firstOrNull { stat ->
+                                stat.type == "candidate-pair" && (stat.members["selected"] == true ||
+                                    (stat.members["nominated"] == true && stat.members["state"] == "succeeded"))
+                            }
+                            val local = (pair?.members?.get("localCandidateId") as? String)?.let(stats::get)
+                            val remote = (pair?.members?.get("remoteCandidateId") as? String)?.let(stats::get)
+                            val localAddress = local?.members?.get("address") as? String
+                            val remoteAddress = remote?.members?.get("address") as? String
+                            val remotePort = (remote?.members?.get("port") as? Number)?.toInt()
+                            val advertisedRelay = connection.remoteDescription?.description
+                                ?.lineSequence()?.filter { line -> line.startsWith("a=candidate:") }
+                                ?.take(64)?.any { line ->
+                                    val fields = line.removePrefix("a=candidate:").trim().split(Regex("""\s+"""))
+                                    fields.size >= 8 && fields[7] == "relay" && fields[4] == remoteAddress &&
+                                        fields[5].toIntOrNull() == remotePort
+                                } == true
+                            val route = when {
+                                it.localType == "relay" || it.remoteType == "relay" || advertisedRelay -> LabConnectionRoute.TURN
+                                it.localType == "host" && it.remoteType == "host" &&
+                                    localAddress?.let(DebugLanAddress::isAllowed) == true &&
+                                    remoteAddress?.let(DebugLanAddress::isAllowed) == true -> LabConnectionRoute.LOCAL
+                                else -> LabConnectionRoute.DIRECT
+                            }
+                            val family = when (it.family) {
+                                "IPv4" -> LabConnectionFamily.IPV4
+                                "IPv6" -> LabConnectionFamily.IPV6
+                                "mixed" -> LabConnectionFamily.MIXED
+                                else -> LabConnectionFamily.UNKNOWN
+                            }
+                            LabConnectionInfo(route, family)
+                        }
+                    }.getOrNull()
+                    synchronized(stateLock) {
+                        if (statsRequestedAt == now) {
+                            statsPending = false
+                            if (!closed && dataChannelOpen && peerConnection === connection) {
+                                observedInfo = info
+                                observedInfoAt = System.nanoTime()
+                            }
+                        }
+                    }
+                })
+            } catch (_: Exception) {
+                synchronized(stateLock) { if (statsRequestedAt == now) statsPending = false }
+            }
+        }
+        return cached
+    }
+
     private var webSocket: WebSocket? = null
     private var webSocketOpened = false
     private var resumeReadyReceived = false
@@ -320,6 +402,63 @@ class DebugWebRtcTransport private constructor(
     /** Closes the carrier and wakes blocked operations without waiting for native cleanup. */
     override fun close() = terminate(PairingLabTransportError.CLOSED)
 
+    /** Installs one local TURN bundle before connect; it never accepts data from a QR or peer. */
+    internal fun setInternetIce(bundle: DebugInternetIceBundle) {
+        synchronized(stateLock) {
+            throwIfTerminatedLocked()
+            if (!internetMode || connectStarted.get() || internetIceBundle != null ||
+                (bundle.relayOnly && bundle.turnServerCount == 0)
+            ) {
+                throw transportFailure(PairingLabTransportError.IO)
+            }
+            internetIceBundle = bundle
+        }
+        when (bundle.brokerState) {
+            DebugInternetIceBundle.BrokerState.AVAILABLE -> Log.i(
+                LOG_TAG,
+                "Internet ICE broker configured turnServers=${bundle.turnServerCount} relayOnly=${bundle.relayOnly}",
+            )
+            DebugInternetIceBundle.BrokerState.UNAVAILABLE ->
+                Log.w(LOG_TAG, "Internet TURN unavailable; using STUN/direct")
+        }
+    }
+
+    /** Active broker calls share the transport cancellation lifecycle. */
+    internal fun registerTurnBrokerCall(call: Call?) {
+        val cancelImmediately = synchronized(stateLock) {
+            if (call == null) {
+                turnBrokerCall = null
+                false
+            } else if (closed || connectStarted.get()) {
+                true
+            } else {
+                turnBrokerCall = call
+                false
+            }
+        }
+        if (cancelImmediately) call?.cancel()
+    }
+
+    internal fun reportInternetTurnFailure(configurationInvalid: Boolean, relayOnly: Boolean): PairingLabTransportException {
+        val message = when {
+            configurationInvalid -> "Internet TURN broker configuration invalid"
+            relayOnly -> "Internet TURN required; credentials unavailable"
+            else -> "Internet TURN unavailable; using STUN/direct"
+        }
+        Log.w(LOG_TAG, message)
+        return transportFailure(PairingLabTransportError.IO)
+    }
+
+    internal fun internetIceMetadataForTests(): DebugInternetIceMetadata = synchronized(stateLock) {
+        val bundle = internetIceBundle
+        DebugInternetIceMetadata(
+            brokerConfigured = bundle != null,
+            brokerAvailable = bundle?.brokerState == DebugInternetIceBundle.BrokerState.AVAILABLE,
+            relayOnly = bundle?.relayOnly == true,
+            turnServerCount = bundle?.turnServerCount ?: DebugInternetTransportConfig.manualTurnServerCount(),
+        )
+    }
+
     /** Returns the WebSocket-ready session id after resume transport negotiation completes. */
     fun copyNegotiatedSessionId(): ByteArray = synchronized(stateLock) {
         throwIfTerminatedLocked()
@@ -340,9 +479,18 @@ class DebugWebRtcTransport private constructor(
             throw currentFailure()
         }
 
+        val selectedIceBundle = synchronized(stateLock) { internetIceBundle }
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
-            iceServers = if (internetMode) DebugInternetTransportConfig.iceServers() else emptyList()
-            iceTransportsType = PeerConnection.IceTransportsType.ALL
+            iceServers = if (internetMode) {
+                DebugInternetTransportConfig.iceServers(selectedIceBundle)
+            } else {
+                emptyList()
+            }
+            iceTransportsType = if (selectedIceBundle?.relayOnly == true) {
+                PeerConnection.IceTransportsType.RELAY
+            } else {
+                PeerConnection.IceTransportsType.ALL
+            }
             tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             iceCandidatePoolSize = 0
@@ -997,12 +1145,18 @@ class DebugWebRtcTransport private constructor(
         if (localType !in INTERNET_CANDIDATE_TYPES || remoteType !in INTERNET_CANDIDATE_TYPES) return null
         val families = listOf(local, remote).mapNotNull { candidate ->
             (candidate.members["address"] as? String)?.let { address ->
-                if (':' in address) "IPv6" else "IPv4"
+                when {
+                    DebugInternetAddress.isIpv6Literal(address) -> "IPv6"
+                    address.split('.').let { parts -> parts.size == 4 && parts.all { part ->
+                        part.isNotEmpty() && part.all { it in '0'..'9' } && part.toIntOrNull() in 0..255
+                    } } -> "IPv4"
+                    else -> null
+                }
             }
-        }.distinct()
-        val family = when (families.size) {
-            0 -> "unknown"
-            1 -> families.single()
+        }
+        val family = when {
+            families.size != 2 -> "unknown"
+            families[0] == families[1] -> families[0]
             else -> "mixed"
         }
         // Host-to-host paths can be two devices sharing a LAN, so they never prove WAN traversal.
@@ -1087,6 +1241,7 @@ class DebugWebRtcTransport private constructor(
 
     private fun terminate(reason: PairingLabTransportError) {
         var failedStage = WebRtcStage.FACTORY
+        var activeBrokerCall: Call? = null
         val resources = synchronized(stateLock) {
             if (closedFlag.getAndSet(true)) {
                 if (remoteEof) {
@@ -1101,6 +1256,8 @@ class DebugWebRtcTransport private constructor(
             failedStage = stage
             terminalError = reason
             closed = true
+            observedInfo = null
+            activeBrokerCall = turnBrokerCall.also { turnBrokerCall = null }
             webSocketOpened = false
             localOffer = null
             remoteAnswer = null
@@ -1117,6 +1274,7 @@ class DebugWebRtcTransport private constructor(
                 factory = peerConnectionFactory.also { peerConnectionFactory = null },
             )
         }
+        runCatching { activeBrokerCall?.cancel() }
         if (reason == PairingLabTransportError.IO || reason == PairingLabTransportError.TIMEOUT) {
             Log.w(LOG_TAG, "WebRTC ${failedStage.name} ${reason.name}")
         }

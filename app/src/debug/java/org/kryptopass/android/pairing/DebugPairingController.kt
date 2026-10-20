@@ -146,6 +146,7 @@ class DebugPairingController(
     private var activeSession: SessionRuntime? = null
     private var durableDiscovery: DebugDurableRecoveryDiscovery? = null
     private var internetNetworkMonitor: DebugInternetNetworkMonitor? = null
+    private val recoverySignal = DebugRecoverySignal()
     private val durableEndpoints = LinkedHashMap<String, LanPeerEndpoint>()
     private val pendingManualReconnectIds = LinkedHashSet<String>()
     private val pendingManualGenerations = LinkedHashMap<String, Long>()
@@ -390,7 +391,11 @@ class DebugPairingController(
         val monitor = synchronized(operationLock) {
             internetNetworkMonitor?.let { return }
             DebugInternetNetworkMonitor(appContext) { hasInternet ->
+                recoverySignal.publishNetworkEvent(hasInternet)
                 internetAvailable = hasInternet
+                val active = synchronized(operationLock) { activeSession }
+                active?.requestNetworkProbe()
+                recoveryLog("network", if (hasInternet) "available" else "offline", 0L)
                 if (hasInternet) {
                     synchronized(operationLock) {
                         autoTriedEndpointKeys.removeAll { "|internet|" in it }
@@ -613,6 +618,7 @@ class DebugPairingController(
         var transferred = false
         var fatalReason: DeviceDisconnectReason? = null
         var finalReason = DeviceDisconnectReason.TRANSPORT_ERROR
+        var observedSignalRevision = attempt.signalRevisionAtStart
         attempt.thread = Thread.currentThread()
         try {
             for (number in 1..MAX_RECOVERY_ATTEMPTS) {
@@ -622,27 +628,58 @@ class DebugPairingController(
                 }
                 val remainingAtStart = deadline - System.nanoTime()
                 if (remainingAtStart <= 0L) break
-                val baseDelay = if (attempt.manual && number == 1) 0L else jitteredBackoffMillis(number, attemptRandom)
+                val beforeBackoff = recoverySignal.snapshot()
+                val eventBeforeBackoff = beforeBackoff.revision != observedSignalRevision
+                if (eventBeforeBackoff) observedSignalRevision = beforeBackoff.revision
+                val endpointBeforeBackoff = attempt.endpoint.get()
+                val baseDelay = if (eventBeforeBackoff || (attempt.manual && number == 1)) {
+                    0L
+                } else {
+                    jitteredBackoffMillis(number, attemptRandom)
+                }
                 val delayNanos = TimeUnit.MILLISECONDS.toNanos(baseDelay)
                 val retryAt = System.nanoTime() + delayNanos
                 if (number > 1 || baseDelay > 0L) {
                     publishDurableRetryState(attempt, idBytes, number, retryAt, deadline)
                 }
-                if (baseDelay > 0L && !attempt.waitUntil(retryAt)) {
-                    finalReason = DeviceDisconnectReason.CANCELLED
-                    break
+                recoveryLog(
+                    "durable_backoff",
+                    if (eventBeforeBackoff) "network_change" else "scheduled",
+                )
+                when (attempt.waitUntil(
+                    retryAtNanos = retryAt,
+                    recoveryDeadlineNanos = deadline,
+                    observedRevision = beforeBackoff.revision,
+                    requiresInternet = endpointBeforeBackoff.isInternetMode,
+                )) {
+                    DurableWaitResult.READY -> Unit
+                    DurableWaitResult.CANCELLED -> {
+                        finalReason = DeviceDisconnectReason.CANCELLED
+                        break
+                    }
+                    DurableWaitResult.TRUST_REVOKED -> {
+                        fatalReason = DeviceDisconnectReason.TRUST_REVOKED
+                        finalReason = DeviceDisconnectReason.TRUST_REVOKED
+                        break
+                    }
+                    DurableWaitResult.WINDOW_EXPIRED -> break
                 }
                 if (attempt.isCancelled() || closed.get() || operationIsBusyForDurable()) {
                     finalReason = DeviceDisconnectReason.CANCELLED
                     break
                 }
+                if (deadline - System.nanoTime() <= 0L) break
 
+                // Snapshot immediately before creating credentials/transport. Any event while
+                // this attempt negotiates remains newer and shortens exactly the next retry.
+                observedSignalRevision = recoverySignal.snapshot().revision
                 val endpoint = attempt.endpoint.get()
                 var identity: LabIdentity? = null
                 var transport: DebugWebRtcTransport? = null
                 var sessionId: ByteArray? = null
                 var pendingEstablished: EstablishedSession? = null
                 var transferredThisAttempt = false
+                val attemptStartedAt = System.nanoTime()
                 val cancellation = PairingLabCancellation()
                 attempt.noiseCancellation.set(cancellation)
                 try {
@@ -701,6 +738,12 @@ class DebugPairingController(
                         localDeviceId.fill(0)
                     }
                     attempt.transport.set(transport)
+                    if (deadline - System.nanoTime() <= 0L) break
+                    if (endpoint.isInternetMode) {
+                        prepareInternetIce(transport, checkNotNull(identity)) {
+                            attempt.isCancelled() || closed.get() || operationIsBusyForDurable()
+                        }
+                    }
                     val remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
                     if (remainingMillis <= 0L) break
                     transport.connect(minOf(remainingMillis, MAX_RESUME_CONNECT_MILLIS))
@@ -778,6 +821,16 @@ class DebugPairingController(
                     }
                     if (finalReason == DeviceDisconnectReason.CANCELLED) break
                 } finally {
+                    recoveryLog(
+                        "durable_attempt",
+                        when {
+                            transferredThisAttempt -> "connected"
+                            fatalReason != null -> "stopped"
+                            attempt.isCancelled() || closed.get() || operationIsBusyForDurable() -> "cancelled"
+                            else -> "retry"
+                        },
+                        System.nanoTime() - attemptStartedAt,
+                    )
                     pendingEstablished?.close()
                     identity?.close()
                     sessionId?.fill(0)
@@ -839,6 +892,37 @@ class DebugPairingController(
             }.getOrDefault(false)
         } finally {
             localId.fill(0)
+        }
+    }
+
+    private fun durableTrustStillValid(deviceId: ByteArray): Boolean {
+        var identity: LabIdentity? = null
+        return try {
+            identity = when (val loaded = identityStore.loadExisting(profileId)) {
+                is SecurityResult.Success -> loaded.value
+                is SecurityResult.Failure -> return false
+            }
+            val localId = checkNotNull(identity).publicIdentity().deviceId()
+            try {
+                val trust = DebugTrustRepository(appContext, profileId, localId).also {
+                    it.validateExistingProfile()
+                }
+                val expectedPeer = trust.lookupTrustedPeer(deviceId) ?: return false
+                expectedPeer.validate()
+                val peerId = expectedPeer.deviceId()
+                try {
+                    MessageDigest.isEqual(peerId, deviceId) &&
+                        trustMatchesExact(checkNotNull(identity), trust, expectedPeer)
+                } finally {
+                    peerId.fill(0)
+                }
+            } finally {
+                localId.fill(0)
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            identity?.close()
         }
     }
 
@@ -1018,6 +1102,12 @@ class DebugPairingController(
 
     /** Returns the current sustained-session handle for a future framework-owned control surface. */
     fun sessionHandle(): SessionHandle? = synchronized(operationLock) { activeSession?.handle }
+
+    fun connectionInfo(deviceId: DeviceId): org.kryptopass.pairinglab.LabConnectionInfo? {
+        val runtime = synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } } ?: return null
+        return runtime.connectionInfo()
+    }
+
 
     /** Disconnects the current authenticated session only when it belongs to [deviceId]. */
     fun disconnectDevice(deviceId: DeviceId): Boolean {
@@ -1306,6 +1396,14 @@ class DebugPairingController(
                     op.transport = transport
                 }
                 requireActive(op)
+                if (internetCarrier) {
+                    val internetTransport = transport as? DebugWebRtcTransport
+                        ?: throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                    prepareInternetIce(internetTransport, checkNotNull(identity)) {
+                        closed.get() || op.finished.get() || cancellation.isCancelled
+                    }
+                }
+                requireActive(op)
                 transport.connect()
                 val client = PairingLabClient(identity)
                 val listener = PairingLabListener { state ->
@@ -1558,6 +1656,39 @@ class DebugPairingController(
         runtime?.requestDisconnect(sessionReason)
     }
 
+    /** Obtains local TURN ICE settings before an Internet carrier starts gathering candidates. */
+    private fun prepareInternetIce(
+        transport: DebugWebRtcTransport,
+        identity: LabIdentity,
+        isCancelled: () -> Boolean,
+    ) {
+        if (isCancelled()) throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+        when (val loaded = DebugTurnBrokerConfig.load(appContext)) {
+            DebugTurnBrokerConfig.LoadResult.Missing -> return
+            DebugTurnBrokerConfig.LoadResult.Invalid ->
+                throw transport.reportInternetTurnFailure(configurationInvalid = true, relayOnly = false)
+            is DebugTurnBrokerConfig.LoadResult.Valid -> {
+                val result = DebugTurnCredentialClient.fetch(
+                    settings = loaded.settings,
+                    identity = identity,
+                    isCancelled = isCancelled,
+                    onCall = transport::registerTurnBrokerCall,
+                )
+                when (result) {
+                    is DebugTurnCredentialClient.FetchResult.Available -> transport.setInternetIce(result.bundle)
+                    DebugTurnCredentialClient.FetchResult.Cancelled ->
+                        throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+                    DebugTurnCredentialClient.FetchResult.Unavailable -> {
+                        if (loaded.settings.relayOnly) {
+                            throw transport.reportInternetTurnFailure(configurationInvalid = false, relayOnly = true)
+                        }
+                        transport.setInternetIce(DebugInternetIceBundle.unavailable())
+                    }
+                }
+            }
+        }
+    }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         stop(PairingLabUiStatus.CLOSED, SessionCloseReason.APP_CLOSING)
@@ -1782,9 +1913,11 @@ class DebugPairingController(
         }
     }
 
-    private fun beginBusyOperation(profileLoad: Boolean = false): Operation? = synchronized(operationLock) {
-        if (closed.get() || operation != null) return@synchronized null
-        Operation(profileLoad = profileLoad).also { operation = it }
+    private fun beginBusyOperation(profileLoad: Boolean = false): Operation? {
+        return synchronized(operationLock) {
+            if (closed.get() || operation != null) return@synchronized null
+            Operation(profileLoad = profileLoad).also { operation = it }
+        }
     }
 
     private fun finishOperation(op: Operation, status: PairingLabUiStatus) {
@@ -1854,6 +1987,13 @@ class DebugPairingController(
         }
     }
 
+    private fun recoveryLog(phase: String, reason: String, durationNanos: Long? = null) {
+        val duration = durationNanos?.let {
+            " duration_ms=${TimeUnit.NANOSECONDS.toMillis(it).coerceAtLeast(0L)}"
+        }.orEmpty()
+        android.util.Log.i("KryptoPassRecovery", "phase=$phase reason=$reason$duration")
+    }
+
     private inner class SessionRuntime(
         initialSession: EstablishedSession,
         private val trust: DebugTrustRepository,
@@ -1863,7 +2003,13 @@ class DebugPairingController(
         initialAuthenticatedEndpoint: RecoveryEndpoint?,
         recoveringSession: Boolean,
     ) {
+        @Volatile
         private var session = initialSession
+        fun connectionInfo(): org.kryptopass.pairinglab.LabConnectionInfo? {
+            val connection = directory.snapshot().devices.firstOrNull { it.deviceId == deviceId }?.connection
+            if (connection?.status != DeviceConnectionStatus.CONNECTED || !isCurrent() || completed.get() || request.get() != null) return null
+            return session.connectionInfo()
+        }
         private val expectedPeer = initialSession.peer
         private val request = AtomicReference<SessionCloseReason?>(null)
         private val completed = AtomicBoolean(false)
@@ -1875,10 +2021,10 @@ class DebugPairingController(
             get() = peerId
         private val recoveryEndpoint = AtomicReference<RecoveryEndpoint?>(null)
         private val authenticatedEndpoint = AtomicReference(initialAuthenticatedEndpoint)
-        private val recoveryEndpointRevision = AtomicLong()
         private val recoveryTransport = AtomicReference<DebugWebRtcTransport?>(null)
         private val recoveryCancellation = AtomicReference<PairingLabCancellation?>(null)
-        private val recoveryWake = Object()
+        private val networkProbeRequested = AtomicBoolean(false)
+        private var recoverySignalRevision = recoverySignal.snapshot().revision
         private val retryRandom = SecureRandom()
         @Volatile
         private var metadataCommitFailed = false
@@ -1911,11 +2057,14 @@ class DebugPairingController(
                 val current = recoveryEndpoint.get()
                 if (current?.isInternetMode == true || authenticatedEndpoint.get()?.isInternetMode == true) return
                 if (recoveryEndpoint.compareAndSet(current, lanEndpoint)) {
-                    recoveryEndpointRevision.incrementAndGet()
-                    synchronized(recoveryWake) { recoveryWake.notifyAll() }
+                    recoverySignal.signal()
                     return
                 }
             }
+        }
+
+        fun requestNetworkProbe() {
+            networkProbeRequested.set(true)
         }
 
         fun requestDisconnect(reason: SessionCloseReason): Boolean {
@@ -1924,8 +2073,12 @@ class DebugPairingController(
             synchronized(metadataTransitionLock) {
                 // Set the stop request before writing the disabled tombstone. A racing Hello
                 // commit uses this same lock and can never re-enable intent after the stop.
-                if (reason == SessionCloseReason.USER_REQUESTED) humanStopRequested.set(true)
-                if (request.get() == null) newlyRequested = request.compareAndSet(null, reason)
+                if (reason == SessionCloseReason.USER_REQUESTED) {
+                    humanStopRequested.set(true)
+                }
+                if (request.get() == null) {
+                    newlyRequested = request.compareAndSet(null, reason)
+                }
                 if (reason == SessionCloseReason.USER_REQUESTED && !instrumentedTestMode) {
                     persistenceOk = disableRecoveryIntent(peerId)
                     if (!persistenceOk) {
@@ -1945,7 +2098,7 @@ class DebugPairingController(
             if (!newlyRequested && request.get() == null && completed.get()) return persistenceOk
             recoveryCancellation.get()?.cancel()
             recoveryTransport.get()?.cancel()
-            synchronized(recoveryWake) { recoveryWake.notifyAll() }
+            recoverySignal.signal()
             return persistenceOk
         }
 
@@ -1956,7 +2109,7 @@ class DebugPairingController(
                     val result = runCurrentSession()
                     if (!canRecover(result)) {
                         termination = result
-                        break
+                        return
                     }
                     // Do not send an authenticated close on a recoverable failure; the peer's
                     // resume listener owns replacing this transport with fresh Noise state.
@@ -1968,7 +2121,7 @@ class DebugPairingController(
                         continue
                     }
                     termination = recovery.termination ?: result
-                    break
+                    return
                 }
             } catch (_: Exception) {
                 termination = Termination(
@@ -1981,7 +2134,9 @@ class DebugPairingController(
                     DeviceConnectionStatus.DISCONNECTED,
                     DeviceDisconnectReason.CANCELLED,
                 )
-                if (result.recoveryTrigger == null) result.closeReason?.let(::sendClose)
+                if (result.recoveryTrigger == null) {
+                    result.closeReason?.let(::sendClose)
+                }
                 session.close()
                 directory.updateConnectionState(
                     peerIdBytes,
@@ -2153,7 +2308,9 @@ class DebugPairingController(
                         recoveryTrigger = DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
                     )
                 }
-                if (connected && pendingNonce == null && now - nextPingAt >= 0L) {
+                if (connected && pendingNonce == null &&
+                    (now - nextPingAt >= 0L || networkProbeRequested.get())
+                ) {
                     if (nextOutboundNonce == 0L) {
                         return Termination(
                             DeviceConnectionStatus.FAILURE,
@@ -2161,6 +2318,8 @@ class DebugPairingController(
                             SessionCloseReason.PROTOCOL_ERROR,
                         )
                     }
+                    val probeRequested = networkProbeRequested.getAndSet(false)
+                    recoveryLog("heartbeat", if (probeRequested) "network_change" else "interval")
                     val nonce = nextOutboundNonce
                     session.sendMessage(
                         MessageType.MESSAGE_TYPE_SESSION_PING,
@@ -2371,7 +2530,6 @@ class DebugPairingController(
                     )
                     if (!recoveryMetadata.save(record)) return@synchronized false
                     recoveryEndpoint.set(endpoint)
-                    if (endpoint != null) recoveryEndpointRevision.incrementAndGet()
                     synchronized(operationLock) {
                         resumeRequested = true
                         autoTriedEndpointKeys.removeAll { it.startsWith("$remoteHex|") }
@@ -2463,7 +2621,12 @@ class DebugPairingController(
                     )
                 }
                 val attempt = recoveryAttempts + 1
-                val delayMillis = jitteredBackoffMillis(attempt)
+                val signalSnapshot = recoverySignal.snapshot()
+                val eventBeforeBackoff = signalSnapshot.revision != recoverySignalRevision
+                recoverySignalRevision = signalSnapshot.revision
+                val endpointAtSchedule = recoveryEndpoint.get() ?: continue
+                val requiresInternet = endpointAtSchedule.isInternetMode
+                val delayMillis = if (eventBeforeBackoff) 0L else jitteredBackoffMillis(attempt)
                 val delayNanos = TimeUnit.MILLISECONDS.toNanos(delayMillis)
                 val retryAtNanos = deadlineAfter(now, delayNanos)
                 if (retryAtNanos - recoveryWindowDeadlineNanos >= 0L) {
@@ -2493,7 +2656,11 @@ class DebugPairingController(
                         ),
                     ),
                 )
-                if (!waitUntil(retryAtNanos)) {
+                recoveryLog(
+                    "session_backoff",
+                    if (eventBeforeBackoff) "network_change" else "scheduled",
+                )
+                if (!waitUntil(retryAtNanos, recoveryWindowDeadlineNanos, signalSnapshot.revision, requiresInternet)) {
                     return if (request.get() != null || closed.get()) {
                         requestedRecoveryTermination()
                     } else {
@@ -2501,27 +2668,47 @@ class DebugPairingController(
                     }
                 }
                 if (request.get() != null || closed.get()) return requestedRecoveryTermination()
-                if (recoveryWindowDeadlineNanos - System.nanoTime() <= 0L) break
+                if (recoveryWindowDeadlineNanos - System.nanoTime() <= 0L) {
+                    return RecoveryResult(
+                        termination = Termination(
+                            DeviceConnectionStatus.FAILURE,
+                            DeviceDisconnectReason.TRANSPORT_ERROR,
+                        ),
+                    )
+                }
 
                 recoveryAttempts = attempt
                 val timeoutMillis = remainingRecoveryMillis()
                 if (timeoutMillis <= 0L) break
                 val endpoint = recoveryEndpoint.get() ?: continue
+                // Capture immediately before starting the attempt. Events during connect then
+                // remain visible to the next iteration and can shorten exactly one later wait.
+                recoverySignalRevision = recoverySignal.snapshot().revision
+                val attemptStartedAt = System.nanoTime()
                 when (val result = reconnectOnce(endpoint, timeoutMillis)) {
                     is ReconnectAttemptResult.Success -> {
+                        recoveryLog("session_attempt", "connected", System.nanoTime() - attemptStartedAt)
                         // This endpoint has completed a fresh Noise handshake. A TXT result may
                         // guide this attempt, but is never saved unless it is the exact route used.
                         authenticatedEndpoint.set(result.endpoint)
                         return RecoveryResult(session = result.session)
                     }
-                    is ReconnectAttemptResult.Stop -> return RecoveryResult(termination = result.termination)
-                    ReconnectAttemptResult.Retry -> if (request.get() != null) return requestedRecoveryTermination()
+                    is ReconnectAttemptResult.Stop -> {
+                        recoveryLog("session_attempt", "stopped", System.nanoTime() - attemptStartedAt)
+                        return RecoveryResult(termination = result.termination)
+                    }
+                    ReconnectAttemptResult.Retry -> {
+                        recoveryLog("session_attempt", "retry", System.nanoTime() - attemptStartedAt)
+                        if (request.get() != null) return requestedRecoveryTermination()
+                    }
                 }
             }
             return requestedRecoveryTermination()
         }
 
         private fun reconnectOnce(endpoint: RecoveryEndpoint, timeoutMillis: Long): ReconnectAttemptResult {
+            if (timeoutMillis <= 0L) return ReconnectAttemptResult.Retry
+            val attemptDeadlineNanos = deadlineAfter(System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(timeoutMillis))
             var transport: DebugWebRtcTransport? = null
             var identity: LabIdentity? = null
             var sessionId: ByteArray? = null
@@ -2529,7 +2716,9 @@ class DebugPairingController(
             var transferred = false
             val cancellation = PairingLabCancellation()
             try {
-                if (request.get() != null) return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
+                if (request.get() != null) {
+                    return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
+                }
                 identity = when (val loaded = identityStore.loadExisting(profileId)) {
                     is SecurityResult.Success -> loaded.value
                     is SecurityResult.Failure -> throw PairingLabException(PairingLabErrorCode.TRUST_FAILURE)
@@ -2538,7 +2727,9 @@ class DebugPairingController(
                 if (!trustMatchesExact(checkNotNull(identity), trust, expectedPeer)) {
                     throw PairingLabException(PairingLabErrorCode.TRUST_FAILURE)
                 }
-                if (request.get() != null) return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
+                if (request.get() != null) {
+                    return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
+                }
                 val attemptTransport = if (endpoint.isInternetMode) {
                     val localId = checkNotNull(identity).publicIdentity().deviceId()
                     val roomId = decodeLowerHex(checkNotNull(endpoint.roomHex), INTERNET_ROOM_BYTES)
@@ -2572,10 +2763,23 @@ class DebugPairingController(
                 transport = attemptTransport
                 recoveryTransport.set(attemptTransport)
                 recoveryCancellation.set(cancellation)
-                if (request.get() != null) return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                attemptTransport.connect(minOf(timeoutMillis, MAX_RESUME_CONNECT_MILLIS))
+                if (request.get() != null) {
+                    return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
+                }
+                if (endpoint.isInternetMode) {
+                    prepareInternetIce(attemptTransport, checkNotNull(identity)) {
+                        request.get() != null || closed.get()
+                    }
+                }
+                val connectRemainingMillis = TimeUnit.NANOSECONDS.toMillis(attemptDeadlineNanos - System.nanoTime())
+                if (connectRemainingMillis <= 0L) return ReconnectAttemptResult.Retry
+                attemptTransport.connect(minOf(connectRemainingMillis, MAX_RESUME_CONNECT_MILLIS))
                 sessionId = attemptTransport.copyNegotiatedSessionId()
-                val clientTimeout = remainingRecoveryMillis().coerceAtMost(timeoutMillis).coerceAtMost(SESSION_TIMEOUT_MS)
+                val clientTimeout = minOf(
+                    remainingRecoveryMillis(),
+                    TimeUnit.NANOSECONDS.toMillis(attemptDeadlineNanos - System.nanoTime()),
+                    SESSION_TIMEOUT_MS,
+                )
                 if (clientTimeout <= 0L) return ReconnectAttemptResult.Retry
                 val established = PairingLabClient(checkNotNull(identity)).reconnect(
                     expectedPeer = expectedPeer,
@@ -2663,22 +2867,54 @@ class DebugPairingController(
             return RecoveryResult(termination = requestedTermination())
         }
 
-        private fun waitUntil(deadlineNanos: Long): Boolean {
-            val endpointRevision = recoveryEndpointRevision.get()
+        private fun waitUntil(
+            deadlineNanos: Long,
+            recoveryDeadlineNanos: Long,
+            observedSignalRevision: Long,
+            requiresInternet: Boolean,
+        ): Boolean {
+            var currentRevision = observedSignalRevision
+            var nextTrustCheck = deadlineAfter(System.nanoTime(), TRUST_CHECK_INTERVAL_NANOS)
+            var offlineSince: Long? = null
             while (request.get() == null && !closed.get()) {
-                if (!trustMatches()) return false
-                if (recoveryEndpointRevision.get() != endpointRevision) return true
-                val remaining = deadlineNanos - System.nanoTime()
-                if (remaining <= 0L) return true
-                val checkDelay = minOf(remaining, TRUST_CHECK_INTERVAL_NANOS)
-                synchronized(recoveryWake) {
-                    if (request.get() != null || closed.get()) return false
-                    try {
-                        TimeUnit.NANOSECONDS.timedWait(recoveryWake, checkDelay)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return false
+                var now = System.nanoTime()
+                if (now - nextTrustCheck >= 0L) {
+                    if (!trustMatches()) return false
+                    nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
+                }
+                val snapshot = recoverySignal.snapshot()
+                val action = DebugRecoverySignal.decide(
+                    snapshot = snapshot,
+                    requiresInternet = requiresInternet,
+                    mayContinue = request.get() == null && !closed.get(),
+                )
+                if (action == DebugRecoverySignal.Action.STOP) return false
+                if (snapshot.revision != currentRevision) {
+                    currentRevision = snapshot.revision
+                    if (action == DebugRecoverySignal.Action.ATTEMPT) {
+                        offlineSince?.let { recoveryLog("session_backoff", "internet_restored", now - it) }
+                        return true
                     }
+                }
+                if (action == DebugRecoverySignal.Action.WAIT_FOR_INTERNET && offlineSince == null) {
+                    offlineSince = now
+                    recoveryLog("session_backoff", "internet_unavailable")
+                }
+                val backoffRemaining = deadlineNanos - now
+                val recoveryRemaining = recoveryDeadlineNanos - now
+                if (recoveryRemaining <= 0L) return true
+                if (action == DebugRecoverySignal.Action.ATTEMPT && backoffRemaining <= 0L) return true
+                val waitRemaining = when {
+                    action == DebugRecoverySignal.Action.WAIT_FOR_INTERNET -> recoveryRemaining
+                    else -> minOf(backoffRemaining.coerceAtLeast(1L), recoveryRemaining)
+                }
+                now = System.nanoTime()
+                val trustRemaining = (nextTrustCheck - now).coerceAtLeast(1L)
+                val waitNanos = minOf(waitRemaining, trustRemaining)
+                when (recoverySignal.awaitChange(currentRevision, waitNanos).outcome) {
+                    DebugRecoverySignal.Outcome.CHANGED -> Unit
+                    DebugRecoverySignal.Outcome.TIMED_OUT -> Unit
+                    DebugRecoverySignal.Outcome.INTERRUPTED -> return false
                 }
             }
             return false
@@ -2731,6 +2967,13 @@ class DebugPairingController(
         data class Success(val session: EstablishedSession, val endpoint: RecoveryEndpoint) : ReconnectAttemptResult()
         data class Stop(val termination: Termination) : ReconnectAttemptResult()
         object Retry : ReconnectAttemptResult()
+    }
+
+    private enum class DurableWaitResult {
+        READY,
+        CANCELLED,
+        TRUST_REVOKED,
+        WINDOW_EXPIRED,
     }
 
     private class ControlRateLimiter {
@@ -2813,9 +3056,8 @@ class DebugPairingController(
         val endpoint = AtomicReference(endpoint)
         val transport = AtomicReference<DebugWebRtcTransport?>(null)
         val noiseCancellation = AtomicReference<PairingLabCancellation?>(null)
-        private val endpointRevision = AtomicLong()
+        val signalRevisionAtStart = recoverySignal.snapshot().revision
         private val cancelled = AtomicBoolean(false)
-        private val wake = Object()
         @Volatile
         var thread: Thread? = null
 
@@ -2824,42 +3066,87 @@ class DebugPairingController(
         fun updateEndpoint(value: LanPeerEndpoint) {
             if (value.mode != DURABLE_MODE || value.deviceIdHint != deviceIdHex(deviceId) ||
                 !DebugLanAddress.isAllowed(value.host) || value.port !in 1..65535
-            ) return
+            ) {
+                return
+            }
             val lanEndpoint = RecoveryEndpoint(value.host, value.port, durableMode = true)
             while (true) {
                 val current = endpoint.get()
-                if (current.isInternetMode) return
+                if (current.isInternetMode) {
+                    return
+                }
                 if (endpoint.compareAndSet(current, lanEndpoint)) {
-                    endpointRevision.incrementAndGet()
-                    synchronized(wake) { wake.notifyAll() }
+                    recoverySignal.signal()
                     return
                 }
             }
         }
 
-        fun waitUntil(deadlineNanos: Long): Boolean {
-            val observedRevision = endpointRevision.get()
-            synchronized(wake) {
-                while (!cancelled.get() && !closed.get()) {
-                    if (endpointRevision.get() != observedRevision) return true
-                    val remaining = deadlineNanos - System.nanoTime()
-                    if (remaining <= 0L) return true
-                    try {
-                        TimeUnit.NANOSECONDS.timedWait(wake, remaining)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return false
+        fun waitUntil(
+            retryAtNanos: Long,
+            recoveryDeadlineNanos: Long,
+            observedRevision: Long,
+            requiresInternet: Boolean,
+        ): DurableWaitResult {
+            var currentRevision = observedRevision
+            var nextTrustCheck = System.nanoTime() + TRUST_CHECK_INTERVAL_NANOS
+            var offlineSince: Long? = null
+            while (true) {
+                if (cancelled.get() || closed.get() || operationIsBusyForDurable()) {
+                    return DurableWaitResult.CANCELLED
+                }
+                var now = System.nanoTime()
+                if (recoveryDeadlineNanos - now <= 0L) return DurableWaitResult.WINDOW_EXPIRED
+                if (now - nextTrustCheck >= 0L) {
+                    val idBytes = deviceId.copyBytes()
+                    val trusted = try { durableTrustStillValid(idBytes) } finally { idBytes.fill(0) }
+                    if (!trusted) return DurableWaitResult.TRUST_REVOKED
+                    nextTrustCheck = now + TRUST_CHECK_INTERVAL_NANOS
+                }
+
+                val snapshot = recoverySignal.snapshot()
+                val action = DebugRecoverySignal.decide(
+                    snapshot = snapshot,
+                    requiresInternet = requiresInternet,
+                    mayContinue = !cancelled.get() && !closed.get() && !operationIsBusyForDurable(),
+                )
+                if (action == DebugRecoverySignal.Action.STOP) return DurableWaitResult.CANCELLED
+                if (snapshot.revision != currentRevision) {
+                    currentRevision = snapshot.revision
+                    if (action == DebugRecoverySignal.Action.ATTEMPT) {
+                        offlineSince?.let { recoveryLog("durable_backoff", "internet_restored", now - it) }
+                        return DurableWaitResult.READY
                     }
                 }
+                if (action == DebugRecoverySignal.Action.WAIT_FOR_INTERNET && offlineSince == null) {
+                    offlineSince = now
+                    recoveryLog("durable_backoff", "internet_unavailable")
+                }
+                val retryRemaining = retryAtNanos - now
+                val recoveryRemaining = recoveryDeadlineNanos - now
+                if (action == DebugRecoverySignal.Action.ATTEMPT && retryRemaining <= 0L) {
+                    return DurableWaitResult.READY
+                }
+                now = System.nanoTime()
+                val waitRemaining = when (action) {
+                    DebugRecoverySignal.Action.WAIT_FOR_INTERNET -> recoveryRemaining
+                    DebugRecoverySignal.Action.ATTEMPT -> minOf(retryRemaining.coerceAtLeast(1L), recoveryRemaining)
+                    DebugRecoverySignal.Action.STOP -> return DurableWaitResult.CANCELLED
+                }
+                val trustRemaining = (nextTrustCheck - now).coerceAtLeast(1L)
+                when (recoverySignal.awaitChange(currentRevision, minOf(waitRemaining, trustRemaining)).outcome) {
+                    DebugRecoverySignal.Outcome.CHANGED,
+                    DebugRecoverySignal.Outcome.TIMED_OUT -> Unit
+                    DebugRecoverySignal.Outcome.INTERRUPTED -> return DurableWaitResult.CANCELLED
+                }
             }
-            return false
         }
 
         fun cancel() {
             if (!cancelled.compareAndSet(false, true)) return
             noiseCancellation.get()?.cancel()
             transport.get()?.cancel()
-            synchronized(wake) { wake.notifyAll() }
+            recoverySignal.signal()
             thread?.interrupt()
         }
     }
@@ -2873,8 +3160,8 @@ class DebugPairingController(
         private const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
         private const val RECEIVE_POLL_NANOS = 250_000_000L
         private const val MAX_RECEIVE_TIMEOUT_MILLIS = 250L
-        private const val PING_INTERVAL_NANOS = 10_000_000_000L
-        private const val PONG_TIMEOUT_NANOS = 30_000_000_000L
+        private const val PING_INTERVAL_NANOS = 3_000_000_000L
+        private const val PONG_TIMEOUT_NANOS = 6_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val CONTROL_RATE_WINDOW_NANOS = 1_000_000_000L
         private const val MAX_CONTROL_MESSAGES_PER_SECOND = 32

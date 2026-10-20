@@ -237,8 +237,20 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
         }
     }
 
+    var connectionDetails by remember { mutableStateOf<Map<String, DeviceConnectionDetails>>(emptyMap()) }
+    LaunchedEffect(backend, liveSnapshot) {
+        while (true) {
+            connectionDetails = liveSnapshot?.devices.orEmpty()
+                .filter { it.connection.status == DeviceConnectionStatus.CONNECTED }
+                .mapNotNull { device ->
+                    backend?.connectionDetails(device.deviceId)?.let { device.deviceId.toHex() to it }
+                }.toMap()
+            delay(1_000)
+        }
+    }
+
     // Convertir snapshots reales en dispositivos de UI
-    val liveDevices = remember(liveSnapshot, aliasUpdateTick) {
+    val liveDevices = remember(liveSnapshot, aliasUpdateTick, connectionDetails) {
         liveSnapshot?.devices?.map { authDev ->
             val idHex = authDev.deviceId.toHex()
             val alias = getSavedAlias(context, idHex)
@@ -268,7 +280,9 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
                 connectionStatus = status,
                 lastConnectedText = lastConn,
                 fingerprint = authDev.deviceId.toFormattedFingerprint(),
-                ipAddress = "Red local",
+                ipAddress = "",
+                connectionPath = connectionDetails[idHex]?.transport.orEmpty(),
+                connectionFamily = connectionDetails[idHex]?.addressFamily.orEmpty(),
                 rawDeviceId = authDev.deviceId,
             )
         }
@@ -616,7 +630,7 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
 
     // Modal: Detalle del dispositivo (con opción de editar alias local y copiar huella)
     selectedDeviceForDetails?.let { selected ->
-        val device = displayDevices.firstOrNull { it.id == selected.id } ?: selected
+        val device = displayDevices.firstOrNull { it.id == selected.id } ?: selected.copy(connectionStatus = DeviceConnectionStatus.DISCONNECTED, connectionPath = "", connectionFamily = "")
         AlertDialog(
             onDismissRequest = { selectedDeviceForDetails = null },
             shape = RoundedCornerShape(24.dp),
@@ -713,12 +727,26 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Dirección LAN:", fontSize = 13.sp, color = extended.textSecondary)
+                        Text("Transporte:", fontSize = 13.sp, color = extended.textSecondary)
                         Text(
-                            device.ipAddress,
+                            if (device.connectionStatus == DeviceConnectionStatus.CONNECTED) device.connectionPath.ifEmpty { "Comprobando…" } else "Sin conexión",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             fontFamily = FontFamily.Monospace,
+                            color = extended.textPrimary,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Red:", fontSize = 13.sp, color = extended.textSecondary)
+                        Text(
+                            if (device.connectionStatus == DeviceConnectionStatus.CONNECTED) device.connectionFamily.ifEmpty { "—" } else "—",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                             color = extended.textPrimary,
                         )
                     }
@@ -1279,6 +1307,19 @@ private fun DeviceCard(
 
                 // Badge de estado de conexión
                 StatusPill(status = device.connectionStatus, isDark = isDark)
+            }
+
+            if (isConnected) {
+                Text(
+                    text = "Transporte: ${device.connectionPath.ifEmpty { "Comprobando…" }}",
+                    fontSize = 12.sp,
+                    color = extended.textSecondary,
+                )
+                Text(
+                    text = "Red: ${device.connectionFamily.ifEmpty { "—" }}",
+                    fontSize = 12.sp,
+                    color = extended.textSecondary,
+                )
             }
 
             // Fila inferior: Última conexión (si existe) y Acción rápida alineada

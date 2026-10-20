@@ -15,8 +15,16 @@ import org.kryptopass.core.protocol.SessionCodec
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.protocol.v1.MessageType
 
+/** Volatile selected-path metadata, never an authorization decision. */
+enum class LabConnectionRoute { LOCAL, DIRECT, TURN }
+enum class LabConnectionFamily { UNKNOWN, IPV4, IPV6, MIXED }
+data class LabConnectionInfo(val route: LabConnectionRoute, val family: LabConnectionFamily)
+
 /** A blocking, injectable carrier of already-framed protocol messages. */
 interface PairingLabTransport : AutoCloseable {
+    /** Nonblocking observation; returns null when unavailable or closed. */
+    fun connectionInfo(): LabConnectionInfo? = null
+
     /** Sends one complete frame. Implementations must enforce the timeout and frame-size limit. */
     @Throws(PairingLabTransportException::class)
     fun send(channel: Channel, frame: ByteArray, timeoutMillis: Long)
@@ -329,6 +337,10 @@ class EstablishedSession internal constructor(
 
     val isClosed: Boolean
         get() = closed.get()
+
+    /** No key material or protocol counters are exposed through diagnostics. */
+    fun connectionInfo(): LabConnectionInfo? = if (closed.get()) null else transport.connectionInfo()
+
 
     /** Returns a defensive copy of the authenticated local device id. */
     fun localDeviceId(): ByteArray = synchronized(cryptoLock) {

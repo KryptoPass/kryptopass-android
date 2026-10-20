@@ -74,3 +74,10 @@ test-internet device:
     adb -s {{ quote(device) }} install -r app/build/outputs/apk/debug/app-debug.apk
     adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
     adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.WebRtcSdpPolicyTest,org.kryptopass.android.pairing.InternetBootstrapTest,org.kryptopass.android.pairing.RecoveryMetadataStoreTest,org.kryptopass.android.pairing.ReconnectTrustRequirementTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner
+
+# TURN wire-contract checks with synthetic values; never touches pairing identities.
+test-turn device:
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/debug/app-debug.apk
+    adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+    adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.TurnCredentialClientTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner

@@ -3,13 +3,14 @@ package org.kryptopass.pairinglab
 import com.squareup.wire.Message
 import com.stonygrey.torann.NoiseProtocol
 import com.stonygrey.torann.Transport
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.ArrayDeque
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import okio.ByteString
+import kotlin.concurrent.withLock
 import org.kryptopass.core.protocol.CanonicalContext
 import org.kryptopass.core.protocol.Channel
 import org.kryptopass.core.protocol.PairingCrypto
@@ -28,76 +29,183 @@ import org.kryptopass.protocol.v1.PairingConfirmation
 import org.kryptopass.protocol.v1.PairingHello
 import org.kryptopass.protocol.v1.PairingIdentity
 
-/** A bounded in-memory point-to-point carrier. Closing either endpoint wakes both peers. */
+/**
+ * Test-only bounded in-memory carrier. `close` drains accepted frames before EOF; `cancel` prevents new
+ * sends and wakes blocked calls with CANCELLED while allowing already accepted frames to drain. This
+ * fixture contract does not assert delivery guarantees for a production carrier.
+ */
 internal class LabMemoryLink private constructor(
     private val capacity: Int,
 ) {
     private sealed interface Item {
         data class Frame(val channel: Channel, val bytes: ByteArray) : Item
-        data object Closed : Item
     }
 
-    private val closed = AtomicBoolean(false)
-    private val leftToRight = ArrayBlockingQueue<Item>(capacity)
-    private val rightToLeft = ArrayBlockingQueue<Item>(capacity)
+    private enum class State { OPEN, CLOSED, CANCELLED }
 
-    val left: PairingLabTransport = Endpoint(leftToRight, rightToLeft)
-    val right: PairingLabTransport = Endpoint(rightToLeft, leftToRight)
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private val waiterStateChanged = lock.newCondition()
+    private val leftToRight = ArrayDeque<Item>(capacity)
+    private val rightToLeft = ArrayDeque<Item>(capacity)
+    private var state = State.OPEN
+    private var leftSendWaiters = 0
+    private var rightSendWaiters = 0
+    private var leftReceiveWaiters = 0
+    private var rightReceiveWaiters = 0
 
-    private inner class Endpoint(
-        private val outgoing: ArrayBlockingQueue<Item>,
-        private val incoming: ArrayBlockingQueue<Item>,
-    ) : PairingLabTransport {
-        private val endpointClosed = AtomicBoolean(false)
+    val left: PairingLabTransport = Endpoint(fromLeft = true)
+    val right: PairingLabTransport = Endpoint(fromLeft = false)
 
+    private inner class Endpoint(private val fromLeft: Boolean) : PairingLabTransport {
         override fun send(channel: Channel, frame: ByteArray, timeoutMillis: Long) {
-            if (endpointClosed.get() || closed.get()) throw closedError()
             if (frame.isEmpty() || frame.size > MAX_FRAME_BYTES) {
                 throw PairingLabTransportException(PairingLabTransportError.FRAME_TOO_LARGE)
             }
-            val item = Item.Frame(channel, frame.copyOf())
-            try {
-                if (!outgoing.offer(item, timeoutMillis.coerceAtLeast(0), TimeUnit.MILLISECONDS)) {
-                    throw PairingLabTransportException(PairingLabTransportError.TIMEOUT)
+
+            val bytes = frame.copyOf()
+            val outgoing = if (fromLeft) leftToRight else rightToLeft
+            var remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0))
+            lock.withLock {
+                while (state == State.OPEN && outgoing.size >= capacity) {
+                    if (remainingNanos <= 0) {
+                        bytes.fill(0)
+                        throw PairingLabTransportException(PairingLabTransportError.TIMEOUT)
+                    }
+                    val waitStarted = System.nanoTime()
+                    incrementSendWaiters(fromLeft)
+                    try {
+                        waitForChange(remainingNanos)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        bytes.fill(0)
+                        throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+                    } finally {
+                        decrementSendWaiters(fromLeft)
+                    }
+                    remainingNanos = remainingAfterWait(remainingNanos, waitStarted)
                 }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+
+                if (state != State.OPEN) {
+                    bytes.fill(0)
+                    throw terminalError()
+                }
+                outgoing.addLast(Item.Frame(channel, bytes))
+                // A successful send is accepted. A later close must not revoke it.
+                changed.signalAll()
             }
-            if (closed.get()) throw closedError()
         }
 
         override fun receive(timeoutMillis: Long): LabTransportFrame? {
-            if (endpointClosed.get() && incoming.isEmpty()) throw closedError()
-            val item = try {
-                incoming.poll(timeoutMillis.coerceAtLeast(0), TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
-            } ?: return null
-            return when (item) {
-                Item.Closed -> throw closedError()
-                is Item.Frame -> LabTransportFrame(item.channel, item.bytes)
+            val incoming = if (fromLeft) rightToLeft else leftToRight
+            var remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0))
+            lock.withLock {
+                while (true) {
+                    val item = incoming.pollFirst()
+                    if (item != null) {
+                        changed.signalAll()
+                        return when (item) {
+                            is Item.Frame -> try {
+                                LabTransportFrame(item.channel, item.bytes)
+                            } finally {
+                                item.bytes.fill(0)
+                            }
+                        }
+                    }
+                    if (state != State.OPEN) throw terminalError()
+                    if (remainingNanos <= 0) return null
+
+                    val waitStarted = System.nanoTime()
+                    incrementReceiveWaiters(fromLeft)
+                    try {
+                        waitForChange(remainingNanos)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+                    } finally {
+                        decrementReceiveWaiters(fromLeft)
+                    }
+                    remainingNanos = remainingAfterWait(remainingNanos, waitStarted)
+                }
             }
         }
 
-        override fun cancel() = close()
+        override fun cancel() = cancelBoth()
 
-        override fun close() {
-            endpointClosed.set(true)
-            closeBoth()
-        }
+        override fun close() = closeBoth()
     }
 
     private fun closeBoth() {
-        if (!closed.compareAndSet(false, true)) return
-        leftToRight.clear()
-        rightToLeft.clear()
-        leftToRight.offer(Item.Closed)
-        rightToLeft.offer(Item.Closed)
+        lock.withLock {
+            if (state == State.OPEN) state = State.CLOSED
+            changed.signalAll()
+        }
     }
 
-    private fun closedError() = PairingLabTransportException(PairingLabTransportError.CLOSED)
+    private fun cancelBoth() {
+        lock.withLock {
+            // Stop new sends now, then expose already accepted complete frames before CANCELLED.
+            state = State.CANCELLED
+            changed.signalAll()
+        }
+    }
+
+    private fun terminalError() = PairingLabTransportException(
+        if (state == State.CANCELLED) PairingLabTransportError.CANCELLED else PairingLabTransportError.CLOSED,
+    )
+
+    private fun waitForChange(remainingNanos: Long) {
+        changed.awaitNanos(remainingNanos)
+    }
+
+    private fun remainingAfterWait(remainingNanos: Long, waitStarted: Long): Long {
+        val elapsed = (System.nanoTime() - waitStarted).coerceAtLeast(0)
+        return (remainingNanos - elapsed).coerceAtLeast(0)
+    }
+
+    private fun incrementSendWaiters(fromLeft: Boolean) {
+        if (fromLeft) leftSendWaiters++ else rightSendWaiters++
+        waiterStateChanged.signalAll()
+    }
+
+    private fun decrementSendWaiters(fromLeft: Boolean) {
+        if (fromLeft) leftSendWaiters-- else rightSendWaiters--
+        waiterStateChanged.signalAll()
+    }
+
+    private fun incrementReceiveWaiters(onLeft: Boolean) {
+        if (onLeft) leftReceiveWaiters++ else rightReceiveWaiters++
+        waiterStateChanged.signalAll()
+    }
+
+    private fun decrementReceiveWaiters(onLeft: Boolean) {
+        if (onLeft) leftReceiveWaiters-- else rightReceiveWaiters--
+        waiterStateChanged.signalAll()
+    }
+
+    internal fun awaitWaitingSenders(fromLeft: Boolean, count: Int = 1, timeoutMillis: Long): Boolean =
+        awaitWaiter(timeoutMillis) { (if (fromLeft) leftSendWaiters else rightSendWaiters) >= count }
+
+    internal fun awaitWaitingReceivers(onLeft: Boolean, count: Int = 1, timeoutMillis: Long): Boolean =
+        awaitWaiter(timeoutMillis) { (if (onLeft) leftReceiveWaiters else rightReceiveWaiters) >= count }
+
+    private fun awaitWaiter(timeoutMillis: Long, ready: () -> Boolean): Boolean {
+        var remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0))
+        lock.withLock {
+            while (!ready()) {
+                if (remainingNanos <= 0) return false
+                val waitStarted = System.nanoTime()
+                try {
+                    waiterStateChanged.awaitNanos(remainingNanos)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+                remainingNanos = remainingAfterWait(remainingNanos, waitStarted)
+            }
+            return true
+        }
+    }
 
     companion object {
         const val MAX_FRAME_BYTES = 64 * 1024

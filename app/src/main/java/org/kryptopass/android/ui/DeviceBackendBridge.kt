@@ -37,6 +37,9 @@ data class DeviceInvitationPreview(
         "DeviceInvitationPreview(host=$host, port=$port, reconnect=$reconnect, relayOrigin=$relayOrigin)"
 }
 
+/** Volatile presentation metadata; neither field grants authorization. */
+data class DeviceConnectionDetails(val transport: String, val addressFamily: String?)
+
 interface DeviceBackendBridge {
     fun isAvailable(): Boolean
     fun attachUi(
@@ -45,6 +48,10 @@ interface DeviceBackendBridge {
     ): AutoCloseable
 
     fun observeDevices(observer: (DeviceSnapshot?) -> Unit): AutoCloseable
+    /** Actual selected carrier path; empty when not connected or not observed yet. */
+    fun connectionLabel(deviceId: DeviceId): String? = connectionDetails(deviceId)?.transport
+    fun connectionDetails(deviceId: DeviceId): DeviceConnectionDetails? = null
+
     fun createProfile()
     fun inspectInvitation(code: String): DeviceInvitationPreview?
     fun connect(code: String, manualHost: String = "", expectedDeviceId: DeviceId? = null)

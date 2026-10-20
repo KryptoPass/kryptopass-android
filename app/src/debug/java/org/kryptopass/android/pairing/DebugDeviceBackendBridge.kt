@@ -93,6 +93,22 @@ class DebugDeviceBackendBridge(context: Context) : DeviceBackendBridge {
         return AutoCloseable { active.set(false); sub.close() }
     }
 
+    override fun connectionDetails(deviceId: DeviceId): org.kryptopass.android.ui.DeviceConnectionDetails? {
+        val info = owner.connectionInfo(deviceId) ?: return null
+        val route = when (info.route) {
+            org.kryptopass.pairinglab.LabConnectionRoute.LOCAL -> "LAN"
+            org.kryptopass.pairinglab.LabConnectionRoute.DIRECT -> "Directo"
+            org.kryptopass.pairinglab.LabConnectionRoute.TURN -> "TURN"
+        }
+        val family = when (info.family) {
+            org.kryptopass.pairinglab.LabConnectionFamily.IPV4 -> "IPv4"
+            org.kryptopass.pairinglab.LabConnectionFamily.IPV6 -> "IPv6"
+            org.kryptopass.pairinglab.LabConnectionFamily.MIXED -> "IPv4 / IPv6"
+            org.kryptopass.pairinglab.LabConnectionFamily.UNKNOWN -> null
+        }
+        return org.kryptopass.android.ui.DeviceConnectionDetails(route, family)
+    }
+
     override fun createProfile() = owner.createProfile()
 
     override fun inspectInvitation(code: String): DeviceInvitationPreview? = owner.inspectInvitation(code)

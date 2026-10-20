@@ -1,6 +1,6 @@
 # Progreso del backend de seguridad Android
 
-Actualizado: 2026-10-18. Implementación por agentes `gpt-6-luna`, esfuerzo `max`;
+Actualizado: 2026-10-19. Implementación por agentes `gpt-6-luna`, esfuerzo `max`;
 coordinación por el agente principal. El usuario reactivó las pruebas funcionales
 de conexión y limpieza; la revisión de seguridad independiente continúa pausada.
 Los resultados anteriores conservan su alcance.
@@ -26,7 +26,7 @@ esta petición. El protocolo y sus vectores siguen siendo el contrato común.
 | WebRTC y descubrimiento LAN | Implementados en debug, prueba manual satisfactoria | Desktop ↔ Samsung: descubrimiento, pairing con confianza recíproca y reconexión confirmados; suites y revisión pendientes |
 | Primitivas de dispositivos / sesión activa | Integradas en UI Android y Desktop | `device-core`, snapshots, actor de sesión y acciones de conexión/limpieza; prueba sostenida pendiente |
 | Recuperación tras Wi-Fi / reinicio / nueva IP | Implementada; pruebas automáticas satisfactorias, LAN real pendiente | Routing público persistente, NSD de recuperación y nuevo Noise contra claves autorizadas; ver connection-recovery-v1.md |
-| Internet / fase 6 adelantada por el usuario | Enlace WAN real con datos móviles verificado | Wi-Fi apagado, default CELLULAR validado, ruta Internet persistida; recuperación entre redes y TURN pendientes |
+| Internet / fase 6 adelantada por el usuario | WAN directa y TURN verificados con Samsung | WSS, broker firmado, relay/relay forzado, datos móviles y vuelta a Wi-Fi; quedan sesiones largas y selección automática |
 | Sincronización y bóveda real | Pendiente | No se transfieren credenciales en este laboratorio |
 | OpenPGP y transferencia privada | Pendiente | Operaciones independientes con autorización y revisión de seguridad |
 
@@ -717,3 +717,183 @@ se usa para ADB/logs. Desktop tiene una ruta Internet persistida y Android tiene
 la ruta Internet enabled=true. Esto verifica un recorrido directo específico
 con STUN; no demuestra cobertura de todos los NAT ni un TURN operativo.
 Se solicita ahora alternar Wi-Fi/datos para verificar recuperación sin QR.
+
+
+## Confirmación posterior del usuario — registrada el 2026-10-19
+
+El usuario respondió «Se recuperó en ambos» a la prueba solicitada de alternar
+Wi-Fi y datos móviles, manteniendo las apps abiertas y sin otro QR. Se registra
+como prueba manual satisfactoria de recuperación en ambos cambios para estos
+dispositivos y redes. La conexión WAN previa sí contó con evidencia de logs y
+estado CELLULAR/Wi-Fi apagado; esta confirmación posterior no dispone de una
+correlación nueva de logs en la sesión actual (los archivos temporales de la
+sesión anterior ya no están disponibles). No se presenta como matriz completa
+de NAT, reinicios, segundo plano o TURN.
+
+Siguiente cierre propuesto de fase 6: TURN operativo como respaldo con
+credenciales temporales y prueba forzada de candidato relay; verificar reinicios
+de apps/relay y desconexión/olvido; preparar selección LAN/Internet sin pedir al
+usuario conocer el transporte. Cloudflare Tunnel cubre señalización WSS, no
+ese respaldo WebRTC. Después, fase 4: motor de revisiones firmadas y sincronización
+de objetos cifrados con SQLite, idempotencia, conflictos y borrados persistentes.
+La bóveda/OpenPGP real y transferencia de claves privadas conservan sus puertas
+independientes. La revisión de seguridad independiente sigue pausada.
+
+
+## TURN operativo — 2026-10-19
+
+Cierre del respaldo TURN solicitado: emisor HTTPS separado en kryptopass-relay,
+Cloudflare Realtime con credenciales temporales de una hora, petición Ed25519
+firmada por la identidad existente y lista de acceso independiente de trust.
+Se provisionaron administrativamente las dos identidades públicas actuales.
+El token del proveedor permanece fuera de Git en un archivo 0600; no se añade
+a la APK, QR ni señalización. Contrato y vector común:
+[TURN credentials v1](turn-credentials-v1.md).
+
+Cliente Rust y Kotlin integrados en pairing/reconexión Internet y recuperación.
+LAN conserva su flujo sin fetch TURN. Caché en memoria; modo normal conserva
+STUN/directo si falla el emisor. El modo de prueba Relay exige relay y no
+permite fallback. Se corrigió una espera indefinida de gathering del SDK en
+interfaces/servidores sin respuesta mediante snapshot real validado y ventana
+máxima diez segundos; no se cambió Noise, SAS, pinning o trust.
+
+Pruebas finales: fmt global, Clippy workspace/all-targets con warnings denegados,
+319 tests Rust aprobados y un smoke live omitido por defecto, ejecutado aparte
+contra Cloudflare con éxito. La regresión real local envía Allocate a un socket
+silencioso: All abre canal directo con datos en ambos sentidos; Relay falla
+acotado. Pasa con el arreglo (10.42s) y falla al restaurar temporalmente la espera
+anterior (25.01s). Producto corregido repuesto al terminar el control.
+QML lint y arranque offscreen limpios. Relay: fmt, Clippy, 24 tests y build release.
+Android: lint/build, 44 tests JVM, 7 tests TURN instrumentados y 17 regresiones
+Internet/recovery/trust en Samsung, sin borrar datos.
+
+Prueba real Desktop/Samsung a las 20:59 America/Caracas: relay/relay IPv4 bajo
+política forzada, DataChannel, Noise y RECONNECTED sin QR ni SAS nuevos. También
+se observó una recuperación automática después de un corte. A las 21:00 se
+restauró modo normal en ambos; conexión relay/prflx con default CELLULAR validado
+y Wi-Fi apagada, mantenida más de dos minutos. Al volver a Wi-Fi, default WIFI
+validado y conexión mantenida. Trust Android coincide con el snapshot previo a
+la instalación; no se regeneraron identidades.
+
+Apps abiertas en modo normal, TURN disponible como respaldo. El lanzador local
+Desktop de desarrollo quedó configurado con KP_TURN_BROKER_ORIGIN, sin la opción
+relay-only. Android conserva configuración pública privada relay_only=false.
+La receta install-dev-desktop regenera ese lanzador y podría quitar el prefijo:
+se documenta cómo reponer la configuración; la superficie persistente de UI y
+selección LAN/Internet automática son el siguiente paso.
+
+[Evidencia detallada y límites](turn-functional-evidence-2026-10-19.md).
+No se declara terminada toda la fase 6: faltan rotación en vivo para sesiones
+largas, TURN TCP/TLS en Desktop, mayor matriz de NAT/reinicios/segundo plano,
+provisionamiento público y despliegue independiente del PC. La revisión de
+seguridad independiente sigue pausada. Sincronización/OpenPGP siguen pendientes.
+
+
+## Ruta activa en las pantallas — 2026-10-19
+
+Petición del usuario: reflejar el transporte realmente usado, con campos breves
+y separados. Se presentan Transporte (LAN, Directo o TURN) y Red (IPv4, IPv6 o
+IPv4 / IPv6), sin concatenar valores con puntos ni explicaciones en la fila.
+La observación proviene del par ICE seleccionado, no del modo configurado.
+Quitado el texto fijo Red local de las conexiones reales de Android.
+
+Rust expone metadata opcional del transporte, la reenvía por LabTransport y
+la publica solo para la generación conectada. Kotlin consulta getStats de forma
+asíncrona, con caché acotada y entrega para el dispositivo conectado vigente.
+No se leen/escriben frames Noise para observar la ruta. Errores de diagnóstico
+no conceden confianza ni terminan la sesión; los estados no conectados limpian
+los valores anteriores. [Contrato y APIs](connection-path-ui-v1.md).
+
+Evidencia inicial de conexión real: Android mostró el par host/host IPv4;
+Desktop actualizado publicó Local/Ipv4 y Connected el 2026-10-19 a las 21:30:46
+America/Caracas. Se conservó exactamente el archivo trust Android previo a
+la actualización. Ambas apps se instalaron/abrieron sin regenerar identidad. La lectura de UI
+Android confirmó después los campos separados Transporte: LAN y Red: IPv4
+en un dispositivo Connected; Desktop conservó Local/Ipv4 durante más de
+un minuto sin cerrar el canal por las consultas de diagnóstico.
+
+Pruebas: workspace Rust 319 aprobadas, 0 fallidas y 1 smoke live omitido por
+defecto (el smoke TURN real se ejecutó en el hito anterior). Android lint y
+assembleDebug pasan; app/core-protocol suman 36 pruebas JVM satisfactorias.
+La suite completa JVM tuvo ejecuciones previas con 44 aprobadas, pero las
+últimas mostraron intermitencia en authenticatedRemoteCancelCannotCreateTrust
+y localRejectAndLocalCancellationDoNotPersistTrust. El transporte simulado
+LabMemoryLink elimina frames pendientes al cerrar; el diagnóstico inicial
+es una carrera con el Abort/Confirmation y el cierre del emisor. Esa
+ejecución completa no estaba en verde; la corrección posterior se registra
+en el cierre de cancelación y recuperación de este documento.
+No se alteraron ni relajaron esos tests para esta UI. Revisión independiente
+de seguridad todavía pausada.
+
+Cierre de UI: formato Rust/QML, Clippy all-targets con -D warnings, QML lint,
+build y arranque offscreen limpios para los campos finales separados. Apps
+abiertas en modo normal, sin forzar TURN. Sin cambios de formato de protocolo.
+
+
+## Cancelación estable y recuperación comprobada — 2026-10-19
+
+Resuelta la intermitencia JVM: el transporte de tests eliminaba confirmaciones
+aceptadas al cerrar/cancelar. Se corrigió su drenaje y se añadieron siete
+regresiones sin relajar pruebas ni modificar el pairing de producto. Auditoría
+del agente principal: separación de condiciones para barreras y datos, evitando
+despertares mutuos sin progreso. Control negativo satisfactorio al reponer
+temporalmente clear(); fixture correcta restaurada. Diez ejecuciones seguidas
+de pairing pasan; suite completa JVM: 51 sin fallos. Android lint/build pasan.
+
+Comprobado en Desktop y Samsung: corte completo, regreso de Wi-Fi, reinicio de
+Desktop, reinicio rápido Android, parada del relay con canal abierto, desconexión
+humana, persistencia de esa decisión al reabrir/cambiar de red y reconexión
+manual sin QR/SAS nuevos. Seis regresiones Rust de lifecycle/routing/reset y
+seis pruebas Android instrumentadas de metadatos/trust pasan.
+
+Los tiempos de detección pueden llegar a unos 40s; reinicio Android necesitó
+un reintento al seguir activo el canal anterior en Desktop. No se interpreta
+ese retardo como pérdida de confianza ni se vuelve a pedir pairing. Matriz,
+horarios y límites en [evidencia de fiabilidad](connection-reliability-evidence-2026-10-19.md).
+
+Cierre real: Wi-Fi → datos a las 21:49:16 recuperó TURN a las 21:50:03 sin QR;
+ambas apps quedaron conectadas y los dos archivos trust conservaron su hash
+inicial. Se restauraron Wi-Fi apagada y datos activados como al inicio. El
+SDK Android no entregó las dos familias en el último par y la UI mostró Red: —;
+Desktop sí observó IPv4. No se deduce una familia de la configuración ni del peer.
+
+
+## Diagnóstico de recuperaciones lentas — 2026-10-20
+
+La mayor demora medida se concentra antes de abrir el canal: heartbeat de 10s
+y pong de 30s, sesión anterior que bloquea aceptar otra del mismo peer y una
+espera RESUME_READY que puede terminar justo antes de liberar el peer. En el
+cambio Wi-Fi/datos de 47s, aceptar oferta→DataChannel tomó 1.64s y activar la
+sesión autenticada 0.68s. El monitor de red tampoco despierta el backoff del
+runtime que ya está recuperándose. [Análisis, cronología y ajustes](recovery-latency-analysis-2026-10-20.md).
+Diagnóstico por lectura de código y logs existentes; optimización pendiente
+de implementación y medición. No se modificaron tiempos ni criptografía.
+
+
+## Recuperación acelerada y VPN — 2026-10-20
+
+Aplicado ping cada 3s/pong hasta 6s con Hello inicial 30s independiente. Desktop deja de
+notificar ProtocolError por cortes de transporte/heartbeat. Android sondea ante
+cambios de red y despierta backoff mediante revisiones; pausa rutas Internet
+sin red y conserva los límites de 5 intentos/5min y la desconexión humana.
+La observación física adicional permite detectar cortes con VPN presentes sin
+cambiar el enrutamiento de la app ni desactivar esas VPN.
+
+Pruebas Rust workspace, Clippy -D warnings, formato, QML lint y smoke pasan.
+Android lint/test/build pasan; 56 tests JVM y seis instrumentados en perfiles
+separados, sin borrar datos. Cuatro regresiones nuevas Rust usan Noise real y
+reloj pausado; cinco Kotlin cubren la señal concurrente de recuperación.
+
+Mediciones Samsung/Desktop: Wi-Fi→datos 11.6s (antes 47s), reinicio Android 14.9s
+(antes unos 44s), regreso tras corte completo 13.1s. En el corte de 20s no se
+crearon nuevos intentos/configuraciones ICE. Desconectar persiste al reabrir;
+Reconectar manual vuelve sin QR/SAS. Trust conserva los hashes iniciales.
+Son muestras de este entorno; el socket inicial puede seguir esperando 10s si
+la ruta Internet/VPN todavía no está lista. Mayor consumo por heartbeat de 3s,
+segundo plano y revisión independiente siguen pendientes.
+
+[Implementación, cronología, pruebas y límites](fast-recovery-evidence-2026-10-20.md).
+La sincronización real de bóveda/OpenPGP aún no está implementada. WorkManager
+se evaluará después del motor idempotente de revisiones cifradas; no se agregó
+worker ni servicio Android en este hito. El diseño futuro está en
+`docs/background-sync-evaluation.md` del repositorio Android.

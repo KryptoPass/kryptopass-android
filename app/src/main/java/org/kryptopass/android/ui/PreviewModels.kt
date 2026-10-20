@@ -87,6 +87,8 @@ data class PreviewDevice(
     val lastConnectedText: String = "Hoy, 11:42",
     val fingerprint: String = "A10B 2C30 D4E5 F607 8910 ABCD 1122 3344",
     val ipAddress: String = "192.168.1.100",
+    val connectionPath: String = "",
+    val connectionFamily: String = "",
     val rawDeviceId: org.kryptopass.devicecore.DeviceId? = null,
 )
 

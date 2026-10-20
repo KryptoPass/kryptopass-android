@@ -176,3 +176,11 @@ procede del Hello autenticado y del snapshot real. Un fallo de red conserva
 la autorización; una identidad desconocida exige un pairing nuevo.
 
 Contrato de señalización, persistencia y límites: [Recuperación LAN](connection-recovery-v1.md).
+
+
+## Ruta real de la sesión — 2026-10-19
+
+Las pantallas muestran la ruta ICE observada (directa, directa en red privada
+o TURN) y la familia IPv4/IPv6; la configuración LAN/Internet no determina esa
+etiqueta. API tipada Rust/Kotlin, campos Qt, actualización, limpieza y límites
+en [Ruta activa de conexión](connection-path-ui-v1.md).

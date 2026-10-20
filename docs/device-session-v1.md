@@ -71,15 +71,21 @@ Este mensaje indica que el software remoto alcanzó esa etapa; no es una prueba
 independiente de su disco o de su integridad. La aprobación humana SAS local
 sigue siendo obligatoria para dispositivos nuevos.
 
-La sesión envía un ping cada 10 segundos cuando el anterior está contestado;
-permite un único ping pendiente, con límite de respuesta de 30 segundos.
+Desde el ajuste del 2026-10-20, la sesión envía un ping cada 3 segundos cuando
+el anterior está contestado; permite un único ping pendiente, con límite de
+respuesta de 6 segundos. El Hello inicial mantiene su plazo separado de 30s.
+Un cambio de red Android adelanta un ping si no hay otro pendiente, sin
+reemplazar su nonce ni ampliar el plazo de respuesta. Son valores del laboratorio
+con proceso activo, pendientes de evaluar para consumo y ejecución en segundo plano.
 Rechaza pongs no solicitados, repeticiones, secuencias incorrectas, versiones
 incompatibles y mensajes fuera de esta extensión. El procesamiento admite como
 máximo 32 mensajes de control entrantes por segundo. No despacha mensajes Sync
 ni KeyTransfer: todavía no hay sincronización de bóveda ni transferencia GPG.
 
 Un cierre autenticado intenta avisar al peer y libera el transporte con límites
-de tiempo. Si el enlace desaparece, expone Failed sin borrar la confianza.
+de tiempo. Si el enlace desaparece, expone Failed sin borrar la confianza. Los fallos
+de transporte o heartbeat cierran el carrier sin enviar un cierre autenticado
+ProtocolError: ese motivo se reserva a fallos que deben detener la recuperación.
 Reconectar siempre crea transporte y handshake Noise nuevos. La [recuperación LAN](connection-recovery-v1.md) agrega reintentos limitados
 solo ante fallos transitorios, con un endpoint anunciado dentro de Noise. Un
 cierre explícito detiene esos reintentos.
@@ -113,3 +119,11 @@ Android: `just build`. Estas recetas compilan; no ejecutan las suites
 pausadas. La evidencia concreta de cada entrega se registra en el documento
 de progreso de su repositorio. Las pruebas previas de pairing/reconexión LAN
 no certifican esta nueva sesión sostenida.
+
+
+## Ruta real de la sesión — 2026-10-19
+
+Las pantallas muestran la ruta ICE observada (directa, directa en red privada
+o TURN) y la familia IPv4/IPv6; la configuración LAN/Internet no determina esa
+etiqueta. API tipada Rust/Kotlin, campos Qt, actualización, limpieza y límites
+en [Ruta activa de conexión](connection-path-ui-v1.md).

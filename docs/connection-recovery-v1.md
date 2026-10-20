@@ -152,3 +152,44 @@ Ver [API para pantallas](device-backend-api.md), [sesión autenticada](device-se
 y [transporte LAN](lan-transport-v1.md). Los resultados anteriores de pairing
 no certifican por sí solos esta recuperación nueva. La revisión de seguridad
 independiente continúa pausada; las pruebas funcionales fueron autorizadas.
+
+
+## Evidencia posterior — 2026-10-19
+
+Hay comprobaciones reales de cortes, reinicios y desconexión explícita en
+Desktop/Samsung. Consultar [la matriz de fiabilidad](connection-reliability-evidence-2026-10-19.md)
+para horarios, alcance y retardos observados; el encabezado anterior conserva
+el estado de la implementación del 2026-10-18. La selección automática
+LAN/Internet y la rotación TURN para sesiones largas continúan pendientes.
+
+
+## Detección breve y cambios de red — 2026-10-20
+
+El laboratorio con proceso activo utiliza ping cada 3s y plazo de pong de 6s; SessionHello mantiene
+30s independientes. Android sondea antes ante un cambio de red solo si no hay
+un ping pendiente. Una señal no reemplaza nonces ni admite un pong antiguo.
+
+La señal de recuperación usa revisión y condición concurrente. Se captura la
+revisión antes de programar backoff y antes de negociar, para observar cambios
+ocurridos antes de entrar a la espera o durante el intento. Un evento puede
+adelantar el próximo reintento, sin cancelar un handshake sano ni reiniciar el
+presupuesto. Las rutas Internet esperan disponibilidad de red antes de pedir
+credenciales TURN o construir otro transporte; LAN no depende de ese indicador.
+La ventana sigue siendo 5min y el máximo 5 intentos. Las esperas mantienen
+comprobaciones periódicas de trust y se despiertan por cancelación/olvido.
+
+Desktop deja de enviar SessionClose ProtocolError por un fallo transitorio de
+carrier o heartbeat: libera el transporte y conserva trust. Errores de protocolo,
+autenticación y límites siguen deteniendo la recuperación correspondiente.
+El evento de red no concede confianza ni sustituye la verificación Noise/Hello.
+
+Los valores son una política del laboratorio, no un SLA de conectividad. Una
+llamada de envío, la negociación ICE, el relay o la planificación del sistema
+pueden añadir demora. El consumo de batería y la ejecución Android en segundo
+plano requieren una evaluación aparte.
+
+
+El monitor Android observa también redes INTERNET + NOT_VPN para detectar cambios
+de underlay cuando el default de una VPN no cambia. Esto no modifica rutas ni
+prueba conectividad efectiva del relay. Ante fallo del observer adicional queda
+el fallback default. [Medición y límites](fast-recovery-evidence-2026-10-20.md).

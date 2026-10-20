@@ -69,6 +69,7 @@ class DebugConnectionOwner private constructor(context: Context) : AutoCloseable
     fun observeDevices(observer: (DeviceSnapshot?) -> Unit): DeviceSubscription =
         controller.observeDevices(observer)
     fun sessionHandle(): SessionHandle? = controller.sessionHandle()
+    fun connectionInfo(deviceId: DeviceId) = controller.connectionInfo(deviceId)
 
     /** Explicitly shuts down the process-owned connection; detaching a UI does not call this. */
     fun shutdown() {

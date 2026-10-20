@@ -73,3 +73,13 @@ subdominio signal.kryptopass.org en proyecto separado. Mantener LAN, Noise/SAS,
 pinning de identidades y limpieza existentes. STUN/TURN configurables; no
 transferencia GPG ni sincronización. No atribuir seguridad de producción a
 compilación o pruebas funcionales. Ver docs/internet-transport-v1.md.
+
+
+Petición vigente posterior (2026-10-19): implementar respaldo TURN real mediante
+Cloudflare Realtime y un emisor HTTPS independiente en el proyecto relay.
+Credenciales temporales por petición firmada con identidad existente; token del
+proveedor solo en configuración privada del servidor. La lista de uso TURN es
+independiente del trust P2P y se provisiona por el operador, sin alta pública.
+No regenerar identidades para habilitar TURN. El modo relay-only es una prueba
+explícita y no admite fallback directo. Ver docs/turn-credentials-v1.md.
+Pruebas funcionales autorizadas; revisión independiente sigue pausada.

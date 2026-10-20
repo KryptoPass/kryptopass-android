@@ -3,6 +3,14 @@ package org.kryptopass.android.pairing
 import org.webrtc.PeerConnection
 import java.net.URI
 
+/** Safe-to-log/test ICE metadata. It deliberately contains no address, URL or credential. */
+internal data class DebugInternetIceMetadata(
+    val brokerConfigured: Boolean,
+    val brokerAvailable: Boolean,
+    val relayOnly: Boolean,
+    val turnServerCount: Int,
+)
+
 /** Local-only ICE configuration. TURN credentials are kept in memory and never enter a QR or preference. */
 internal object DebugInternetTransportConfig {
     const val DEFAULT_STUN_URL = "stun:stun.cloudflare.com:3478"
@@ -49,10 +57,18 @@ internal object DebugInternetTransportConfig {
         turnCredentials = null
     }
 
-    fun iceServers(): List<PeerConnection.IceServer> = synchronized(lock) {
-        buildList {
+    /** A product bundle, when present, overrides the legacy per-process manual test setting. */
+    fun iceServers(productBundle: DebugInternetIceBundle? = null): List<PeerConnection.IceServer> {
+        val configured: List<TurnCredentialSnapshot> = if (productBundle == null) {
+            synchronized(lock) { turnCredentials?.let { listOf(it.toSnapshot()) } ?: emptyList() }
+        } else {
+            productBundle.servers.map { server ->
+                TurnCredentialSnapshot(server.urls, server.username, server.credential)
+            }
+        }
+        return buildList {
             add(PeerConnection.IceServer.builder(DEFAULT_STUN_URL).createIceServer())
-            turnCredentials?.let { credentials ->
+            configured.forEach { credentials ->
                 credentials.urls.forEach { url ->
                     add(
                         PeerConnection.IceServer.builder(url)
@@ -63,6 +79,10 @@ internal object DebugInternetTransportConfig {
                 }
             }
         }
+    }
+
+    internal fun manualTurnServerCount(): Int = synchronized(lock) {
+        turnCredentials?.urls?.size ?: 0
     }
 
     private fun isTurnUrl(value: String): Boolean {
@@ -103,8 +123,16 @@ internal object DebugInternetTransportConfig {
         val username: String,
         val password: String,
     ) {
+        fun toSnapshot() = TurnCredentialSnapshot(urls.toList(), username, password)
+
         override fun toString(): String = "TurnCredentials([redacted])"
     }
+
+    private class TurnCredentialSnapshot(
+        val urls: List<String>,
+        val username: String,
+        val password: String,
+    )
 
     private const val MAX_TURN_URLS = 4
     private const val MAX_TURN_URL_CHARS = 512
