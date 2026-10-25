@@ -296,6 +296,8 @@ class DebugPairingController(
     private val manualReconnectTimeouts = LinkedHashMap<String, Runnable>()
     private val blockedDurablePeerIds = LinkedHashSet<String>()
     private val syncLedgerBindings = ConcurrentHashMap<DeviceId, DebugSyncLedgerBinding>()
+    /** Vault ID a trusted Desktop announced that differs from the binding; applied only after a tap. */
+    private val vaultChangeOffers = ConcurrentHashMap<DeviceId, ByteString>()
     private val syncProgressByPeer = ConcurrentHashMap<DeviceId, SyncSession.Progress>()
     private val autoTriedEndpointKeys = LinkedHashSet<String>()
     private var durableAttempt: DurableRecoveryAttempt? = null
@@ -1555,9 +1557,28 @@ class DebugPairingController(
         else mainHandler.post { reconnectDevice(deviceId) }
     }
 
+    /**
+     * The user accepted Desktop's new vault link: the binding returns to pending (the old ledger
+     * file stays on disk) and the next session adopts the ID Desktop announces.
+     */
+    fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit) = vaultSyncTask(callback) {
+        check(vaultChangeOffers.containsKey(deviceId)) { "vault_sync_no_change_offered" }
+        vaultSync.resetToPending(deviceId)
+        val runtime = synchronized(operationLock) {
+            syncLedgerBindings.remove(deviceId)
+            syncProgressByPeer.remove(deviceId)
+            vaultChangeOffers.remove(deviceId)
+            activeSession?.takeIf { it.deviceId == deviceId }
+        }
+        if (runtime != null) runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
+        else mainHandler.post { reconnectDevice(deviceId) }
+        true
+    }
+
     /** Stops syncing with [deviceId]; the vault and its ledger stay on the phone. */
     fun disableVaultSync(deviceId: DeviceId, callback: (Boolean?) -> Unit) = vaultSyncTask(callback) {
         vaultSync.disable(deviceId)
+        vaultChangeOffers.remove(deviceId)
         val runtime = synchronized(operationLock) {
             syncLedgerBindings.remove(deviceId)
             syncProgressByPeer.remove(deviceId)
@@ -1577,6 +1598,7 @@ class DebugPairingController(
         if (state == org.kryptopass.android.sync.DebugVaultSync.State.NONE) return "Desactivado"
         // Without a private key Sync stays off; it resumes by itself once a key is added.
         if (heldFingerprintStrings().isEmpty()) return org.kryptopass.android.ui.VaultSyncPhases.PAUSED_NO_KEYS
+        if (vaultChangeOffers.containsKey(deviceId)) return org.kryptopass.android.ui.VaultSyncPhases.PEER_CHANGED
         if (state == org.kryptopass.android.sync.DebugVaultSync.State.PENDING) return org.kryptopass.android.ui.VaultSyncPhases.WAITING_DESKTOP
         return when (syncProgressByPeer[deviceId]?.state) {
             SyncSession.State.COMPLETE -> "Sincronizada"
@@ -1595,18 +1617,40 @@ class DebugPairingController(
         }
         worker.execute {
             val result = runCatching {
-                check(synchronized(operationLock) { !closed.get() && operation?.maintenance != true }) {
-                    "vault_sync_unavailable"
-                }
+                check(synchronized(operationLock) {
+                    healStaleMaintenanceLocked()
+                    !closed.get() && operation?.maintenance != true
+                }) { "vault_sync_unavailable" }
                 action()
             }
             result.exceptionOrNull()?.let { failure ->
                 val code = (failure as? org.kryptopass.sync.SyncException)?.code?.name
-                    ?: failure.javaClass.simpleName
-                android.util.Log.w("KryptoPassSync", "Vault sync action failed error=$code")
+                    ?: (failure.javaClass.simpleName + (failure.message?.let { ":" + it.take(80) } ?: ""))
+                // The same failure repeats on every poll; log each distinct one once.
+                if (code != lastVaultSyncFailure) {
+                    lastVaultSyncFailure = code
+                    android.util.Log.w("KryptoPassSync", "Vault sync action failed error=$code")
+                }
             }
+            if (result.isSuccess) lastVaultSyncFailure = null
             mainHandler.post { if (!closed.get()) callback(result.getOrNull()) }
         }
+    }
+
+    @Volatile private var lastVaultSyncFailure: String? = null
+
+    /**
+     * A maintenance operation is bounded (its worker waits at most 8 s for the session) and always
+     * cleared in a finally block. If one is somehow still set long after, drop it so the vault
+     * sync actions do not stay unavailable forever.
+     */
+    private fun healStaleMaintenanceLocked() {
+        val stale = operation?.takeIf {
+            it.maintenance && System.nanoTime() - it.startedNanos > STALE_MAINTENANCE_NANOS
+        } ?: return
+        android.util.Log.w("KryptoPassSync", "Stale maintenance operation cleared")
+        stale.finished.set(true)
+        operation = null
     }
 
     /** Explicit fixture-only actions. Normal vaults and private-key storage are never accessed. */
@@ -3310,7 +3354,13 @@ class DebugPairingController(
                     nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
                     if (connected) sendVaultKeysIfChanged()
                     // Gaining or losing the last key changes whether Sync may run: renegotiate.
-                    if (connected && syncWanted && heldFingerprintStrings().isNotEmpty() != keysHeldAtStart) {
+                    // Never while a key import/transfer, a removal or another operation is running: it
+                    // must finish its challenge and receipt first; the next check then renegotiates.
+                    val keyWorkRunning = keyTransfer?.inProgress == true || keySender.active ||
+                        synchronized(operationLock) { operation != null }
+                    if (connected && syncWanted && !keyWorkRunning &&
+                        heldFingerprintStrings().isNotEmpty() != keysHeldAtStart
+                    ) {
                         android.util.Log.i("KryptoPassSync", "Key availability changed; renegotiating session")
                         return Termination(
                             DeviceConnectionStatus.DISCONNECTED,
@@ -3666,6 +3716,22 @@ class DebugPairingController(
                             adoptionPending = false
                             val hello = decoded.payload as? SyncHello ?: return protocolFailure()
                             startAdoptedEngine(hello)?.let { return it }
+                            continue
+                        }
+                        // The trusted Desktop re-created its binding: surface it, never adopt silently.
+                        val changedHello = decoded.payload as? SyncHello
+                        val currentVault = syncBinding?.takeIf { it.realVault }?.ledger?.vaultId
+                        if (changedHello != null && currentVault != null && syncSession != null &&
+                            changedHello.vault_id != currentVault && changedHello.vault_id.size == 16 &&
+                            changedHello.vault_id.toByteArray().any { it != 0.toByte() } &&
+                            changedHello.device_id == ByteString.of(*expectedPeer.deviceId())
+                        ) {
+                            if (vaultChangeOffers.put(peerId, changedHello.vault_id) != changedHello.vault_id) {
+                                android.util.Log.i("KryptoPassSync", "peer announced another vault id")
+                            }
+                            syncSuspended = true
+                            continuousSyncRoundsAvailable = false
+                            org.kryptopass.android.sync.SyncActivity.syncStopped()
                             continue
                         }
                         // Paused without keys: a late peer message is ignored, never answered.
@@ -4263,6 +4329,7 @@ class DebugPairingController(
     private data class Operation(
         val profileLoad: Boolean = false,
         @Volatile var maintenance: Boolean = false,
+        val startedNanos: Long = System.nanoTime(),
         val finished: AtomicBoolean = AtomicBoolean(false),
         val cancellation: PairingLabCancellation = PairingLabCancellation(),
         var terminalStatus: PairingLabUiStatus? = null,
@@ -4390,6 +4457,7 @@ class DebugPairingController(
         private const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
         private const val VAULT_KEYS_VERSION = 1
         private const val MAX_VAULT_KEYS = 8
+        private val STALE_MAINTENANCE_NANOS = TimeUnit.SECONDS.toNanos(30)
         private const val RECEIVE_POLL_NANOS = 250_000_000L
         private const val SYNC_OUTBOUND_POLL_NANOS = 1_000_000L
         private const val MAX_RECEIVE_TIMEOUT_MILLIS = 250L

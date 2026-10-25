@@ -21,6 +21,9 @@ class DebugVaultSyncBridge(context: Context) : VaultSyncBridge {
     override fun disable(deviceId: DeviceId, callback: (Boolean?) -> Unit) =
         owner.disableVaultSync(deviceId, callback)
 
+    override fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit) =
+        owner.acceptVaultChange(deviceId, callback)
+
     override fun repository(fingerprint: String, callback: (SyncedVaultRepository?) -> Unit) =
         owner.vaultSyncRepository(fingerprint, callback)
 }

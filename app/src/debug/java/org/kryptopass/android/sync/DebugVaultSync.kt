@@ -86,6 +86,16 @@ class DebugVaultSync(
     }
 
     /**
+     * Moves an enabled peer back to PENDING after the user accepted a new vault link from Desktop.
+     * The old ledger file is not touched; only the marker changes, atomically.
+     */
+    @Synchronized
+    fun resetToPending(peer: DeviceId) = withIdentity(peer) { identity ->
+        checkNotNull(readMarker(identity, peer)) { "vault_sync_not_enabled" }
+        writeMarker(marker(peer, createDirectory = true), markerBytes(identity, peer, "pending", "-"))
+    }
+
+    /**
      * Adopts [vaultId], announced by the authenticated Desktop, while [peer] is PENDING. The ID is
      * persisted first and the ledger created or opened afterwards, so a crash in between is
      * repaired by the next open. Anything but PENDING is refused: an adopted ID never changes.

@@ -46,9 +46,12 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     LaunchedEffect(vaultSync, vault.ready, vault.key?.fingerprint) {
         val fingerprint = vault.key?.fingerprint
         if (vaultSync == null || !vault.ready || fingerprint == null) return@LaunchedEffect
+        var unavailable = 0
         while (true) {
             if (!vaultController.state.value.busy) {
                 vaultSync.repository(fingerprint) { repository ->
+                    // Null means no ledger yet or the backend is unavailable: back off.
+                    unavailable = if (repository == null) minOf(unavailable + 1, 4) else 0
                     if (repository != null && !vaultController.state.value.busy &&
                         repository.localVaultId != vaultController.syncedVaultId()
                     ) {
@@ -56,7 +59,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     }
                 }
             }
-            delay(if (vaultController.hasSyncedRepository()) 15_000 else 3_000)
+            delay(if (vaultController.hasSyncedRepository()) 15_000L else 3_000L shl unavailable)
         }
     }
     // Show revisions that arrive from Desktop while the vault is open.

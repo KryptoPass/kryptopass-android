@@ -67,3 +67,17 @@ Diseño completo en `entry-icons-sync-design.md` (fases 1–4 implementadas).
 Solo con ambas apps abiertas y conectadas (sin WorkManager). Android edita
 login y nota; el resto de tipos llegan en solo lectura. Solo builds debug: el
 stack P2P vive en `app/src/debug`.
+
+## Desktop cambia su vínculo de Sync
+
+Si Desktop vuelve a crear su vínculo (por ejemplo tras apagar y encender Sync
+allí), anuncia otro `vault_id`. El teléfono ya no falla en silencio: Sync queda
+suspendido en esa sesión, el estado dice «Desktop cambió su vínculo de Sync» y
+un botón «Aceptar y sincronizar» deja el vínculo en espera de adopción, sin
+tocar el ledger anterior, y adopta el identificador nuevo al reconectar. Nunca
+se adopta sin esa pulsación. La oferta vive solo en memoria y reaparece con el
+siguiente hello de Desktop.
+
+Mientras una importación o un envío de claves está en curso no se reinicia la
+sesión por un cambio en las claves guardadas; se hace al terminar. Una operación
+de mantenimiento que quedara colgada se limpia sola pasados 30 s.

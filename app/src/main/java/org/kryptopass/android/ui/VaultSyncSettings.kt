@@ -79,6 +79,20 @@ internal fun VaultSyncSettings(
                     val phase = status?.phase.orEmpty()
                     when {
                         working -> DeviceStateHeader("Aplicando cambio", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
+                        phase == VaultSyncPhases.PEER_CHANGED -> {
+                            DeviceStateHeader(VaultSyncPhases.PEER_CHANGED, Icons.Outlined.SyncProblem, DeviceTone.ACCENT,
+                                "Tu bóveda anterior se conserva en este teléfono.")
+                            DeviceActionButton("Aceptar y sincronizar", Icons.Outlined.Sync, enabled = !working,
+                                primary = true, onClick = {
+                                    working = true
+                                    error = null
+                                    bridge.acceptVaultChange(deviceId) { done ->
+                                        working = false
+                                        if (done == null) error = "No se pudo aceptar. Inténtalo de nuevo."
+                                        refreshTick++
+                                    }
+                                })
+                        }
                         phase == VaultSyncPhases.WAITING_DESKTOP -> DeviceStateHeader(VaultSyncPhases.WAITING_DESKTOP,
                             Icons.Outlined.CloudSync, DeviceTone.NEUTRAL, busy = true)
                         !connected -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
@@ -105,7 +119,7 @@ internal fun VaultSyncSettings(
                         }
                     })
                     if (connected && phase != "Sincronizada" && phase != "Sincronizando…" &&
-                        phase != VaultSyncPhases.WAITING_DESKTOP) {
+                        phase != VaultSyncPhases.WAITING_DESKTOP && phase != VaultSyncPhases.PEER_CHANGED) {
                         DeviceActionButton("Reintentar sincronización", Icons.Outlined.Refresh, enabled = !working,
                             tone = DeviceTone.ACCENT, onClick = {
                                 bridge.activate(deviceId, status?.enabledFingerprint ?: fingerprint)

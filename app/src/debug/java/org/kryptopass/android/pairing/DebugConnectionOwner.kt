@@ -112,6 +112,8 @@ class DebugConnectionOwner private constructor(context: Context) : AutoCloseable
     fun activateVaultSync(deviceId: DeviceId, fingerprint: String) = controller.activateVaultSync(deviceId, fingerprint)
     fun disableVaultSync(deviceId: DeviceId, callback: (Boolean?) -> Unit) =
         controller.disableVaultSync(deviceId, callback)
+    fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit) =
+        controller.acceptVaultChange(deviceId, callback)
     fun vaultSyncRepository(
         fingerprint: String,
         callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,

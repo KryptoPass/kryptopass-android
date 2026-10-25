@@ -536,6 +536,16 @@ internal class DebugSyntheticKeyTransfer(
 
     fun currentSnapshot(): SyntheticKeyTransferSnapshot? = synchronized(lock) { state }
 
+    /** True from the offer until the receipt or a terminal outcome; the session must stay open. */
+    val inProgress: Boolean get() = synchronized(lock) {
+        state?.phase in setOf(
+            SyntheticKeyTransferPhase.OFFERED,
+            SyntheticKeyTransferPhase.RECEIVING,
+            SyntheticKeyTransferPhase.IMPORT_READY,
+            SyntheticKeyTransferPhase.IMPORTING,
+        )
+    }
+
     override fun close() {
         synchronized(lock) {
             if (closed) return

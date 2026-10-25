@@ -20,6 +20,7 @@ class PreparedVaultSync(val repository: SyncedVaultRepository?)
 /** Phase texts shared by the backend and the screens. */
 object VaultSyncPhases {
     const val WAITING_DESKTOP = "Esperando a Desktop…"
+    const val PEER_CHANGED = "Desktop cambió su vínculo de Sync"
     const val PAUSED_NO_KEYS = "En pausa: este teléfono no tiene claves"
 }
 
@@ -37,6 +38,9 @@ interface VaultSyncBridge {
     fun activate(deviceId: DeviceId, fingerprint: String)
 
     fun disable(deviceId: DeviceId, callback: (Boolean?) -> Unit)
+
+    /** Accepts the new vault link Desktop announced; the next session adopts it. */
+    fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit)
 
     /** The adapter to bind when some trusted Desktop syncs [fingerprint], or null. */
     fun repository(fingerprint: String, callback: (SyncedVaultRepository?) -> Unit)
