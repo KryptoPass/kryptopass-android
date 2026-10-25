@@ -279,7 +279,7 @@ fun KryptoFilterChip(
         shape = RoundedCornerShape(8.dp),
         color = if (selected) extended.chipSelectedBackground else Color.Transparent,
         border = if (selected) null else BorderStroke(1.dp, extended.cardBorder),
-        modifier = modifier.heightIn(min = 48.dp).semantics { this.selected = selected },
+        modifier = modifier.heightIn(min = 40.dp).semantics { this.selected = selected },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),
