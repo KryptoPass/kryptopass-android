@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +64,20 @@ private val LocalVaultEntry.subtitle: String
         else -> "Personalizado"
     }
 
+/** Vault-list state that outlives a trip to the detail screen, including the scroll position. */
+@Stable
+class RealVaultListState {
+    val scroll = LazyListState()
+    val search = mutableStateOf("")
+    val sortByName = mutableStateOf(false)
+    val mode = mutableStateOf("all")
+    val kind = mutableStateOf<EntryKind?>(null)
+    val folderFilter = mutableStateOf<List<String>?>(null)
+}
+
+@Composable
+fun rememberRealVaultListState(): RealVaultListState = remember { RealVaultListState() }
+
 /** Searchable list of the unlocked vault, styled like the original vault screen. */
 @Composable
 fun RealVaultList(
@@ -73,13 +88,14 @@ fun RealVaultList(
     onOpen: (LocalVaultEntry) -> Unit,
     onLock: () -> Unit = {},
     iconImages: Map<String, android.graphics.Bitmap> = emptyMap(),
+    listState: RealVaultListState = rememberRealVaultListState(),
 ) {
     val extended = LocalKryptoColors.current
-    var search by remember { mutableStateOf("") }
-    var sortByName by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf("all") }
-    var kind by remember { mutableStateOf<EntryKind?>(null) }
-    var folderFilter by remember { mutableStateOf<List<String>?>(null) }
+    var search by listState.search
+    var sortByName by listState.sortByName
+    var mode by listState.mode
+    var kind by listState.kind
+    var folderFilter by listState.folderFilter
 
     // Sync tombstones are history, not items: Desktop does not list them either.
     val live = remember(entries) { entries.filter { !it.isTombstone } }
@@ -127,6 +143,7 @@ fun RealVaultList(
 
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = listState.scroll,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

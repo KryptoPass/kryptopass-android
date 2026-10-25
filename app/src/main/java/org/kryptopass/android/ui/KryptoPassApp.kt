@@ -48,6 +48,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         }
     }
     val vault by vaultController.state.collectAsState()
+    val vaultListState = rememberRealVaultListState()
     val unlockGate = rememberUnlockGate(vaultController)
     val syncState by org.kryptopass.android.sync.SyncActivity.state.collectAsState()
     // Reopen the local ledger after a restart, even when network sync is switched off.
@@ -386,19 +387,22 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             openDetail = { actions.open(UiRoute(Page.ENTRY_DETAIL, it)) },
                             openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
                             openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
-                            openDevices = { actions.open(UiRoute(Page.DEVICES)) })
+                            openDevices = { actions.open(UiRoute(Page.DEVICES)) },
+                            vaultListState = vaultListState)
                         Page.TYPE_PICKER, Page.ENTRY_DETAIL, Page.VERSION_DETAIL, Page.ENTRY_EDITOR -> LocalVaultScreen(vaultController,
                             detailEntryId = route.reference.takeIf { route.page == Page.ENTRY_DETAIL },
                             openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
                             openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
-                            openDevices = { actions.open(UiRoute(Page.DEVICES)) })
+                            openDevices = { actions.open(UiRoute(Page.DEVICES)) },
+                            vaultListState = vaultListState)
                         Page.FOLDERS, Page.FOLDER_EDITOR, Page.MOVE_ENTRY, Page.MOVE_FOLDER, Page.APPEARANCE, Page.RECIPIENTS -> OrganizationScreen(route, state, actions)
                         Page.HISTORY, Page.ACTIVITY, Page.QR -> EntryExtrasScreen(route, actions)
                         Page.KEY_LIST, Page.KEY_DETAIL, Page.KEY_OPERATION -> {
                             val realKey = vault.key
                             if (realKey == null) LocalVaultScreen(vaultController, keyOnly = true, notify = actions.notify,
                                 openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
-                                openDevices = { actions.open(UiRoute(Page.DEVICES)) })
+                                openDevices = { actions.open(UiRoute(Page.DEVICES)) },
+                                vaultListState = vaultListState)
                             else {
                                 when (route.page) {
                                     Page.KEY_LIST -> HeldKeysScreen(
@@ -411,7 +415,8 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                                 }
                             }
                         }
-                        Page.KEY_IMPORT -> LocalVaultScreen(vaultController, keyOnly = true, manualImport = true)
+                        Page.KEY_IMPORT -> LocalVaultScreen(vaultController, keyOnly = true, manualImport = true,
+                            vaultListState = vaultListState)
                         Page.SYNC_PROGRESS -> SyncProgressScreen()
                         Page.SYNTHETIC_KEY_IMPORT -> SyntheticKeyImportScreen(
                             transferId = route.reference,

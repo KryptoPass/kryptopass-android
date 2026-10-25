@@ -86,6 +86,7 @@ fun LocalVaultScreen(
     notify: (String) -> Unit = {},
     detailEntryId: String? = null,
     openDetail: (String) -> Unit = {},
+    vaultListState: RealVaultListState,
 ) {
     val snapshot by controller.state.collectAsState()
     val context = LocalContext.current
@@ -138,6 +139,7 @@ fun LocalVaultScreen(
             snapshot.entries, snapshot.unsupportedEntryCount, snapshot.busy, snapshot.error,
             onOpen = { openDetail(it.id) },
             iconImages = snapshot.iconImages,
+            listState = vaultListState,
         )
     } else if (keyOnly && !manualImport && snapshot.key != null) {
         RealKeyList(snapshot.key!!, notify = notify, openDevices = openDevices)
