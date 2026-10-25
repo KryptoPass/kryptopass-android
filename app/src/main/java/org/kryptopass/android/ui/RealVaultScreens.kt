@@ -298,7 +298,6 @@ fun RealVaultList(
         }
         items(shown, key = { it.id }) { entry ->
             KryptoCard(onClick = { onOpen(entry) }) {
-                // While searching, the original shows the item's folder path.
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -308,7 +307,7 @@ fun RealVaultList(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = extended.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (term.isNotEmpty()) entry.folder.joinToString(" / ").ifEmpty { "Raíz" } else entry.subtitle,
+                            entry.subtitle,
                             fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (entry.hasConflict) Icon(Icons.Outlined.Warning, "Conflicto", tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
