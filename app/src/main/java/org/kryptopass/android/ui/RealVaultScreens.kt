@@ -370,6 +370,12 @@ fun RealEntryDetail(
                 )
             }
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusChip(
+                text = entry.folder.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
+                icon = Icons.Outlined.Folder,
+            )
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
             entry.hasConflict -> InfoCard("Este elemento se editó a la vez en dos dispositivos. Se conservan ambas versiones; resuélvelo en Desktop.", warning = true)
@@ -382,8 +388,8 @@ fun RealEntryDetail(
         if (entry.kind == LocalEntryKind.LOGIN) {
             SecretValueCard("Usuario", entry.username, notify = notify)
             SecretValueCard("Contraseña", entry.password, secret = true, notify = notify)
-            entry.urls.forEach { SecretValueCard("Sitio web", it, notify = notify) }
             (entry.content as? EntryContent.Login)?.totp?.let { TotpCodeCard(it, notify) }
+            entry.urls.forEach { SecretValueCard("Sitio web", it, notify = notify) }
         } else if (entry.kind == LocalEntryKind.NOTE) {
             SectionTitle("Contenido")
             KryptoCard {

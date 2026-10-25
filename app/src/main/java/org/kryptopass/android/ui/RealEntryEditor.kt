@@ -164,6 +164,15 @@ internal fun RealEntryEditor(
                                 Spacer(Modifier.width(8.dp))
                                 Text("Generar contraseña")
                             }
+                            SectionTitle("Código de un solo uso (TOTP)")
+                            FormField(
+                                PreviewField(R.string.title, secret = true, customLabel = "Secreto o enlace otpauth://"),
+                                draft.totpInput, { draft = draft.copy(totpInput = it) },
+                                enabled = !busy, error = check.errors["totp"],
+                            )
+                            if (draft.totpInput.isNotEmpty()) TextButton(enabled = !busy, onClick = { draft = draft.copy(totpInput = "") }) {
+                                Text("Quitar TOTP")
+                            }
                             SectionTitle("Sitios web")
                             draft.urls.forEachIndexed { index, url ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -178,15 +187,6 @@ internal fun RealEntryEditor(
                             check.errors["urls"]?.let { ErrorText(it) }
                             TextButton(enabled = !busy && draft.urls.size < EntryDraft.MAX_URLS, onClick = { draft = draft.copy(urls = draft.urls + "") }) {
                                 Icon(Icons.Outlined.Add, null); Text("Agregar sitio web")
-                            }
-                            SectionTitle("Código de un solo uso (TOTP)")
-                            FormField(
-                                PreviewField(R.string.title, secret = true, customLabel = "Secreto o enlace otpauth://"),
-                                draft.totpInput, { draft = draft.copy(totpInput = it) },
-                                enabled = !busy, error = check.errors["totp"],
-                            )
-                            if (draft.totpInput.isNotEmpty()) TextButton(enabled = !busy, onClick = { draft = draft.copy(totpInput = "") }) {
-                                Text("Quitar TOTP")
                             }
                         } else {
                             MarkdownEditor("Contenido", draft.body, enabled = !busy) { draft = draft.copy(body = it) }
