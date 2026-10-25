@@ -15,7 +15,8 @@ enum class LocalEntryKind { LOGIN, NOTE, CUSTOM, CARD, TOTP, IDENTITY, WIFI, LIC
 
 /**
  * Icon reference carried inside the encrypted object. `null` on an entry means automatic:
- * each app derives it from the content and Android never fetches favicons by default.
+ * each app derives it from the content. The phone downloads site logos itself (setting "Mostrar logos de
+ * los sitios", on by default) and never sends them through Sync.
  */
 sealed interface VaultIcon {
     /** Built-in icon chosen by its freedesktop theme name, as Desktop stores it. */

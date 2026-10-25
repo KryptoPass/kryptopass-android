@@ -72,15 +72,28 @@ fun themeIconFor(name: String): ImageVector? = themeIconsByName[name.removeSuffi
 fun themeNameForPicker(name: String): String = if (name == "network-server") name else "$name-symbolic"
 
 /**
- * Badge appearance of a real entry from its synced icon. Images come from the in-memory cache;
- * automatic icons never trigger a network request.
+ * Badge appearance of a real entry from its synced icon. Images come from the in-memory cache.
+ * Automatic icons show the site's logo when the phone has downloaded it (setting on), and start the
+ * download lazily; nothing about favicons travels through Sync.
  */
+@androidx.compose.runtime.Composable
 fun LocalVaultEntry.badgeAppearance(images: Map<String, Bitmap>): EntryAppearance =
     when (val current = icon) {
         is VaultIcon.Theme -> EntryAppearance(themeIcon = themeIconFor(current.name))
         is VaultIcon.Image -> EntryAppearance(picture = images[current.sha256]?.asImageBitmap())
-        null, is VaultIcon.Favicon -> EntryAppearance(
-            themeIcon = VaultIconAssets.automaticThemeName(this)?.let(::themeIconFor),
-        )
+        null, is VaultIcon.Favicon -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val host = if (kind == org.kryptopass.android.vault.LocalEntryKind.LOGIN) {
+                org.kryptopass.android.vault.FaviconRules.hostForUrl(urls.firstOrNull())
+            } else null
+            androidx.compose.runtime.LaunchedEffect(host, org.kryptopass.android.vault.FaviconPreferences.isEnabled(context)) {
+                if (host != null) org.kryptopass.android.vault.Favicons.request(context, host)
+            }
+            val logo = host?.let { org.kryptopass.android.vault.Favicons.cached(context, it) }
+            val picture = androidx.compose.runtime.remember(logo) { logo?.asImageBitmap() }
+            if (picture != null) EntryAppearance(picture = picture) else EntryAppearance(
+                themeIcon = VaultIconAssets.automaticThemeName(this)?.let(::themeIconFor),
+            )
+        }
         VaultIcon.Unsupported -> EntryAppearance()
     }

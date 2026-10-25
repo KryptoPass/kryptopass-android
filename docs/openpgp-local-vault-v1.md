@@ -288,3 +288,9 @@ la seguridad de toda la composición.
   ≤512 bytes; usuario ≤16 KiB, contraseña ≤64 KiB, notas y texto de nota ≤256 KiB, ≤100 sitios de ≤8 KiB (las
   filas vacías se descartan), contenido ≤1 MiB; TOTP con Base32 canónico, 6/8 dígitos, periodo > 0, etiquetas
   y extensiones con los mismos límites. La prueba `EntryDraftTest` compara la forma con los vectores.
+
+## Logos de los sitios (2026-10-25)
+
+- El teléfono descarga el favicon del primer sitio de cada acceso (ajuste «Mostrar logos de los sitios», activado
+  por defecto) y lo muestra como icono automático; los iconos elegidos por el usuario no cambian. Nada de esto viaja
+  por Sync. Detalle en `docs/entry-icons-sync-design.md` §5.

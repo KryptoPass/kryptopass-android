@@ -79,7 +79,7 @@ Alcance: Desktop (Rust + Qt/QML) y Android (Kotlin + Compose) sobre el ledger fi
    - Los *bytes* van en **revisiones de recurso separadas** del ledger (`org.kryptopass.vault-asset.v1`), cifradas a la misma clave primaria e inmutables. No se meten en línea porque cada edición del registro volvería a subir hasta 683 KiB en base64 y agotaría el ledger de 64 MiB.
 3. **Deduplicación.** El `record_id` del recurso se deriva del hash, así que la misma imagen tiene el mismo id en todos los dispositivos.
 4. **Producción frente a consumo.** Solo el productor decodifica formatos arbitrarios y recodifica. En el cable solo hay PNG normalizado, que el receptor valida de forma estricta y **nunca recodifica**, porque recodificar cambiaría el hash.
-5. **Privacidad de los favicons.** El teléfono no hace peticiones de red por favicons salvo con opción explícita, que está desactivada por defecto. El sustituto es el icono del tipo o un monograma. Desktop no cambia en este diseño, pero ver §8.
+5. **Favicons.** El teléfono los descarga por sí mismo (ajuste activado por defecto, desactivable); ver §5. Sin logo se muestra el icono del tipo. Desktop no cambia en este diseño, pero ver §8.
 6. **Cualquier lado puede ser la fuente de verdad.** El icono es parte del objeto, igual que el título. Lo manda quien edita el registro, con las reglas de conflicto que ya existen.
 
 ## 3. Formato en el cable
@@ -198,13 +198,12 @@ Es un registro propio del ledger, cifrado OpenPGP a la clave primaria y escrito 
 
 ## 5. Resolución de favicons sin filtrar datos de navegación
 
-- **Android:**
-  - El host se calcula en local con una versión Kotlin de `favicon_for_url` y `valid_favicon_host` (`entry_icon.rs:122-157`), que incluye el caso de IP literal → `network-server`.
-  - Por defecto **no hay peticiones de red**: se muestra el icono del tipo o un monograma del título.
-  - Hay una opción "Descargar favicons de los sitios", desactivada por defecto, con un texto que explica que el sitio y la red verán qué dominios hay en la bóveda.
-    - Si se activa, se aplican las mismas restricciones que en Desktop: solo https, sin puerto, sin cookies, 1 MiB y 5 s como máximo, sin SVG, normalización y validación estricta.
-    - Las peticiones salen por la ruta de red por defecto del sistema, según `docs/network-privacy-policy-v1.md`, y nunca por el canal de sincronización.
-    - La caché vive en memoria o dentro del almacenamiento cifrado de la app, nunca en un archivo cuyo nombre se derive del host.
+- **Android (decisión del usuario, 2026-10-25; sustituye el diseño anterior):** el teléfono descarga los favicons por sí mismo, como Desktop, y **nada viaja por Sync ni por el ledger**.
+  - El host se calcula en local con la versión Kotlin de `favicon_for_url` y `valid_favicon_host` (`vault/Favicons.kt`, `FaviconRules`); una IP literal conserva el glifo `network-server` y no genera peticiones.
+  - Ajuste «Mostrar logos de los sitios» (activado por defecto; apagarlo detiene las descargas y oculta los logos) y acción «Borrar logos descargados».
+  - Misma estrategia que Desktop: `https://<host>/favicon.ico` (1 MiB) y, si falla, `https://<host>/` (256 KiB) con `<link rel=icon|apple-touch-icon>`; solo https, sin SVG, sin cookies, 5 s, máximo 3 redirecciones https. Se reduce a 64 px.
+  - Caché en memoria (LRU) y en `noBackupFilesDir/favicons/<sha256(host)>.png`; reintento tras 60 s con espera creciente hasta 4 h; máximo 4 descargas a la vez, sin duplicar hosts.
+  - Con «Exigir VPN» activo y sin poder verificarla no se descarga.
 - **Fase 5 (opcional): instantánea desde Desktop.**
   - Al escribir un objeto que ya se iba a escribir por otro motivo, Desktop puede adjuntar `{"kind":"favicon","host":...,"sha256":...}` con el favicon que ya descargó, subido como recurso.
   - Así el teléfono ve el favicon sin hacer peticiones de red. No se generan revisiones solo para refrescar instantáneas, para evitar movimiento inútil en el ledger.

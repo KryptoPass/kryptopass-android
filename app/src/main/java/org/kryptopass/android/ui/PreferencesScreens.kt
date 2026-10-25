@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import org.kryptopass.android.vault.FaviconPreferences
+import org.kryptopass.android.vault.Favicons
 
 @Composable
 fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
@@ -93,6 +95,13 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                             style = MaterialTheme.typography.bodySmall,
                             color = extended.textSecondary,
                         )
+                        ToggleRow(
+                            title = "Mostrar logos de los sitios",
+                            subtitle = "Descarga el icono de cada sitio web desde el propio sitio para mostrarlo en tu lista.",
+                            checked = FaviconPreferences.isEnabled(androidContext),
+                            onChecked = { FaviconPreferences.setEnabled(androidContext, it) },
+                        )
+                        TextButton(onClick = { Favicons.clear(androidContext) }) { Text("Borrar logos descargados") }
                     }
                 }
 

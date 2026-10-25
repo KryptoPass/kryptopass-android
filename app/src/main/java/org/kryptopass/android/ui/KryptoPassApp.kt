@@ -39,6 +39,14 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val vaultController = remember { LocalVaultController(context.applicationContext) }
     val deviceBackend = remember { DeviceBackendBridgeProvider.get(context.applicationContext) }
     val vaultSync = remember { VaultSyncBridgeProvider.get(context.applicationContext) }
+    // Logo downloads obey the same local network policy: with "Exigir VPN" they need a verified VPN.
+    LaunchedEffect(deviceBackend) {
+        org.kryptopass.android.vault.Favicons.networkAllowed = {
+            val privacy = deviceBackend?.networkPrivacyState()
+            privacy == null || privacy.settings.mode != DeviceNetworkPrivacyMode.REQUIRE_VPN ||
+                (privacy.vpnDetected && privacy.blockReason == DeviceNetworkBlockReason.NONE)
+        }
+    }
     val vault by vaultController.state.collectAsState()
     val unlockGate = rememberUnlockGate(vaultController)
     val syncState by org.kryptopass.android.sync.SyncActivity.state.collectAsState()
