@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -60,13 +62,13 @@ fun UnlockPassphraseDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = !busy),
     ) {
         Surface(
-            modifier = Modifier.padding(horizontal = 20.dp).widthIn(max = 480.dp).fillMaxWidth(),
+            modifier = Modifier.imePadding().padding(horizontal = 20.dp).widthIn(max = 480.dp).fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
             color = extended.cardBackground,
             border = BorderStroke(1.dp, extended.cardBorder),
         ) {
             Column(
-                Modifier.padding(24.dp),
+                Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -89,11 +91,14 @@ fun UnlockPassphraseDialog(
                     onClick = ::submit,
                     enabled = !busy && state.text.isNotEmpty(),
                     shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = extended.accent, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) {
                     if (busy) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     } else {
                         Icon(Icons.Outlined.Fingerprint, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))

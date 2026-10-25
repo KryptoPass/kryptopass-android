@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package org.kryptopass.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.FileDownload
@@ -48,6 +53,7 @@ fun HeldKeysScreen(
     notify: (String) -> Unit,
     openAdvanced: (String) -> Unit,
     openImport: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val snapshot by controller.state.collectAsState()
     val transfer by KeyTransferToDesktop.state.collectAsState()
@@ -67,6 +73,7 @@ fun HeldKeysScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -75,6 +82,9 @@ fun HeldKeysScreen(
                 title = "Claves",
                 subtitle = "Estas son las claves de este teléfono. Quitar una clave solo la borra de aquí.",
             )
+        }
+        snapshot.error?.takeIf { unlocking == null }?.let { message ->
+            item { InfoCard(message, warning = true) }
         }
         if (transfer.active || transfer.phase != KeyTransferToDesktop.Phase.IDLE) item {
             KryptoCard {
@@ -118,9 +128,9 @@ fun HeldKeysScreen(
                             DropdownMenuItem(text = { Text("Enviar a Desktop") }, onClick = {
                                 menu = false
                                 controller.withProtectedKeyForTransfer(authenticate, summary.fingerprint) { fingerprint, key, certificate ->
-                                    val refusal = KeyTransferToDesktop.sender?.start(fingerprint, key, certificate)
-                                        ?: "Esta versión no puede enviar claves."
-                                    if (refusal != null) notify(refusal)
+                                    val sender = KeyTransferToDesktop.sender
+                                    if (sender == null) notify("Esta versión no puede enviar claves.")
+                                    else sender.start(fingerprint, key, certificate)?.let(notify)
                                 }
                             })
                             if (summary.fingerprint != defaultFingerprint) {
@@ -144,9 +154,13 @@ fun HeldKeysScreen(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    if (summary.fingerprint == defaultFingerprint) AssistChip(onClick = {}, label = { Text("Por defecto") })
-                    AssistChip(onClick = {}, label = { Text(if (open) "Desbloqueada" else "Bloqueada") })
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    if (summary.fingerprint == defaultFingerprint) StatusChip("Por defecto")
+                    StatusChip(if (open) "Desbloqueada" else "Bloqueada")
                 }
                 if (!open) Button(
                     onClick = { unlocking = summary.fingerprint },

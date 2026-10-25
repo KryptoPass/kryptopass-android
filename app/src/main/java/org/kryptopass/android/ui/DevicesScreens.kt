@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -76,6 +77,7 @@ fun DevicesScreen(
     route: UiRoute,
     actions: UiActions,
     vaultController: org.kryptopass.android.vault.LocalVaultController? = null,
+    listScroll: ScrollState = rememberScrollState(),
 ) {
     val extended = LocalKryptoColors.current
     val context = LocalContext.current
@@ -392,6 +394,7 @@ fun DevicesScreen(
                 onOpen = { actions.open(UiRoute(Page.DEVICE_DETAIL, reference = it.id)) },
                 onCancelPairing = { backend?.cancel() },
                 onRefresh = { backend?.refreshProfileState() },
+                scrollState = listScroll,
             )
         }
         val showLinkAction = route.page == Page.DEVICES && backend != null && !isConnecting

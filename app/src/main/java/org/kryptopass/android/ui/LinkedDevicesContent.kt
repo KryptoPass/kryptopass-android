@@ -1,7 +1,9 @@
 package org.kryptopass.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -24,8 +26,9 @@ internal fun LinkedDevicesContent(
     onOpen: (PreviewDevice) -> Unit,
     onCancelPairing: () -> Unit,
     onRefresh: () -> Unit,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
-    PageBody {
+    PageBody(scrollState = scrollState) {
         if (pairing) KryptoCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DeviceStateHeader("Estableciendo conexión", Icons.Outlined.Link, DeviceTone.ACCENT, busy = true)

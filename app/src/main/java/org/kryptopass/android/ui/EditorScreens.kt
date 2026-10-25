@@ -67,7 +67,7 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
         SectionTitle(s(R.string.entry_information))
         fields.forEachIndexed { index, field ->
             if (field.label !in repeatableLabels(kind)) {
-                if (kind == EntryKind.NOTE && field.label == R.string.content) MarkdownEditor(s(field.label), draft.values[index], { draft.values[index] = it })
+                if (kind == EntryKind.NOTE && field.label == R.string.content) MarkdownEditor(s(field.label), draft.values[index]) { draft.values[index] = it }
                 else FormField(field.copy(secret = if (kind == EntryKind.CUSTOM && index % 2 == 1) draft.customHidden else field.secret,
                     multiline = field.multiline || (kind == EntryKind.CUSTOM && index % 2 == 1 && draft.customMultiline)),
                     draft.values[index], { draft.values[index] = it }, Modifier.testTag("entry-field-$index"))
@@ -258,7 +258,7 @@ fun ChoiceOptions(options: List<String>) {
 }
 
 @Composable
-fun MarkdownEditor(label: String, value: String, onValue: (String) -> Unit) {
+fun MarkdownEditor(label: String, value: String, enabled: Boolean = true, onValue: (String) -> Unit) {
     var preview by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
     SectionTitle(label)
@@ -269,28 +269,28 @@ fun MarkdownEditor(label: String, value: String, onValue: (String) -> Unit) {
     }
     if (preview) OutlinedCard { Column(Modifier.fillMaxWidth().padding(16.dp)) { MarkdownPreview(value) } }
     else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(Triple("B", "**", R.string.format_bold), Triple("I", "*", R.string.format_italic),
                 Triple("H", "# ", R.string.format_heading), Triple("•", "- ", R.string.format_list),
                 Triple("<>", "`", R.string.format_code)).forEach { (text, marker, labelId) ->
                 val hint = s(labelId)
                 IconHint(hint) {
-                    TextButton(onClick = { onValue(value + marker) }, contentPadding = PaddingValues(8.dp),
+                    TextButton(enabled = enabled, onClick = { onValue(value + marker) }, contentPadding = PaddingValues(8.dp),
                         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = hint }) {
                         Text(text, fontWeight = if (text == "B") FontWeight.Bold else FontWeight.Normal)
                     }
                 }
             }
             Box {
-                HintIconButton(s(R.string.more_formatting), Icons.Outlined.MoreVert) { overflow = true }
+                HintIconButton(s(R.string.more_formatting), Icons.Outlined.MoreVert, enabled = enabled) { overflow = true }
                 DropdownMenu(overflow, onDismissRequest = { overflow = false }) {
                     listOf(R.string.link to "[Texto](https://ejemplo.test)", R.string.quote to "> ", R.string.table to "\n| Columna | Valor |\n| --- | --- |\n| Ejemplo | Texto |", R.string.task_list to "\n- [ ] ", R.string.spoiler to "||texto||", R.string.highlight to "==texto==", R.string.strikethrough to "~~texto~~").forEach { (id, marker) ->
-                        DropdownMenuItem(text = { Text(s(id)) }, onClick = { onValue(value + marker); overflow = false })
+                        DropdownMenuItem(enabled = enabled, text = { Text(s(id)) }, onClick = { onValue(value + marker); overflow = false })
                     }
                 }
             }
         }
-        OutlinedTextField(value, onValue, label = { Text(label) }, modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp), minLines = 6,
+        OutlinedTextField(value, onValue, enabled = enabled, label = { Text(label) }, modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp), minLines = 6,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
     }
 }

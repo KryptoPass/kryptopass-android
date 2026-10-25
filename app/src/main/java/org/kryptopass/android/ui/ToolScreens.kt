@@ -4,6 +4,7 @@ package org.kryptopass.android.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -43,17 +44,20 @@ import org.kryptopass.android.security.SensitiveClipboard
 import kotlin.math.roundToInt
 
 @Composable
-fun ToolsScreen(actions: UiActions) {
+fun ToolsScreen(actions: UiActions, scrollState: ScrollState = rememberScrollState()) {
     val extended = LocalKryptoColors.current
-    PageBody {
+    PageBody(scrollState = scrollState) {
         Text("Herramientas de bóveda y seguridad", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = extended.textPrimary)
         ActionRow("Generador de contraseñas", Icons.Outlined.Key, "Genera claves seguras, aleatorias y personalizadas") { actions.open(UiRoute(Page.PASSWORD_GENERATOR)) }
-        ActionRow("Importar datos", Icons.Outlined.FileDownload, "Migra contraseñas desde Proton Pass, Bitwarden o ZIP") { actions.open(UiRoute(Page.IMPORT)) }
-        ActionRow("Crear copia de seguridad", Icons.Outlined.Save, "Exporta tu bóveda cifrada a un archivo seguro") { actions.open(UiRoute(Page.BACKUP)) }
-        ActionRow("Restaurar copia", Icons.Outlined.Restore, "Recupera tus datos desde una copia existente") { actions.open(UiRoute(Page.RESTORE)) }
-        ActionRow("Extensión de navegador", Icons.Outlined.Language, "Conexión local y autorrelleno en Chrome/Firefox") { actions.open(UiRoute(Page.BROWSER)) }
-        ActionRow("Contactos OpenPGP", Icons.Outlined.Person, "Libreta de claves públicas para compartir accesos") { actions.open(UiRoute(Page.CONTACTS)) }
-        Spacer(Modifier.height(88.dp))
+        ActionRow("Dispositivos vinculados", Icons.Outlined.Devices, "Conecta Android con tus otros equipos") { actions.open(UiRoute(Page.DEVICES)) }
+        ActionRow("Importar clave OpenPGP", Icons.Outlined.VpnKey, "Añade una identidad desde un archivo") { actions.open(UiRoute(Page.KEY_IMPORT)) }
+        SectionTitle("Funciones pendientes en Android")
+        Text("Estas funciones todavía no operan sobre tu bóveda en este teléfono.", color = extended.textSecondary)
+        ActionRow("Importar datos", Icons.Outlined.FileDownload, "Pendiente en Android") { actions.open(UiRoute(Page.IMPORT)) }
+        ActionRow("Crear copia de seguridad", Icons.Outlined.Save, "Pendiente en Android") { actions.open(UiRoute(Page.BACKUP)) }
+        ActionRow("Restaurar copia", Icons.Outlined.Restore, "Pendiente en Android") { actions.open(UiRoute(Page.RESTORE)) }
+        ActionRow("Extensión de navegador", Icons.Outlined.Language, "Pendiente en Android") { actions.open(UiRoute(Page.BROWSER)) }
+        ActionRow("Contactos OpenPGP", Icons.Outlined.Person, "Pendiente en Android") { actions.open(UiRoute(Page.CONTACTS)) }
     }
 }
 
@@ -243,14 +247,15 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
         if (mode == GeneratorMode.RANDOM) R.string.generator_regenerate else R.string.generator_regenerate_passphrase,
     )
     val sliderColors = SliderDefaults.colors(
-        thumbColor = Color(0xFF3B7BFF),
-        activeTrackColor = Color(0xFF3B7BFF),
+        thumbColor = MaterialTheme.colorScheme.primary,
+        activeTrackColor = MaterialTheme.colorScheme.primary,
     )
 
     PageBody {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             KryptoFilterChip(
                 selected = mode == GeneratorMode.RANDOM,
@@ -281,7 +286,7 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                     )
                     IconButton(
                         onClick = { revealed = !revealed },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             if (revealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -343,19 +348,20 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                     )
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = { regenerate++ },
                         shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.widthIn(min = 140.dp).weight(1f).heightIn(min = 48.dp),
                     ) {
                         Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(regenerateLabel, fontSize = 12.sp, maxLines = 1)
+                        Text(regenerateLabel, textAlign = TextAlign.Center)
                     }
                     Button(
                         onClick = {
@@ -364,11 +370,11 @@ fun PasswordGeneratorScreen(route: UiRoute, state: PreviewUiState, actions: UiAc
                         },
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = extended.accent),
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.widthIn(min = 140.dp).weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp), tint = Color.White)
+                        Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(s(R.string.copy), color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(s(R.string.copy), fontWeight = FontWeight.SemiBold)
                     }
                 }
 

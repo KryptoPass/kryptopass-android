@@ -7,12 +7,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -27,10 +29,12 @@ import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
@@ -53,9 +57,12 @@ fun IconHint(label: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun HintIconButton(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun HintIconButton(
+    label: String, icon: ImageVector, modifier: Modifier = Modifier,
+    enabled: Boolean = true, onClick: () -> Unit,
+) {
     IconHint(label) {
-        IconButton(onClick = onClick, modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
             Icon(icon, contentDescription = label)
         }
     }
@@ -71,10 +78,13 @@ fun HintIconToggleButton(label: String, icon: ImageVector, checked: Boolean, onC
 }
 
 @Composable
-fun PageBody(content: @Composable ColumnScope.() -> Unit) {
+fun PageBody(
+    scrollState: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(scrollState).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = content,
         )
     }
@@ -135,15 +145,19 @@ fun KryptoCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val extended = LocalKryptoColors.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor ?: extended.cardBackground,
-        border = border ?: BorderStroke(1.dp, extended.cardBorder),
-        onClick = onClick ?: {},
-        enabled = onClick != null,
-    ) {
-        Column(Modifier.padding(16.dp), content = content)
+    val cardContent: @Composable () -> Unit = { Column(Modifier.padding(16.dp), content = content) }
+    if (onClick == null) {
+        Surface(
+            modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+            color = containerColor ?: extended.cardBackground,
+            border = border ?: BorderStroke(1.dp, extended.cardBorder), content = cardContent,
+        )
+    } else {
+        Surface(
+            onClick = onClick, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+            color = containerColor ?: extended.cardBackground,
+            border = border ?: BorderStroke(1.dp, extended.cardBorder), content = cardContent,
+        )
     }
 }
 
@@ -265,7 +279,7 @@ fun KryptoFilterChip(
         shape = RoundedCornerShape(8.dp),
         color = if (selected) extended.chipSelectedBackground else Color.Transparent,
         border = if (selected) null else BorderStroke(1.dp, extended.cardBorder),
-        modifier = modifier.height(32.dp),
+        modifier = modifier.heightIn(min = 48.dp).semantics { this.selected = selected },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -276,7 +290,7 @@ fun KryptoFilterChip(
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = extended.accent,
+                    tint = if (selected) extended.chipSelectedText else extended.accent,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -300,12 +314,12 @@ fun KryptoFab(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF3B7BFF),
+        color = MaterialTheme.colorScheme.primary,
         shadowElevation = 6.dp,
         modifier = modifier.size(58.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription ?: s(R.string.new_entry), tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(icon, contentDescription = contentDescription ?: s(R.string.new_entry), tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(28.dp))
         }
     }
 }
@@ -370,7 +384,7 @@ fun ActionRow(
 fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
     val extended = LocalKryptoColors.current
     Row(
-        Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -389,7 +403,7 @@ fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, enabled
 @Composable
 fun ChoiceRow(title: String, selected: Boolean, subtitle: String? = null, onClick: () -> Unit) {
     val extended = LocalKryptoColors.current
-    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         RadioButton(selected, onClick = null)
         Column(Modifier.weight(1f)) {
@@ -413,7 +427,7 @@ fun KryptoAssistChip(
         shape = RoundedCornerShape(8.dp),
         color = Color.Transparent,
         border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = modifier.height(34.dp),
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -439,7 +453,10 @@ fun KryptoAssistChip(
 }
 
 @Composable
-fun FormField(field: PreviewField, value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier) {
+fun FormField(
+    field: PreviewField, value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier,
+    enabled: Boolean = true, error: String? = null,
+) {
     var visible by remember { mutableStateOf(false) }
     val extended = LocalKryptoColors.current
     val isDark = extended.isDark
@@ -451,6 +468,13 @@ fun FormField(field: PreviewField, value: String, onValue: (String) -> Unit, mod
         onValueChange = onValue,
         label = { Text(field.customLabel ?: s(field.label)) },
         modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
+        isError = error != null,
+        supportingText = error?.let { message -> { Text(message) } },
+        keyboardOptions = KeyboardOptions(
+            autoCorrectEnabled = !field.secret,
+            keyboardType = if (field.secret) KeyboardType.Password else KeyboardType.Text,
+        ),
         shape = RoundedCornerShape(12.dp),
         singleLine = !field.multiline,
         minLines = if (field.multiline) 3 else 1,
@@ -469,9 +493,29 @@ fun FormField(field: PreviewField, value: String, onValue: (String) -> Unit, mod
             HintIconButton(
                 s(if (visible) R.string.hide_field else R.string.show_field, field.customLabel ?: s(field.label)),
                 if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                enabled = enabled,
             ) { visible = !visible }
         }} else null,
     )
+}
+
+/** Informational label: has no click action or disabled-button semantics. */
+@Composable
+fun StatusChip(text: String, icon: ImageVector? = null) {
+    val colors = LocalKryptoColors.current
+    Surface(
+        shape = RoundedCornerShape(8.dp), color = colors.chipSelectedBackground,
+        modifier = Modifier.heightIn(min = 34.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = colors.chipSelectedText)
+            Text(text, style = MaterialTheme.typography.labelMedium, color = colors.chipSelectedText)
+        }
+    }
 }
 
 @Composable
@@ -730,16 +774,16 @@ fun PrimaryButton(
         enabled = enabled,
         shape = RoundedCornerShape(24.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = containerColor ?: extended.accent,
-            contentColor = Color.White,
+            containerColor = containerColor ?: MaterialTheme.colorScheme.primary,
+            contentColor = if (containerColor == null) MaterialTheme.colorScheme.onPrimary else contentColorFor(containerColor),
         ),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color.White)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
 
@@ -774,9 +818,10 @@ fun SearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValue,
-        modifier = modifier.fillMaxWidth().height(56.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
         shape = RoundedCornerShape(4.dp),
         singleLine = true,
+        label = { Text(s(R.string.search)) },
         placeholder = { Text(placeholder, color = extended.textSecondary, fontSize = 16.sp) },
         leadingIcon = {
             Icon(

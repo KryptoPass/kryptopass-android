@@ -3,6 +3,7 @@ package org.kryptopass.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -35,7 +37,15 @@ import org.kryptopass.android.vault.LocalVaultController
 @Composable
 fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val context = LocalContext.current
-    val state = remember { PreviewUiState(includeFixtures = false) }
+    val state = remember {
+        PreviewUiState(includeFixtures = false).apply {
+            theme = AppearancePreferences.theme(context)
+            dynamicColors = AppearancePreferences.dynamicColors(context)
+        }
+    }
+    LaunchedEffect(state.theme, state.dynamicColors) {
+        AppearancePreferences.save(context, state.theme, state.dynamicColors)
+    }
     val vaultController = remember { LocalVaultController(context.applicationContext) }
     val deviceBackend = remember { DeviceBackendBridgeProvider.get(context.applicationContext) }
     val vaultSync = remember { VaultSyncBridgeProvider.get(context.applicationContext) }
@@ -49,6 +59,10 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     }
     val vault by vaultController.state.collectAsState()
     val vaultListState = rememberRealVaultListState()
+    val toolsScrollState = rememberScrollState()
+    val keyListState = rememberLazyListState()
+    val deviceListScroll = rememberScrollState()
+    val settingsScroll = rememberScrollState()
     val unlockGate = rememberUnlockGate(vaultController)
     val syncState by org.kryptopass.android.sync.SyncActivity.state.collectAsState()
     // Reopen the local ledger after a restart, even when network sync is switched off.
@@ -142,7 +156,6 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         }
     }
     val scope = rememberCoroutineScope()
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     val snackbar = remember { SnackbarHostState() }
     var discard by remember { mutableStateOf(false) }
     val previewMessage = s(R.string.preview_action)
@@ -266,7 +279,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         CompositionLocalProvider(LocalUnlockGate provides unlockGate) {
         Scaffold(
             modifier = Modifier.testTag("screen-${route.page.name}"),
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
@@ -275,6 +288,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         Text(
                             text = titleText,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             fontWeight = FontWeight.Bold,
                             fontSize = 22.sp,
                             modifier = Modifier
@@ -303,7 +317,16 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             }
                         }
                         if (isRoot) {
-                            IconButton(onClick = { android.util.Log.i("KryptoPassVault", "Vault locked: lock button"); vaultController.lock(); actions.open(UiRoute(Page.LOCKED)) }, modifier = Modifier.size(48.dp)) {
+                            IconButton(
+                                onClick = {
+                                    vaultController.lock()
+                                    stack.clear()
+                                    stack.add(UiRoute(Page.VAULT))
+                                    actions.notify("Bóveda bloqueada")
+                                },
+                                enabled = vault.unlocked && !vault.busy,
+                                modifier = Modifier.size(48.dp),
+                            ) {
                                 Icon(Icons.Outlined.Lock, contentDescription = "Bloquear bóveda")
                             }
                         }
@@ -312,19 +335,10 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             },
             bottomBar = {
                 if (isRoot && route.page != Page.LOCKED) {
-                    Surface(
-                        color = extended.bottomNavBackground,
-                        modifier = Modifier.fillMaxWidth(),
+                    NavigationBar(
+                        containerColor = extended.bottomNavBackground,
+                        windowInsets = NavigationBarDefaults.windowInsets,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .height(64.dp)
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceAround,
-                        ) {
                             val navItems = listOf(
                                 Triple(Page.VAULT, "Bóveda", Icons.Outlined.Shield),
                                 Triple(Page.KEY_LIST, "Claves", Icons.Outlined.Key),
@@ -333,43 +347,25 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             )
                             navItems.forEach { (page, label, icon) ->
                                 val selected = route.page == page
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable {
-                                            if (route.page != page) {
-                                                stack.clear()
-                                                stack.add(UiRoute(page))
-                                            }
-                                        },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) extended.chipSelectedBackground else Color.Transparent,
-                                        modifier = Modifier.size(width = 56.dp, height = 28.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                icon,
-                                                contentDescription = label,
-                                                tint = if (selected) extended.chipSelectedText else extended.textSecondary,
-                                                modifier = Modifier.size(22.dp),
-                                            )
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (!selected) {
+                                            stack.clear()
+                                            stack.add(UiRoute(page))
                                         }
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) extended.chipSelectedText else extended.textSecondary,
-                                    )
-                                }
+                                    },
+                                    icon = { Icon(icon, contentDescription = null) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = extended.chipSelectedText,
+                                        selectedTextColor = extended.textPrimary,
+                                        indicatorColor = extended.chipSelectedBackground,
+                                        unselectedIconColor = extended.textSecondary,
+                                        unselectedTextColor = extended.textSecondary,
+                                    ),
+                                )
                             }
-                        }
                     }
                 }
             },
@@ -380,20 +376,24 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-            Box(Modifier.padding(padding)) {
+            Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                 key(route) {
-                    when (route.page) {
+                    if (route.page.pendingOnAndroid) PendingFeatureScreen(route.page, actions)
+                    else when (route.page) {
                         Page.VAULT, Page.LOCKED -> LocalVaultScreen(vaultController, editorRequest = realEditorRequest,
                             openDetail = { actions.open(UiRoute(Page.ENTRY_DETAIL, it)) },
                             openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
                             openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
                             openDevices = { actions.open(UiRoute(Page.DEVICES)) },
+                            notify = actions.notify,
                             vaultListState = vaultListState)
                         Page.TYPE_PICKER, Page.ENTRY_DETAIL, Page.VERSION_DETAIL, Page.ENTRY_EDITOR -> LocalVaultScreen(vaultController,
                             detailEntryId = route.reference.takeIf { route.page == Page.ENTRY_DETAIL },
+                            closeDetail = actions.back,
                             openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
                             openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
                             openDevices = { actions.open(UiRoute(Page.DEVICES)) },
+                            notify = actions.notify,
                             vaultListState = vaultListState)
                         Page.FOLDERS, Page.FOLDER_EDITOR, Page.MOVE_ENTRY, Page.MOVE_FOLDER, Page.APPEARANCE, Page.RECIPIENTS -> OrganizationScreen(route, state, actions)
                         Page.HISTORY, Page.ACTIVITY, Page.QR -> EntryExtrasScreen(route, actions)
@@ -409,6 +409,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                                         vaultController, actions.notify,
                                         openAdvanced = { actions.open(UiRoute(Page.KEY_DETAIL, it)) },
                                         openImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
+                                        listState = keyListState,
                                     )
                                     Page.KEY_DETAIL -> RealKeyDetailScreen(vaultController, actions.notify)
                                     else -> KeyOperationScreen(route, actions)
@@ -425,22 +426,24 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             onDone = ::leaveRoute,
                         )
                         Page.CONTACTS, Page.CONTACT_EDITOR, Page.CONTACT_LINK -> ContactsScreen(route, state, actions)
-                        Page.TOOLS -> ToolsScreen(actions)
+                        Page.TOOLS -> ToolsScreen(actions, scrollState = toolsScrollState)
                         Page.IMPORT, Page.IMPORT_REVIEW, Page.BACKUP, Page.RESTORE, Page.RESTORE_REVIEW -> TransferScreen(route, state, actions)
                         Page.BROWSER, Page.BROWSER_PAIRING, Page.BROWSER_ACCESS -> BrowserScreen(route, state, actions)
                         Page.FILE_PICKER -> FilePickerScreen(route, state, actions)
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)
-                        Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
-                        Page.DEVICES, Page.DEVICE_DETAIL -> DevicesScreen(route, actions, vaultController)
+                        Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions,
+                            settingsScroll = settingsScroll)
+                        Page.DEVICES, Page.DEVICE_DETAIL -> DevicesScreen(route, actions, vaultController,
+                            listScroll = deviceListScroll)
                         Page.DEVICE_LAB -> if (BuildConfig.DEBUG) {
-                            DevicesScreen(route, actions, vaultController)
+                            DevicesScreen(route, actions, vaultController, listScroll = deviceListScroll)
                         } else {
-                            PreferencesScreen(UiRoute(Page.SETTINGS), state, actions)
+                            PreferencesScreen(UiRoute(Page.SETTINGS), state, actions, settingsScroll = settingsScroll)
                         }
                         Page.SAS_PREVIEW -> if (BuildConfig.DEBUG) {
                             SasPreviewScreen()
                         } else {
-                            PreferencesScreen(UiRoute(Page.SETTINGS), state, actions)
+                            PreferencesScreen(UiRoute(Page.SETTINGS), state, actions, settingsScroll = settingsScroll)
                         }
                     }
                 }

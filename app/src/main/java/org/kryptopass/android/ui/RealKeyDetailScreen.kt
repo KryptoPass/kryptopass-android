@@ -173,9 +173,9 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
                 SectionTitle("Desktop")
                 SendKeyToDesktopCard {
                     controller.withProtectedKeyForTransfer(authenticate) { fingerprint, key, certificate ->
-                        val refusal = org.kryptopass.android.sync.KeyTransferToDesktop.sender?.start(fingerprint, key, certificate)
-                            ?: "Esta versión no puede enviar claves."
-                        if (refusal != null) notify(refusal)
+                        val sender = org.kryptopass.android.sync.KeyTransferToDesktop.sender
+                        if (sender == null) notify("Esta versión no puede enviar claves.")
+                        else sender.start(fingerprint, key, certificate)?.let(notify)
                     }
                 }
             }

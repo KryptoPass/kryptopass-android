@@ -123,7 +123,20 @@ fun KdeTheme(context: Context, theme: Int = 0, dynamic: Boolean = false, content
     } else {
         if (dark) KryptoDarkColorScheme else KryptoLightColorScheme
     }
-    val extendedColors = if (dark) KryptoDarkExtended else KryptoLightExtended
+    val base = if (dark) KryptoDarkExtended else KryptoLightExtended
+    val extendedColors = if (dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) base.copy(
+        cardBackground = colors.surfaceContainer,
+        cardBackgroundPressed = colors.surfaceContainerHigh,
+        cardBorder = colors.outlineVariant,
+        topBarBackground = colors.surfaceContainerLow,
+        bottomNavBackground = colors.surfaceContainerLow,
+        totpCardBackground = colors.primaryContainer,
+        textPrimary = colors.onSurface,
+        textSecondary = colors.onSurfaceVariant,
+        accent = colors.primary,
+        chipSelectedBackground = colors.secondaryContainer,
+        chipSelectedText = colors.onSecondaryContainer,
+    ) else base
 
     CompositionLocalProvider(LocalKryptoColors provides extendedColors) {
         MaterialTheme(

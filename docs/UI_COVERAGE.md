@@ -1,24 +1,36 @@
-# Migración móvil a Kirigami
+# Cobertura de UI Android
 
-La migración se entrega por módulos para revisión manual en el teléfono.
-No hay pruebas automatizadas, por petición del usuario.
+Actualizado: 2026-10-25. La aplicación activa es Kotlin + Compose en `app/`.
+`reference-qt/` conserva una referencia histórica; sus pantallas no describen
+la cobertura funcional actual.
 
-| Módulo | Estado |
+| Área | Cobertura actual |
 | --- | --- |
-| Estructura QtActivity / JNI / QML / Kirigami | Implementada |
-| NavigationTabBar inferior, FormCard y PromptDialog; sin sidebar | Primera entrega |
-| Bóveda por carpetas, búsqueda global con rutas y chips, tipos, orden, favoritos, papelera | Primera entrega |
-| Detalle y editor de nueve tipos | Primera entrega |
-| Carpetas y selectores de destino, destinatarios e icono/color | Primera entrega |
-| Claves y contactos | Pendiente |
-| Herramientas, importación, copias, navegador, generador | Pendiente |
-| Preferencias completas, historial, QR y estados auxiliares | Pendiente |
+| Navegación | Cuatro pestañas Material 3: Bóveda, Claves, Herramientas y Ajustes; pantallas secundarias con regreso |
+| Inicio sin claves | Vincular con Desktop para recibir la identidad o importar una clave privada desde archivo |
+| Bóveda real | Apertura con contraseña y autenticación del sistema; bloqueo al salir de la app |
+| Lista | Búsqueda por título, usuario, sitio y carpeta; favoritos, papelera, tipo y carpeta exacta; orden original o nombre A–Z |
+| Estados de lista | Carga, error, bóveda vacía, favoritos vacíos, papelera vacía y búsqueda sin resultados con limpieza de filtros |
+| Detalle | Campos reales, ocultar/revelar secretos, copiar con aviso, favoritos y papelera/restauración según permisos |
+| Crear y editar | Accesos y notas; validación por campo, iconos, sitios repetibles, TOTP de acceso y Markdown básico |
+| Otros siete tipos | Lectura de contenido compatible; creación y edición pendientes en Android, indicadas en el selector y el detalle |
+| Carpetas | Consulta y filtro de rutas sincronizadas; creación, renombrado y movimientos desde Desktop |
+| Claves | Varias identidades, clave por defecto, desbloqueo, importación, quitar del teléfono y envío a Desktop cuando hay backend disponible |
+| OpenPGP avanzado | Operaciones reales del llavero en el detalle de la identidad principal; la ruta antigua de demostración no se ofrece como operación real |
+| Dispositivos y Sync | Listado, vinculación, conexión, detalle, política de red y progreso con el backend disponible en debug |
+| Generador | Contraseñas y frases de paso con generador real y portapapeles temporal |
+| Apariencia | Tema sistema/claro/oscuro y colores dinámicos persistidos; paleta dinámica aplicada a componentes compartidos |
+| Privacidad | Ajuste real del portapapeles y logos; explicación del bloqueo y autenticación, sin interruptor biométrico ficticio |
+| Importar bóvedas, copias y restauración | Integración pendiente; pantalla de disponibilidad en lugar de archivos o resultados simulados |
+| Navegador y contactos | Integración pendiente; pantalla de disponibilidad |
+| Historial, actividad de entrada, QR y destinatarios | Integración pendiente; las antiguas rutas de referencia no manipulan la bóveda real |
+| Servicios online y atajos configurables | Pendientes; no se ofrecen controles que simulan guardar ajustes |
+| Diagnóstico | Laboratorios y estados de ejemplo agrupados en Ajustes de debug |
 
-La referencia anterior permanece en `legacy-compose/`. Sus 38 rutas y capturas
-no representan la cobertura de esta entrega Qt. El editor inicial conserva los
-campos principales por tipo; los controles avanzados (Markdown, campos repetibles,
-relaciones, imágenes y reordenación) se migrarán en otra entrega.
-El estado es ficticio y vive en memoria; no se ha implementado un backend real.
+Los borradores reales permanecen en memoria y se descartan al bloquear/salir.
+La conservación del desplazamiento de las pantallas no sustituye la apertura
+de la bóveda ni conserva claves desbloqueadas.
 
-La revisión activa se limita a la principal. Se retiró el aviso de vista previa
-de la cabecera y se centralizó el tema claro/oscuro. Ver `../style/README.md`.
+Ver [análisis de UI/UX y trabajo pendiente](android-ui-ux-review-2026-10-25.md).
+La compilación y lint no equivalen a una revisión visual en dispositivo ni a
+una validación de seguridad de producción.

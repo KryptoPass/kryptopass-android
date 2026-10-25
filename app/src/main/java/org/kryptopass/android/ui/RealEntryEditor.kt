@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -109,7 +112,7 @@ internal fun RealEntryEditor(
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -130,7 +133,7 @@ internal fun RealEntryEditor(
                                 )
                             }
                         },
-                    ) { Text("Guardar cifrado") }
+                    ) { Text(if (busy) "Guardando…" else "Guardar cifrado") }
                 }
                 Box(Modifier.weight(1f)) {
                     PageBody {
@@ -141,7 +144,7 @@ internal fun RealEntryEditor(
                                 Text(iconLabel, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(enabled = !busy, onClick = { chooseTheme = true }) { Text("Icono integrado") }
                             TextButton(enabled = !busy, onClick = {
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -149,13 +152,13 @@ internal fun RealEntryEditor(
                             TextButton(enabled = !busy && icon != null, onClick = { icon = null; pickedIcon = null }) { Text("Automático") }
                         }
                         iconError?.let { ErrorText(it) }
-                        FormField(PreviewField(R.string.title, customLabel = "Título"), draft.title, { draft = draft.copy(title = it) })
-                        check.errors["title"]?.let { ErrorText(it) }
+                        FormField(PreviewField(R.string.title, customLabel = "Título"), draft.title,
+                            { draft = draft.copy(title = it) }, enabled = !busy, error = check.errors["title"])
                         if (isLogin) {
-                            FormField(PreviewField(R.string.title, customLabel = "Usuario"), draft.username, { draft = draft.copy(username = it) })
-                            check.errors["username"]?.let { ErrorText(it) }
-                            FormField(PreviewField(R.string.password, secret = true), draft.password, { draft = draft.copy(password = it) })
-                            check.errors["password"]?.let { ErrorText(it) }
+                            FormField(PreviewField(R.string.title, customLabel = "Usuario"), draft.username,
+                                { draft = draft.copy(username = it) }, enabled = !busy, error = check.errors["username"])
+                            FormField(PreviewField(R.string.password, secret = true), draft.password,
+                                { draft = draft.copy(password = it) }, enabled = !busy, error = check.errors["password"])
                             TextButton(onClick = { draft = draft.copy(password = generatePassword()) }, enabled = !busy) {
                                 Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -166,31 +169,31 @@ internal fun RealEntryEditor(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     FormField(PreviewField(R.string.websites, customLabel = "Sitio web"), url, { value ->
                                         draft = draft.copy(urls = draft.urls.toMutableList().also { it[index] = value })
-                                    }, Modifier.weight(1f))
-                                    HintIconButton("Quitar", Icons.Outlined.Close) {
+                                    }, Modifier.weight(1f), enabled = !busy)
+                                    HintIconButton("Quitar", Icons.Outlined.Close, enabled = !busy) {
                                         draft = draft.copy(urls = draft.urls.filterIndexed { i, _ -> i != index })
                                     }
                                 }
                             }
                             check.errors["urls"]?.let { ErrorText(it) }
-                            TextButton(onClick = { draft = draft.copy(urls = draft.urls + "") }) {
+                            TextButton(enabled = !busy && draft.urls.size < EntryDraft.MAX_URLS, onClick = { draft = draft.copy(urls = draft.urls + "") }) {
                                 Icon(Icons.Outlined.Add, null); Text("Agregar sitio web")
                             }
                             SectionTitle("Código de un solo uso (TOTP)")
                             FormField(
                                 PreviewField(R.string.title, secret = true, customLabel = "Secreto o enlace otpauth://"),
                                 draft.totpInput, { draft = draft.copy(totpInput = it) },
+                                enabled = !busy, error = check.errors["totp"],
                             )
-                            check.errors["totp"]?.let { ErrorText(it) }
-                            if (draft.totpInput.isNotEmpty()) TextButton(onClick = { draft = draft.copy(totpInput = "") }) {
+                            if (draft.totpInput.isNotEmpty()) TextButton(enabled = !busy, onClick = { draft = draft.copy(totpInput = "") }) {
                                 Text("Quitar TOTP")
                             }
                         } else {
-                            MarkdownEditor("Contenido", draft.body) { draft = draft.copy(body = it) }
+                            MarkdownEditor("Contenido", draft.body, enabled = !busy) { draft = draft.copy(body = it) }
                             check.errors["body"]?.let { ErrorText(it) }
                         }
-                        FormField(PreviewField(R.string.notes, multiline = true), draft.notes, { draft = draft.copy(notes = it) })
-                        check.errors["notes"]?.let { ErrorText(it) }
+                        FormField(PreviewField(R.string.notes, multiline = true), draft.notes,
+                            { draft = draft.copy(notes = it) }, enabled = !busy, error = check.errors["notes"])
                         check.errors["kind"]?.let { ErrorText(it) }
                         error?.let { ErrorText(it) }
                     }

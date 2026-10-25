@@ -197,7 +197,7 @@ internal fun VaultSyncSettings(
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
-                        AssistChip(onClick = {}, label = { Text(if (open) "Desbloqueada" else "Bloqueada") })
+                        StatusChip(if (open) "Desbloqueada" else "Bloqueada")
                         if (!open) TextButton(onClick = { unlockingKey = summary.fingerprint }, enabled = !vault.busy) {
                             Text("Desbloquear")
                         }

@@ -1867,3 +1867,41 @@ clave por defecto para elementos nuevos.
 No se escribieron ni ejecutaron tests ni instrumentación. El almacén nuevo, su
 migración y la adopción del `vault_id` se compilaron pero no se probaron
 de extremo a extremo en un dispositivo.
+
+## 2026-10-25 — Análisis y mejoras de UI/UX Android
+
+Se revisó la aplicación Compose activa y se actualizó `docs/UI_COVERAGE.md`,
+que todavía describía la antigua migración Qt. El análisis y las prioridades
+están en `docs/android-ui-ux-review-2026-10-25.md`.
+
+La navegación usa pestañas Material 3; se conserva el desplazamiento al cambiar
+de sección y se ajusta el contenido a barras del sistema y teclado. Tema y
+colores dinámicos se guardan como preferencias visuales, con la paleta extendida
+derivada de Material You. Se mejoran los estados vacíos, filtros, búsqueda por
+carpetas, mensajes de copia, formularios y etiquetas de estado sin acciones.
+El interruptor biométrico ficticio se sustituye por información del flujo real.
+
+Las rutas de importación de bóveda, copias, navegador, contactos y otras
+pantallas de referencia muestran su integración pendiente. No se cambia el
+protocolo ni se habilitan operaciones sobre datos de ejemplo como si fueran
+reales. Los errores de importación con otra clave ya guardada permanecen
+visibles. En ambas vistas de claves se corrige el aviso de envío: una respuesta
+`null` del emisor significa que aceptó iniciar, y ya no se confunde con que el
+emisor no exista.
+
+Verificación final:
+
+- `./gradlew :app:assembleDebug :app:compileReleaseKotlin :app:lintDebug`:
+  **BUILD SUCCESSFUL**, 74 tareas; APK debug y compilación Kotlin release.
+- Lint: **0 errores, 151 avisos y 1 sugerencia**. Los avisos siguen registrados
+  en `app/build/reports/lint-results-debug.html`; no se deshabilitaron reglas.
+- `git diff --check`: aprobado.
+- APK debug: `138661949` bytes; SHA-256
+  `4740befbd5ff16b31d5f6573bd884a9934c783bf7a0dcb35b60f842bfb8451f4`.
+- `adb devices -l`: sin dispositivos conectados. No se instaló en teléfonos,
+  no se borraron datos ni se iniciaron transferencias de claves.
+
+No se escribieron ni ejecutaron tests ni instrumentación. Faltan la revisión
+visual en hardware, TalkBack, escalado de fuentes, IME y los flujos manuales
+con datos existentes. La compilación no valida la biometría, Keystore ni la
+seguridad de producción.

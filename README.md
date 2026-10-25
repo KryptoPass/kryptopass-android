@@ -187,6 +187,8 @@ de crear la etiqueta.
 
 ## Documentación
 
+- [Cobertura actual de la UI Android](docs/UI_COVERAGE.md)
+- [Análisis de UI/UX y mejoras del 2026-10-25](docs/android-ui-ux-review-2026-10-25.md)
 - [Plan P2P](docs/p2p-implementation-plan.md)
 - [Progreso del backend de seguridad](docs/android-security-progress.md)
 - [Fronteras de seguridad](docs/android-security-foundation.md)

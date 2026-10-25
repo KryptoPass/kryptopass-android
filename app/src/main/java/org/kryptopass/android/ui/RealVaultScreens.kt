@@ -16,12 +16,16 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource as s
@@ -66,8 +70,7 @@ private val LocalVaultEntry.subtitle: String
 
 /** Vault-list state that outlives a trip to the detail screen, including the scroll position. */
 @Stable
-class RealVaultListState {
-    val scroll = LazyListState()
+class RealVaultListState(val scroll: LazyListState = LazyListState()) {
     val search = mutableStateOf("")
     val sortByName = mutableStateOf(false)
     val mode = mutableStateOf("all")
@@ -75,8 +78,39 @@ class RealVaultListState {
     val folderFilter = mutableStateOf<List<String>?>(null)
 }
 
+private val RealVaultListStateSaver = mapSaver(
+    save = { state ->
+        mapOf(
+            "index" to state.scroll.firstVisibleItemIndex,
+            "offset" to state.scroll.firstVisibleItemScrollOffset,
+            "search" to state.search.value,
+            "sort" to state.sortByName.value,
+            "mode" to state.mode.value,
+            "kind" to state.kind.value?.name,
+            "folder" to state.folderFilter.value?.let { ArrayList(it) },
+        )
+    },
+    restore = { values ->
+        RealVaultListState(
+            LazyListState(
+                firstVisibleItemIndex = values["index"] as? Int ?: 0,
+                firstVisibleItemScrollOffset = values["offset"] as? Int ?: 0,
+            ),
+        ).apply {
+            search.value = values["search"] as? String ?: ""
+            sortByName.value = values["sort"] as? Boolean ?: false
+            mode.value = values["mode"] as? String ?: "all"
+            kind.value = (values["kind"] as? String)?.let { name ->
+                runCatching { EntryKind.valueOf(name) }.getOrNull()
+            }
+            folderFilter.value = (values["folder"] as? List<*>)?.filterIsInstance<String>()
+        }
+    },
+)
+
 @Composable
-fun rememberRealVaultListState(): RealVaultListState = remember { RealVaultListState() }
+fun rememberRealVaultListState(): RealVaultListState =
+    rememberSaveable(saver = RealVaultListStateSaver) { RealVaultListState() }
 
 /** Searchable list of the unlocked vault, styled like the original vault screen. */
 @Composable
@@ -130,6 +164,7 @@ fun RealVaultList(
             val kindMatch = kind == null || e.badgeKind == kind
             val termMatch = term.isEmpty() ||
                 e.title.lowercase().contains(term) ||
+                e.folder.any { it.lowercase().contains(term) } ||
                 (e.kind == LocalEntryKind.LOGIN && (e.username.lowercase().contains(term) ||
                     e.urls.any { it.lowercase().contains(term) }))
             val folderMatch = folderFilter?.let { path ->
@@ -140,6 +175,7 @@ fun RealVaultList(
         if (sortByName) matching.sortedBy { it.title.lowercase() } else matching
     }
     val trashCount = remember(live) { live.count { it.trashed } }
+    val hasFilters = term.isNotEmpty() || kind != null || folderFilter != null
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -147,13 +183,14 @@ fun RealVaultList(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item {
             SearchHeaderSection(
                 title = "Todo lo importante, a mano",
                 subtitle = "Organiza tus accesos, notas y documentos.",
                 search = search,
                 onSearchChange = { search = it },
-                searchPlaceholder = "Buscar",
+                searchPlaceholder = "Buscar por título, usuario, sitio o carpeta",
             ) {
                 KryptoFilterChip(selected = mode == "all" && folderFilter == null,
                     onClick = { mode = "all"; folderFilter = null }, label = "Todos")
@@ -168,14 +205,32 @@ fun RealVaultList(
                 folders.forEach { path ->
                     KryptoFilterChip(
                         selected = folderFilter == path,
-                        onClick = { folderFilter = path },
+                        onClick = { folderFilter = if (folderFilter == path) null else path },
                         label = "${path.joinToString(" / ")} (${folderCounts[path] ?: 0})",
                         icon = Icons.Outlined.Folder,
                     )
                 }
             }
         }
+        if (unsupportedCount > 0) {
+            item {
+                InfoCard(
+                    if (unsupportedCount == 1) {
+                        "1 elemento no se puede editar en este teléfono; se muestra en solo lectura."
+                    } else {
+                        "$unsupportedCount elementos no se pueden editar en este teléfono; se muestran en solo lectura."
+                    },
+                )
+            }
+        }
         error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+        if (hasFilters) item {
+            TextButton(onClick = { search = ""; kind = null; folderFilter = null }) {
+                Icon(Icons.Outlined.FilterAltOff, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Limpiar búsqueda y filtros")
+            }
+        }
         item {
             Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -188,7 +243,7 @@ fun RealVaultList(
                 TextButton(onClick = { sortByName = !sortByName }) {
                     Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp), tint = extended.accent)
                     Spacer(Modifier.width(6.dp))
-                    Text(if (sortByName) "Nombre" else "Recientes", fontSize = 14.sp, color = extended.accent)
+                    Text(if (sortByName) "Nombre A–Z" else "Orden original", fontSize = 14.sp, color = extended.accent)
                 }
             }
         }
@@ -204,23 +259,35 @@ fun RealVaultList(
             }
         }
 
-        if (shown.isEmpty()) {
+        if (shown.isEmpty() && !busy) {
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 40.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Outlined.Search, null, Modifier.size(48.dp), tint = extended.textSecondary)
+                    Icon(
+                        when { hasFilters -> Icons.Outlined.Search; mode == "trash" -> Icons.Outlined.DeleteOutline
+                            mode == "favorites" -> Icons.Outlined.StarOutline; else -> Icons.Outlined.FolderOpen },
+                        null, Modifier.size(48.dp), tint = extended.textSecondary,
+                    )
                     Text(
-                        if (live.isEmpty()) "Tu bóveda está vacía" else "Sin coincidencias",
+                        when { hasFilters -> "Sin coincidencias"; mode == "trash" -> "La papelera está vacía"
+                            mode == "favorites" -> "Todavía no hay favoritos"; else -> "Tu bóveda está vacía" },
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         color = extended.textPrimary,
                     )
                     Text(
-                        if (live.isEmpty()) "Pulsa + para guardar tu primer acceso o nota." else "Prueba otra búsqueda o cambia los filtros.",
+                        when { hasFilters -> "Prueba otra búsqueda o limpia los filtros."
+                            mode == "trash" -> "Los elementos que envíes a la papelera aparecerán aquí."
+                            mode == "favorites" -> "Marca la estrella de un elemento para encontrarlo aquí."
+                            else -> "Pulsa + para guardar tu primer acceso o nota." },
                         style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary,
+                        textAlign = TextAlign.Center,
                     )
+                    if (hasFilters) TextButton(onClick = { search = ""; kind = null; folderFilter = null }) {
+                        Text("Limpiar filtros")
+                    } else if (mode != "all") TextButton(onClick = { mode = "all" }) { Text("Ver todos") }
                 }
             }
         }
@@ -234,10 +301,10 @@ fun RealVaultList(
                 ) {
                     EntryBadge(entry.badgeKind, appearance = entry.badgeAppearance(iconImages), title = entry.title)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = extended.textPrimary, maxLines = 1)
+                        Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = extended.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (term.isNotEmpty()) entry.folder.joinToString(" / ").ifEmpty { "Raíz" } else entry.subtitle,
-                            fontSize = 12.sp, color = extended.textSecondary, maxLines = 1)
+                            fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (entry.hasConflict) Icon(Icons.Outlined.Warning, "Conflicto", tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
                     if (entry.favorite) Icon(Icons.Outlined.Star, "Favorito", tint = extended.accent, modifier = Modifier.size(24.dp))
@@ -258,6 +325,7 @@ fun RealEntryDetail(
     iconImages: Map<String, android.graphics.Bitmap> = emptyMap(),
     /** False when this phone does not hold the key the entry is sealed to. */
     canEdit: Boolean = true,
+    notify: (String) -> Unit = {},
 ) {
     val extended = LocalKryptoColors.current
     var confirmTrash by remember { mutableStateOf(false) }
@@ -275,7 +343,7 @@ fun RealEntryDetail(
             }
             IconButton(
                 onClick = { onSave(entry.withFavorite(!entry.favorite)) },
-                enabled = !busy && entry.isEditable,
+                enabled = !busy && canEdit && entry.isEditable,
             ) {
                 Icon(
                     if (entry.favorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
@@ -286,46 +354,45 @@ fun RealEntryDetail(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Desktop owns folders and recipients; the phone's own key is the only access.
-            KryptoAssistChip(
+            StatusChip(
                 text = entry.folder.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
                 icon = Icons.Outlined.Folder,
-                onClick = {},
             )
-            KryptoAssistChip(
-                text = quantityStringResource(R.plurals.access_count, 1, 1),
-                icon = Icons.Outlined.Key,
-                onClick = {},
-            )
+            StatusChip("OpenPGP", Icons.Outlined.Key)
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
             entry.hasConflict -> InfoCard("Este elemento se editó a la vez en dos dispositivos. Se conservan ambas versiones; resuélvelo en Desktop.", warning = true)
             !entry.contentSupported -> InfoCard("Este elemento tiene campos que Android aún no puede mostrar ni editar. Se conserva intacto y puedes abrirlo en Desktop.")
         }
+        if (!canEdit) InfoCard("Este teléfono no tiene la clave necesaria para guardar cambios en este elemento.")
+        else if (entry.isEditable && entry.kind != LocalEntryKind.LOGIN && entry.kind != LocalEntryKind.NOTE) {
+            InfoCard("Puedes consultar y copiar sus campos. La edición de este tipo de elemento se realiza en Desktop.")
+        }
         if (entry.kind == LocalEntryKind.LOGIN) {
-            SecretValueCard("Usuario", entry.username)
-            SecretValueCard("Contraseña", entry.password, secret = true)
-            entry.urls.forEach { SecretValueCard("Sitio web", it) }
+            SecretValueCard("Usuario", entry.username, notify = notify)
+            SecretValueCard("Contraseña", entry.password, secret = true, notify = notify)
+            entry.urls.forEach { SecretValueCard("Sitio web", it, notify = notify) }
             (entry.content as? org.kryptopass.android.vault.EntryContent.Login)?.totp?.displayRows()?.forEach {
-                SecretValueCard(it.label, it.value, it.secret, it.multiline)
+                SecretValueCard(it.label, it.value, it.secret, it.multiline, notify)
             }
         } else if (entry.kind == LocalEntryKind.NOTE) {
             KryptoCard { MarkdownPreview(entry.value) }
         } else {
-            entry.content?.displayRows()?.forEach { SecretValueCard(it.label, it.value, it.secret, it.multiline) }
+            entry.content?.displayRows()?.forEach { SecretValueCard(it.label, it.value, it.secret, it.multiline, notify) }
         }
-        if (entry.notes.isNotBlank()) SecretValueCard("Notas", entry.notes, multiline = true)
+        if (entry.notes.isNotBlank()) SecretValueCard("Notas", entry.notes, multiline = true, notify = notify)
         // The editor covers login and note only; the other kinds are shown in full but not edited yet.
         PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit,
             enabled = !busy && canEdit && entry.isEditable && (entry.kind == LocalEntryKind.LOGIN || entry.kind == LocalEntryKind.NOTE), onClick = onEdit)
         if (entry.trashed) {
-            PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && entry.isEditable) {
+            PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && canEdit && entry.isEditable) {
                 onSave(entry.withTrash(false))
             }
         } else TextButton(
             onClick = { confirmTrash = true },
-            enabled = !busy && entry.isEditable,
-            modifier = Modifier.fillMaxWidth().height(44.dp),
+            enabled = !busy && canEdit && entry.isEditable,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text(
                 s(R.string.move_to_trash),
@@ -346,7 +413,10 @@ fun RealEntryDetail(
 
 /** Value row with a real sensitive copy that clears after the user's cleanup delay. */
 @Composable
-private fun SecretValueCard(label: String, value: String, secret: Boolean = false, multiline: Boolean = false) {
+private fun SecretValueCard(
+    label: String, value: String, secret: Boolean = false, multiline: Boolean = false,
+    notify: (String) -> Unit = {},
+) {
     val extended = LocalKryptoColors.current
     val context = LocalContext.current
     var visible by remember(value) { mutableStateOf(false) }
@@ -370,7 +440,7 @@ private fun SecretValueCard(label: String, value: String, secret: Boolean = fals
                     fontFamily = if (secret || multiline) FontFamily.Monospace else FontFamily.Default,
                 )
             }
-            if (secret) IconButton(onClick = { visible = !visible }, modifier = Modifier.size(44.dp)) {
+            if (secret) IconButton(onClick = { visible = !visible }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                     contentDescription = if (visible) "Ocultar $label" else "Mostrar $label",
@@ -380,8 +450,9 @@ private fun SecretValueCard(label: String, value: String, secret: Boolean = fals
             if (value.isNotEmpty()) IconButton(
                 onClick = {
                     SensitiveClipboard.copy(context, value, ClipboardCleanupPreferences.getSeconds(context))
+                    notify("$label copiado al portapapeles")
                 },
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar $label", tint = extended.textPrimary)
             }

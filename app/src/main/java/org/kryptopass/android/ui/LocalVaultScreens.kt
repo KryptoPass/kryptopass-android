@@ -85,6 +85,7 @@ fun LocalVaultScreen(
     openKeys: () -> Unit = {},
     notify: (String) -> Unit = {},
     detailEntryId: String? = null,
+    closeDetail: () -> Unit = {},
     openDetail: (String) -> Unit = {},
     vaultListState: RealVaultListState,
 ) {
@@ -133,7 +134,13 @@ fun LocalVaultScreen(
             canEdit = openEntry.keyFingerprint == null || snapshot.keys.any { it.fingerprint == openEntry.keyFingerprint },
             onSave = { controller.save(it) },
             iconImages = snapshot.iconImages,
+            notify = notify,
         )
+    } else if (showRealVault && detailEntryId != null) {
+        PageBody {
+            InfoCard("Este elemento ya no está disponible. Puede haber cambiado tras una sincronización.")
+            PrimaryButton("Volver a la bóveda", onClick = closeDetail)
+        }
     } else if (showRealVault) {
         RealVaultList(
             snapshot.entries, snapshot.unsupportedEntryCount, snapshot.busy, snapshot.error,
@@ -145,14 +152,15 @@ fun LocalVaultScreen(
         RealKeyList(snapshot.key!!, notify = notify, openDevices = openDevices)
     } else PageBody {
         if (!snapshot.ready && snapshot.error == null) CircularProgressIndicator()
-        // With a stored key, errors come from unlocking and belong to the unlock dialog.
-        val pageError = snapshot.error.takeIf { snapshot.key == null }
+        // Import-file failures must remain visible even when another identity is already stored.
+        // Passphrase errors stay beside the secure field in its dialog.
+        val pageError = snapshot.error.takeIf { !unlockDialog && !importing && (snapshot.key == null || manualImport) }
         pageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (pageError != null) {
             TextButton(onClick = { controller.refresh() }, enabled = !snapshot.busy) { Text("Volver a cargar") }
         }
         val key = snapshot.key
-        if ((key == null || manualImport) && snapshot.ready && snapshot.error == null) {
+        if ((key == null || manualImport) && snapshot.ready) {
             when {
                 manualImport -> {
                     LocalVaultStatePanel(
@@ -172,7 +180,7 @@ fun LocalVaultScreen(
                     LocalVaultStatePanel(
                         icon = Icons.Outlined.Key,
                         title = "Todavía no hay claves",
-                        message = "Todavía no hay claves en este teléfono. Importa la que usas en Desktop.",
+                        message = "Recibe tu clave desde un Desktop vinculado o impórtala desde un archivo.",
                         action = "Importar desde archivo", enabled = !snapshot.busy,
                         onAction = openManualImport,
                     )
@@ -186,15 +194,15 @@ fun LocalVaultScreen(
                 else -> {
                     LocalVaultStatePanel(
                         icon = Icons.Outlined.Key,
-                        title = "Este teléfono no tiene ninguna clave",
-                        message = "Tus elementos siguen guardados. Añade una clave para abrirlos.",
-                        action = "Importar desde archivo", enabled = !snapshot.busy,
-                        onAction = openManualImport,
+                        title = "Prepara tu bóveda",
+                        message = "Vincula tu Desktop para recibir tu clave OpenPGP y sincronizar tus elementos. Si ya tienes un archivo de clave privada, también puedes importarlo.",
+                        action = "Vincular con Desktop", enabled = !snapshot.busy,
+                        onAction = openDevices,
                     )
                     ActionRow(
-                        title = "Recibir mi clave desde Desktop",
-                        subtitle = "Desde tus dispositivos vinculados",
-                        onClick = openDevices,
+                        title = "Importar clave desde archivo",
+                        subtitle = "Usa una clave privada OpenPGP protegida con contraseña",
+                        onClick = openManualImport,
                     )
                 }
             }

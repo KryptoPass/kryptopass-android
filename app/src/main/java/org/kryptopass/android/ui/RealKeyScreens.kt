@@ -3,6 +3,7 @@ package org.kryptopass.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -52,6 +53,7 @@ fun RealKeyList(
     notify: (String) -> Unit,
     openDevices: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
     var detail by remember { mutableStateOf(false) }
     if (detail) {
         RealKeyDetail(key, notify, onBack = { detail = false })
@@ -60,6 +62,7 @@ fun RealKeyList(
     val card = key.asKeyCard()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

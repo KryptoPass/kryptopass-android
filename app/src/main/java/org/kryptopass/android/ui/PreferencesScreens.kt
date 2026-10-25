@@ -1,6 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package org.kryptopass.android.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -25,15 +29,20 @@ import org.kryptopass.android.vault.FaviconPreferences
 import org.kryptopass.android.vault.Favicons
 
 @Composable
-fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
+fun PreferencesScreen(
+    route: UiRoute,
+    state: PreviewUiState,
+    actions: UiActions,
+    settingsScroll: ScrollState = rememberScrollState(),
+) {
     val androidContext = LocalContext.current
     val extended = LocalKryptoColors.current
-    var biometricEnabled by remember { mutableStateOf(true) }
     var clipboardSeconds by remember {
         mutableIntStateOf(ClipboardCleanupPreferences.getSeconds(androidContext))
     }
+    val pageScroll = if (route.page == Page.SETTINGS) settingsScroll else rememberScrollState()
 
-    PageBody {
+    PageBody(scrollState = pageScroll) {
         when (route.page) {
             Page.SETTINGS -> {
                 // Section 1: Apariencia
@@ -41,7 +50,7 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 KryptoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Tema de la aplicación", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = extended.textPrimary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("Sistema", "Claro", "Oscuro").forEachIndexed { index, title ->
                                 KryptoFilterChip(
                                     selected = state.theme == index,
@@ -53,6 +62,10 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                         ToggleRow(
                             title = "Colores dinámicos Material You",
                             checked = state.dynamicColors,
+                            enabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S,
+                            subtitle = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
+                                "Usar los colores del sistema en toda la aplicación."
+                            else "Disponible a partir de Android 12.",
                             onChecked = { state.dynamicColors = it },
                         )
                     }
@@ -62,10 +75,10 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 SectionTitle("Seguridad y privacidad")
                 KryptoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        ToggleRow(
-                            title = "Desbloqueo biométrico con huella",
-                            checked = biometricEnabled,
-                            onChecked = { biometricEnabled = it },
+                        Text("Protección de la bóveda", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            "La bóveda se bloquea al salir de la aplicación. Para abrir las claves se solicita su contraseña y la autenticación del sistema.",
+                            style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary,
                         )
                         Text(
                             text = s(R.string.clipboard_cleanup),
@@ -73,7 +86,7 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                             fontWeight = FontWeight.Medium,
                             color = extended.textPrimary,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ClipboardCleanupPreferences.allowedSeconds.forEach { seconds ->
                                 val title = if (seconds == ClipboardCleanupPreferences.NEVER) {
                                     s(R.string.clipboard_cleanup_never)
@@ -101,23 +114,28 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                             checked = FaviconPreferences.isEnabled(androidContext),
                             onChecked = { FaviconPreferences.setEnabled(androidContext, it) },
                         )
-                        TextButton(onClick = { Favicons.clear(androidContext) }) { Text("Borrar logos descargados") }
+                        TextButton(onClick = {
+                            Favicons.clear(androidContext)
+                            actions.notify("Logos descargados eliminados")
+                        }) { Text("Borrar logos descargados") }
                     }
                 }
 
                 // Section 3: Configuraciones y atajos
                 SectionTitle("Configuraciones y atajos")
-                ActionRow("Gestionar carpetas", Icons.Outlined.Folder, "Crear, renombrar y organizar la jerarquía") { actions.open(UiRoute(Page.FOLDERS)) }
-                ActionRow("Atajos de teclado", Icons.Outlined.Keyboard, "Comandos rápidos para teclado físico") { actions.open(UiRoute(Page.SHORTCUTS)) }
-                ActionRow("Servicios online", Icons.Outlined.Language, "Servidores de claves y consultas externas") { actions.open(UiRoute(Page.ONLINE)) }
                 ActionRow("Acerca de KryptoPass", Icons.Outlined.Info, "Versión, licencias y créditos") { actions.open(UiRoute(Page.ABOUT)) }
 
                 // Section 4: Dispositivos y sincronización
                 SectionTitle("Dispositivos y sincronización")
                 ActionRow("Dispositivos vinculados", Icons.Outlined.Devices, "Equipos autorizados y estado de conexión") { actions.open(UiRoute(Page.DEVICES)) }
+                ActionRow("Progreso de sincronización", Icons.Outlined.Sync, "Actividad y resultado de la última sincronización") { actions.open(UiRoute(Page.SYNC_PROGRESS)) }
+                SectionTitle("Funciones pendientes")
+                ActionRow("Gestionar carpetas", Icons.Outlined.Folder, "Organización desde Desktop; consulta desde la bóveda") { actions.open(UiRoute(Page.FOLDERS)) }
+                ActionRow("Atajos de teclado", Icons.Outlined.Keyboard, "Pendiente en Android") { actions.open(UiRoute(Page.SHORTCUTS)) }
+                ActionRow("Servicios online", Icons.Outlined.Language, "Pendiente en Android") { actions.open(UiRoute(Page.ONLINE)) }
                 // Section 5: Estados de prueba
-                SectionTitle("Estados de prueba")
                 if (BuildConfig.DEBUG) {
+                    SectionTitle("Diagnóstico · versión de desarrollo")
                     ActionRow("Verificación de emojis", Icons.Outlined.EmojiEmotions, "Simular la vista de los siete emojis") {
                         actions.open(UiRoute(Page.SAS_PREVIEW))
                     }
@@ -127,11 +145,9 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                     ActionRow("Pruebas de dispositivos", Icons.Outlined.BugReport, "Claves sintéticas, transporte y mantenimiento") {
                         actions.open(UiRoute(Page.DEVICE_LAB))
                     }
+                    ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión") { actions.open(UiRoute(Page.ERROR)) }
+                    ActionRow("Bóveda vacía", Icons.Outlined.FolderOpen, "Demostración de estado inicial sin datos") { actions.open(UiRoute(Page.EMPTY)) }
                 }
-                ActionRow("Pantalla de bloqueo", Icons.Outlined.Lock, "Demostración del estado bloqueado") { actions.open(UiRoute(Page.LOCKED)) }
-                ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión", iconTint = Color(0xFFEF4444)) { actions.open(UiRoute(Page.ERROR)) }
-                ActionRow("Bóveda vacía", Icons.Outlined.FolderOpen, "Demostración de estado inicial sin datos") { actions.open(UiRoute(Page.EMPTY)) }
-                Spacer(Modifier.height(88.dp))
             }
             Page.ONLINE -> {
                 var enabled by remember { mutableStateOf(false) }
