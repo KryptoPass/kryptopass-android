@@ -315,11 +315,7 @@ private fun LocalEntryEditor(
             }
         }
     }
-    val badgeKind = when (entry.kind) {
-        LocalEntryKind.LOGIN -> EntryKind.LOGIN
-        LocalEntryKind.NOTE -> EntryKind.NOTE
-        LocalEntryKind.UNSUPPORTED -> EntryKind.CUSTOM
-    }
+    val badgeKind = entry.kind.toEntryKind()
     val previewImages = pickedIcon?.let { iconImages + (it.sha256 to it.preview) } ?: iconImages
     val preview = LocalVaultEntry(
         entry.id, 0, title.ifBlank { "-" }, entry.kind,
@@ -369,7 +365,7 @@ private fun LocalEntryEditor(
                     urls.lines().map(String::trim).filter(String::isNotEmpty), value, notes,
                     entry.favorite, entry.trashed,
                     entry.expectedSyncHeads, entry.contentSupported, entry.hasConflict, entry.isTombstone,
-                    entry.folder, icon, entry.keyFingerprint,
+                    entry.folder, icon, entry.keyFingerprint, content = entry.content,
                 ), pickedIcon?.takeIf { (icon as? VaultIcon.Image)?.sha256 == it.sha256 }?.png)
             }) { Text("Guardar cifrado") }
         },

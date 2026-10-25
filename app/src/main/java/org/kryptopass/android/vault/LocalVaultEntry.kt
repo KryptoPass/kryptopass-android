@@ -11,7 +11,7 @@ import java.util.Collections
 import java.util.UUID
 import okio.ByteString
 
-enum class LocalEntryKind { LOGIN, NOTE, UNSUPPORTED }
+enum class LocalEntryKind { LOGIN, NOTE, CUSTOM, CARD, TOTP, IDENTITY, WIFI, LICENSE, SSH_KEY, UNSUPPORTED }
 
 /**
  * Icon reference carried inside the encrypted object. `null` on an entry means automatic:
@@ -58,6 +58,11 @@ class LocalVaultEntry(
     val keyFingerprint: String? = null,
     /** Short reason when no held key can show this record; such an entry is read-only. */
     val unavailableReason: String? = null,
+    /**
+     * Full decoded content of a supported entry, lossless (login TOTP and Desktop-managed history
+     * included). Null for entries created on this phone and for read-only placeholders.
+     */
+    val content: EntryContent? = null,
 ) {
     /** Snapshot token for compare-and-swap edits. Empty means the record had no heads. */
     val expectedSyncHeads: List<ByteString> =
@@ -71,13 +76,13 @@ class LocalVaultEntry(
     fun withTrash(trashed: Boolean) = LocalVaultEntry(
         id, revision, title, kind, username, password, urls, value, notes, favorite, trashed,
         expectedSyncHeads, contentSupported, hasConflict, isTombstone, folder, icon,
-        keyFingerprint, unavailableReason,
+        keyFingerprint, unavailableReason, content,
     )
 
     fun withFavorite(favorite: Boolean) = LocalVaultEntry(
         id, revision, title, kind, username, password, urls, value, notes, favorite, trashed,
         expectedSyncHeads, contentSupported, hasConflict, isTombstone, folder, icon,
-        keyFingerprint, unavailableReason,
+        keyFingerprint, unavailableReason, content,
     )
 
     override fun toString(): String = "LocalVaultEntry(<redacted>)"
@@ -206,31 +211,9 @@ object LocalVaultEntryCodec {
             }
             // Omitted when automatic so objects without an icon keep their original bytes.
             entry.icon?.let { writeIcon(out, it) }
-            out.name("content").beginObject()
-            out.name("schemaVersion").value(1)
-            out.name("kind").value(when (entry.kind) {
-                LocalEntryKind.LOGIN -> "login"
-                LocalEntryKind.NOTE -> "note"
-                LocalEntryKind.UNSUPPORTED -> throw IllegalArgumentException("vault_content_kind")
-            })
-            out.name("fields").beginObject()
-            if (entry.kind == LocalEntryKind.LOGIN) {
-                out.name("username").value(entry.username)
-                out.name("password").value(entry.password)
-                out.name("urls").beginArray()
-                entry.urls.forEach { out.value(it) }
-                out.endArray()
-                out.name("totp").nullValue()
-                out.name("history").beginObject()
-                listOf("events", "versions").forEach {
-                    out.name(it).beginArray().endArray()
-                }
-                out.endObject()
-            } else {
-                out.name("value").value(entry.value)
-            }
-            out.name("notes").value(entry.notes)
-            out.endObject().endObject().endObject()
+            out.name("content")
+            writeJson(out, EntryContentCodec.encode(contentFor(entry)))
+            out.endObject()
         }
         val encoded = text.toString().toByteArray(Charsets.UTF_8)
         if (encoded.size > MAX_PLAINTEXT_BYTES) {
@@ -238,6 +221,76 @@ object LocalVaultEntryCodec {
             throw IllegalArgumentException("vault_object_size")
         }
         return encoded
+    }
+
+    /** Content to write: the phone's editable login/note fields, or the preserved decoded content. */
+    private fun contentFor(entry: LocalVaultEntry): EntryContent = when (entry.kind) {
+        LocalEntryKind.LOGIN -> {
+            val base = entry.content as? EntryContent.Login
+            EntryContent.Login(
+                entry.username, entry.password, entry.notes, entry.urls,
+                base?.totp, base?.history ?: JsonObject(linkedMapOf(
+                    "events" to JsonArray(emptyList()), "versions" to JsonArray(emptyList()),
+                )),
+            )
+        }
+        LocalEntryKind.NOTE -> EntryContent.Note(entry.value, entry.notes)
+        LocalEntryKind.UNSUPPORTED -> throw IllegalArgumentException("vault_content_kind")
+        else -> requireNotNull(entry.content) { "vault_content_missing" }.also {
+            require(it.kindName == entry.kind.wireName())
+        }
+    }
+
+    private fun LocalEntryKind.wireName() = when (this) {
+        LocalEntryKind.SSH_KEY -> "ssh-key"
+        else -> name.lowercase()
+    }
+
+    private const val MAX_JSON_DEPTH = 32
+
+    private fun writeJson(out: JsonWriter, value: JsonValue) {
+        when (value) {
+            JsonNull -> out.nullValue()
+            is JsonBool -> out.value(value.value)
+            is JsonNumber -> out.value(java.math.BigDecimal(value.raw))
+            is JsonString -> out.value(value.value)
+            is JsonArray -> { out.beginArray(); value.items.forEach { writeJson(out, it) }; out.endArray() }
+            is JsonObject -> {
+                out.beginObject()
+                value.fields.forEach { (k, v) -> out.name(k); writeJson(out, v) }
+                out.endObject()
+            }
+        }
+    }
+
+    /** Reads any JSON value, rejecting duplicate keys and excessive depth. */
+    private fun readJson(input: JsonReader, depth: Int = 0): JsonValue {
+        require(depth <= MAX_JSON_DEPTH)
+        return when (input.peek()) {
+            JsonToken.NULL -> { input.nextNull(); JsonNull }
+            JsonToken.BOOLEAN -> JsonBool(input.nextBoolean())
+            JsonToken.NUMBER -> JsonNumber(input.nextString())
+            JsonToken.STRING -> JsonString(input.nextString())
+            JsonToken.BEGIN_ARRAY -> {
+                val items = ArrayList<JsonValue>()
+                input.beginArray()
+                while (input.hasNext()) items += readJson(input, depth + 1)
+                input.endArray()
+                JsonArray(items)
+            }
+            JsonToken.BEGIN_OBJECT -> {
+                val fields = LinkedHashMap<String, JsonValue>()
+                input.beginObject()
+                while (input.hasNext()) {
+                    val name = input.nextName()
+                    require(name !in fields)
+                    fields[name] = readJson(input, depth + 1)
+                }
+                input.endObject()
+                JsonObject(fields)
+            }
+            else -> throw IllegalArgumentException()
+        }
     }
 
     fun decode(
@@ -378,7 +431,8 @@ object LocalVaultEntryCodec {
             var title = ""
             var favorite = false
             var trashed = false
-            var content: ParsedContent? = null
+            var content: EntryContent? = null
+            var contentReadable = false
             var folder: List<String> = emptyList()
             var icon: VaultIcon? = null
             val seen = readObject(input, REQUIRED_OBJECT_KEYS + OPTIONAL_OBJECT_KEYS, requireAll = false) { name ->
@@ -392,183 +446,43 @@ object LocalVaultEntryCodec {
                     "folder" -> folder = readFolder(input)
                     "icon" -> icon = readIcon(input)
                     "content" -> {
-                        if (input.peek() == JsonToken.BEGIN_OBJECT) {
-                            content = readContent(input)
-                        } else {
-                            content = ParsedContent().apply {
-                                kind = LocalEntryKind.UNSUPPORTED
-                                supported = false
-                            }
-                            input.skipValue()
-                        }
+                        content = EntryContentCodec.decode(readJson(input))
+                        contentReadable = true
                     }
                 }
             }
             require(input.peek() == JsonToken.END_DOCUMENT)
             require(seen.containsAll(REQUIRED_OBJECT_KEYS))
             require(format == FORMAT && id == recordId && key in fingerprints)
-            val fields = requireNotNull(content)
+            require(contentReadable)
+            val decoded = content
+            val login = decoded as? EntryContent.Login
+            val note = decoded as? EntryContent.Note
             return LocalVaultEntry(
-                id, revision, title, fields.kind, fields.username, fields.password,
-                fields.urls, fields.value, fields.notes, favorite, trashed,
+                id, revision, title, kindOf(decoded), login?.username.orEmpty(), login?.password.orEmpty(),
+                login?.urls.orEmpty(), note?.value.orEmpty(), decoded?.notes.orEmpty(), favorite, trashed,
                 expectedSyncHeads = expectedSyncHeads,
-                contentSupported = fields.supported,
+                contentSupported = decoded != null,
                 hasConflict = expectedSyncHeads.size > 1,
                 folder = folder,
                 icon = icon,
                 keyFingerprint = key,
+                content = decoded,
             ).also(::validate)
         }
     }
 
-    private class ParsedContent {
-        var kind = LocalEntryKind.LOGIN
-        var supported = true
-        var username = ""
-        var password = ""
-        var urls: List<String> = emptyList()
-        var value = ""
-        var notes = ""
-        override fun toString() = "ParsedContent(<redacted>)"
-    }
-
-    private fun readContent(input: JsonReader): ParsedContent {
-        val result = ParsedContent()
-        var version = 0
-        var kind = ""
-        var fieldsSeen = mutableSetOf<String>()
-        readContentObject(input, onUnsupported = { result.supported = false }) { name ->
-            when (name) {
-                "schemaVersion" -> {
-                    version = readInteger(input).also { require(it <= Int.MAX_VALUE) }.toInt()
-                    if (version != 1) result.supported = false
-                }
-                "kind" -> kind = readText(input)
-                "fields" -> {
-                    if (input.peek() == JsonToken.BEGIN_OBJECT) {
-                        fieldsSeen = readContentFields(input, result)
-                    } else {
-                        result.supported = false
-                        fieldsSeen = mutableSetOf()
-                        input.skipValue()
-                    }
-                }
-            }
-        }
-        if (version != 1) result.supported = false
-        result.kind = when (kind) {
-            "login" -> {
-                val required = setOf("username", "password", "urls", "notes", "totp", "history")
-                if (!fieldsSeen.containsAll(required) || !required.containsAll(fieldsSeen)) {
-                    result.supported = false
-                }
-                LocalEntryKind.LOGIN
-            }
-            "note" -> {
-                val required = setOf("value", "notes")
-                if (!fieldsSeen.containsAll(required) || !required.containsAll(fieldsSeen)) result.supported = false
-                LocalEntryKind.NOTE
-            }
-            else -> {
-                result.supported = false
-                LocalEntryKind.UNSUPPORTED
-            }
-        }
-        return result
-    }
-
-    private inline fun readContentObject(
-        input: JsonReader,
-        onUnsupported: () -> Unit,
-        field: (String) -> Unit,
-    ) {
-        val seen = mutableSetOf<String>()
-        input.beginObject()
-        while (input.hasNext()) {
-            require(seen.size < 16)
-            val name = input.nextName()
-            require(seen.add(name))
-            if (name in setOf("schemaVersion", "kind", "fields")) {
-                field(name)
-            } else {
-                onUnsupported()
-                input.skipValue()
-            }
-        }
-        input.endObject()
-        require(seen.containsAll(setOf("schemaVersion", "kind", "fields")))
-    }
-
-    private inline fun readContentFields(
-        input: JsonReader,
-        result: ParsedContent,
-    ): MutableSet<String> {
-        val seen = mutableSetOf<String>()
-        input.beginObject()
-        while (input.hasNext()) {
-            require(seen.size < 64)
-            val name = input.nextName()
-            require(seen.add(name))
-            when (name) {
-                "username" -> result.username = readText(input)
-                "password" -> result.password = readText(input)
-                "urls" -> {
-                    val urls = mutableListOf<String>()
-                    input.beginArray()
-                    while (input.hasNext()) {
-                        require(urls.size < 64)
-                        urls.add(readText(input))
-                    }
-                    input.endArray()
-                    result.urls = urls
-                }
-                "value" -> result.value = readText(input)
-                "notes" -> result.notes = readText(input)
-                "totp" -> {
-                    if (input.peek() == JsonToken.NULL) input.nextNull()
-                    else {
-                        result.supported = false
-                        input.skipValue()
-                    }
-                }
-                "history" -> if (!readHistory(input)) result.supported = false
-                else -> {
-                    result.supported = false
-                    input.skipValue()
-                }
-            }
-        }
-        input.endObject()
-        return seen
-    }
-
-    private fun readHistory(input: JsonReader): Boolean {
-        val expected = setOf("events", "versions")
-        val seen = mutableSetOf<String>()
-        var empty = true
-        if (input.peek() != JsonToken.BEGIN_OBJECT) {
-            input.skipValue()
-            return false
-        }
-        input.beginObject()
-        while (input.hasNext()) {
-            require(seen.size < 16)
-            val name = input.nextName()
-            require(seen.add(name))
-            if (name !in expected || input.peek() != JsonToken.BEGIN_ARRAY) {
-                empty = false
-                input.skipValue()
-                continue
-            }
-            input.beginArray()
-            while (input.hasNext()) {
-                empty = false
-                input.skipValue()
-            }
-            input.endArray()
-        }
-        input.endObject()
-        return empty && seen == expected
+    private fun kindOf(content: EntryContent?): LocalEntryKind = when (content) {
+        null -> LocalEntryKind.UNSUPPORTED
+        is EntryContent.Login -> LocalEntryKind.LOGIN
+        is EntryContent.Note -> LocalEntryKind.NOTE
+        is EntryContent.Custom -> LocalEntryKind.CUSTOM
+        is EntryContent.Card -> LocalEntryKind.CARD
+        is EntryContent.Totp -> LocalEntryKind.TOTP
+        is EntryContent.Identity -> LocalEntryKind.IDENTITY
+        is EntryContent.Wifi -> LocalEntryKind.WIFI
+        is EntryContent.License -> LocalEntryKind.LICENSE
+        is EntryContent.SshKey -> LocalEntryKind.SSH_KEY
     }
 
     private inline fun readObject(

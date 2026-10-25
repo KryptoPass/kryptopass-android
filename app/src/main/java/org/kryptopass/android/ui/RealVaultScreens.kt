@@ -30,14 +30,23 @@ import org.kryptopass.android.security.ClipboardCleanupPreferences
 import org.kryptopass.android.security.SensitiveClipboard
 import org.kryptopass.android.vault.LocalEntryKind
 import org.kryptopass.android.vault.LocalVaultEntry
+import org.kryptopass.android.vault.displayRows
 
 /** Badge kind for a real entry; content Android cannot read shows as a custom item. */
 private val LocalVaultEntry.badgeKind: EntryKind
-    get() = when (kind) {
-        LocalEntryKind.LOGIN -> EntryKind.LOGIN
-        LocalEntryKind.NOTE -> EntryKind.NOTE
-        LocalEntryKind.UNSUPPORTED -> EntryKind.CUSTOM
-    }
+    get() = kind.toEntryKind()
+
+internal fun LocalEntryKind.toEntryKind(): EntryKind = when (this) {
+    LocalEntryKind.LOGIN -> EntryKind.LOGIN
+    LocalEntryKind.NOTE -> EntryKind.NOTE
+    LocalEntryKind.CARD -> EntryKind.CARD
+    LocalEntryKind.TOTP -> EntryKind.TOTP
+    LocalEntryKind.IDENTITY -> EntryKind.IDENTITY
+    LocalEntryKind.WIFI -> EntryKind.WIFI
+    LocalEntryKind.SSH_KEY -> EntryKind.SSH
+    LocalEntryKind.LICENSE -> EntryKind.LICENSE
+    LocalEntryKind.CUSTOM, LocalEntryKind.UNSUPPORTED -> EntryKind.CUSTOM
+}
 
 private val LocalVaultEntry.subtitle: String
     get() = when {
@@ -45,6 +54,12 @@ private val LocalVaultEntry.subtitle: String
         !contentSupported -> "Solo lectura en Android"
         kind == LocalEntryKind.LOGIN -> username.ifBlank { urls.firstOrNull().orEmpty() }.ifBlank { "Acceso" }
         kind == LocalEntryKind.NOTE -> "Nota"
+        kind == LocalEntryKind.CARD -> "Tarjeta"
+        kind == LocalEntryKind.TOTP -> "Código TOTP"
+        kind == LocalEntryKind.IDENTITY -> "Identidad"
+        kind == LocalEntryKind.WIFI -> "Red Wi-Fi"
+        kind == LocalEntryKind.LICENSE -> "Licencia"
+        kind == LocalEntryKind.SSH_KEY -> "Clave SSH"
         else -> "Personalizado"
     }
 
@@ -272,11 +287,18 @@ fun RealEntryDetail(
             SecretValueCard("Usuario", entry.username)
             SecretValueCard("Contraseña", entry.password, secret = true)
             entry.urls.forEach { SecretValueCard("Sitio web", it) }
+            (entry.content as? org.kryptopass.android.vault.EntryContent.Login)?.totp?.displayRows()?.forEach {
+                SecretValueCard(it.label, it.value, it.secret, it.multiline)
+            }
         } else if (entry.kind == LocalEntryKind.NOTE) {
             KryptoCard { MarkdownPreview(entry.value) }
+        } else {
+            entry.content?.displayRows()?.forEach { SecretValueCard(it.label, it.value, it.secret, it.multiline) }
         }
         if (entry.notes.isNotBlank()) SecretValueCard("Notas", entry.notes, multiline = true)
-        PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit, enabled = !busy && entry.isEditable, onClick = onEdit)
+        // The editor covers login and note only; the other kinds are shown in full but not edited yet.
+        PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit,
+            enabled = !busy && entry.isEditable && (entry.kind == LocalEntryKind.LOGIN || entry.kind == LocalEntryKind.NOTE), onClick = onEdit)
         if (entry.trashed) {
             PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && entry.isEditable) {
                 onSave(entry.withTrash(false))

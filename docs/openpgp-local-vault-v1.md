@@ -259,3 +259,17 @@ Referencias de la dependencia:
 La revisión de seguridad independiente sigue pausada. Estos resultados
 funcionales no habilitan transferencia privada de producción ni certifican
 la seguridad de toda la composición.
+
+## Contenido de los elementos (2026-10-25)
+
+- Los 9 tipos de Desktop (login, nota, personalizado, tarjeta, TOTP, identidad, Wi-Fi, licencia, clave SSH)
+  se leen y muestran completos en la bóveda real; el editor sigue limitado a login y nota. Los campos
+  secretos (contraseñas, número/CVV/PIN, secreto TOTP, clave SSH, clave de licencia, registros ocultos)
+  salen ocultos y con el patrón de mostrar/copiar existente.
+- El códec (`vault/EntryContent.kt`, sin dependencias de Android) es sin pérdida: conserva el texto exacto,
+  el `totp` completo y el `history` del login (subárbol opaco que Android nunca edita). Un tipo o versión
+  desconocidos, un campo ausente o uno extra en un tipo conocido dejan el elemento en solo lectura y nunca
+  se guarda truncado.
+- Contrato: `kryptopass-desktop/docs/sin-revisar/sync/formato-de-elementos-v1.md`. Vectores compartidos:
+  `fixtures/content-vectors-v1.json`, verificados por `EntryContentVectorsTest` (decodificar, codificar y
+  comparar árboles JSON).
