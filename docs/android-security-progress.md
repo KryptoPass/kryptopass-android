@@ -1745,3 +1745,40 @@ inalámbrica del mismo Samsung y `just install` completó la actualización,
 conservando datos. `DEVICES` abrió en primer plano, proceso activo y buffer
 de crash vacío. No se ejecutaron tests ni instrumentación; el borrado global
 no se ejecutó durante esta revisión.
+
+
+## 2026-10-25 — Carpetas enviadas y filtro exacto en Android
+
+Se revisó el recorrido de carpeta sin modificar Desktop ni el protocolo:
+`vault_sync/mirror.rs` reconstruye nombres de raíz a hoja desde los IDs,
+los incluye en `vault-object.v1` y detecta movimientos/renombrados mediante
+el digest de ruta, aunque no cambie la revisión de contenido. El codec Kotlin
+preserva ese array en la proyección de cada entrada.
+
+Auditoría de datos existentes, solo lectura y sin descifrar credenciales:
+la última captura encontró 5 carpetas Desktop, 4 rutas representadas por
+entradas sincronizadas y 1 carpeta vacía, sin entradas en sus descendientes.
+Se comprobaron 1.114 registros del estado del mirror: ningún digest de ruta
+pendiente. Las 1.121 cabezas actuales del ledger Desktop estaban presentes en
+Android con record_id, content_hash y revision_hash coincidentes; cero faltantes
+y cero diferencias de esos hashes. La copia temporal del ledger cifrado Android
+pasó quick_check y se eliminó al terminar. No se imprimieron nombres de carpetas,
+credenciales ni identificadores de registros. Una ruta pendiente en una captura
+anterior ya estaba actualizada en la lectura posterior.
+
+Límite existente: viajan las rutas de los elementos; no hay entidades de
+carpeta independientes. Por eso las carpetas vacías no llegan ni aparecen
+como filtros hasta que alguna entrada sincronizada utiliza su ruta.
+
+`RealVaultList` filtraba por prefijo y acumulaba conteos de descendientes.
+Ahora compara rutas completas por igualdad y cuenta solo entradas directas,
+respetando el modo normal, Favoritos o Papelera. Tocar otra vez la carpeta
+seleccionada mantiene la selección; Todos elimina explícitamente el filtro
+y no figura seleccionado mientras se filtra una carpeta.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. Samsung actualizado por la conexión ADB
+inalámbrica existente con `just install`, conservando datos; VAULT abrió
+en primer plano, proceso activo y buffer de crash vacío. No se desarrollaron
+ni ejecutaron tests ni instrumentación. La comprobación visible del filtro
+queda para el usuario tras desbloquear la bóveda.

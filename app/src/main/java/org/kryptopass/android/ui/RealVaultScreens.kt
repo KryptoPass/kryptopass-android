@@ -69,13 +69,13 @@ fun RealVaultList(
     // Sync tombstones are history, not items: Desktop does not list them either.
     val live = remember(entries) { entries.filter { !it.isTombstone } }
     val term = search.trim().lowercase()
-    // Every folder that holds an item, parents included, so a parent badge shows its subfolders too.
+    // Include ancestors so nested folders remain discoverable without direct items in their parent.
     val folders = remember(live) {
         live.flatMap { entry -> entry.folder.indices.map { entry.folder.subList(0, it + 1) } }
             .distinct()
             .sortedBy { it.joinToString(" / ").lowercase() }
     }
-    // Items per folder in the current view, subfolders included, so a badge matches the list it opens.
+    // Count direct items for each exact folder path in the selected scope.
     val folderCounts = remember(live, mode) {
         val counts = HashMap<List<String>, Int>()
         live.filter { e ->
@@ -85,7 +85,7 @@ fun RealVaultList(
                 else -> !e.trashed
             }
         }.forEach { e ->
-            for (depth in 1..e.folder.size) counts.merge(e.folder.subList(0, depth), 1, Int::plus)
+            if (e.folder.isNotEmpty()) counts.merge(e.folder, 1, Int::plus)
         }
         counts
     }
@@ -102,7 +102,7 @@ fun RealVaultList(
                 (e.kind == LocalEntryKind.LOGIN && (e.username.lowercase().contains(term) ||
                     e.urls.any { it.lowercase().contains(term) }))
             val folderMatch = folderFilter?.let { path ->
-                e.folder.size >= path.size && e.folder.subList(0, path.size) == path
+                e.folder == path
             } ?: true
             inScope && kindMatch && termMatch && folderMatch
         }
@@ -123,7 +123,8 @@ fun RealVaultList(
                 onSearchChange = { search = it },
                 searchPlaceholder = "Buscar",
             ) {
-                KryptoFilterChip(selected = mode == "all", onClick = { mode = "all" }, label = "Todos")
+                KryptoFilterChip(selected = mode == "all" && folderFilter == null,
+                    onClick = { mode = "all"; folderFilter = null }, label = "Todos")
                 KryptoFilterChip(
                     selected = mode == "favorites", onClick = { mode = "favorites" },
                     label = "Favoritos", icon = Icons.Outlined.StarOutline,
@@ -135,7 +136,7 @@ fun RealVaultList(
                 folders.forEach { path ->
                     KryptoFilterChip(
                         selected = folderFilter == path,
-                        onClick = { folderFilter = if (folderFilter == path) null else path },
+                        onClick = { folderFilter = path },
                         label = "${path.joinToString(" / ")} (${folderCounts[path] ?: 0})",
                         icon = Icons.Outlined.Folder,
                     )
