@@ -115,6 +115,9 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                     ActionRow("Laboratorio de pairing", Icons.Outlined.Science, "Prueba de Noise y siete emojis con Desktop") {
                         androidContext.startActivity(Intent().setClassName(androidContext, "org.kryptopass.android.pairing.PairingLabActivity"))
                     }
+                    ActionRow("Pruebas de dispositivos", Icons.Outlined.BugReport, "Claves sintéticas, transporte y mantenimiento") {
+                        actions.open(UiRoute(Page.DEVICE_LAB))
+                    }
                 }
                 ActionRow("Pantalla de bloqueo", Icons.Outlined.Lock, "Demostración del estado bloqueado") { actions.open(UiRoute(Page.LOCKED)) }
                 ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión", iconTint = Color(0xFFEF4444)) { actions.open(UiRoute(Page.ERROR)) }

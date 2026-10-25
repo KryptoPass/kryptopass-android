@@ -1596,3 +1596,96 @@ con las acciones. La ayuda de desplazamiento también usa la separación de
 Verificación: `just build`, `git diff --check` y actualización con
 `just install R5CW11Z9WVM` aprobados; simulador abierto, proceso activo y
 buffer de crash vacío. Datos conservados; sin ejecución de tests.
+
+## 2026-10-25 — Reorganización de dispositivos vinculados
+
+La pantalla principal muestra primero los equipos reales vinculados, con
+tarjetas de nombre y estado, ordenadas por conexión y nombre. Se retiraron
+de ella la información de claves sintéticas, las etiquetas técnicas y el
+aviso obsoleto de que Sync no estaba disponible. Una sola acción «Vincular
+dispositivo» reúne escaneo QR, ingreso de código y búsqueda local.
+
+Cada tarjeta abre `DEVICE_DETAIL`, una pantalla completa con nombre local,
+conexión, sincronización real y gestión de la vinculación. La huella y los
+datos de transporte son desplegables; la autorización persistente no se
+confunde con estar conectado. Los estados de carga, error y dispositivo
+eliminado se presentan por separado. Renombrar, desconectar y olvidar usan
+los mismos contratos del backend, con confirmación para desconexión y borrado.
+
+La sincronización real se integra en `VaultSyncSettings`, sustituyendo el
+antiguo panel modal. Activar sigue requiriendo acción local, bóveda abierta,
+preparación del repositorio y vinculación del ledger antes del opt-in. El
+estado se consulta desde el dispositivo seleccionado y los errores permiten
+reintentar. Se corrigió también el enlace de ayuda en el progreso de Sync.
+
+`DEVICE_NETWORK` contiene las preferencias de VPN y la excepción LAN, que
+sigue accesible al detectar VPN aunque el modo sea Seguir sistema. El modo
+relay-only se configura en el laboratorio; si ya estaba activo, la pantalla
+normal lo advierte y permite volver a conexión automática con acción explícita.
+No se cambian políticas de red al navegar.
+
+`Ajustes → Estados de prueba → Pruebas de dispositivos` reúne la recepción
+sintética, Sync sintético, TURN de prueba y restablecimiento global. Esta
+ruta es exclusiva de debug. Los componentes de lista, detalle, privacidad,
+laboratorio y Sync se separaron del coordinador de pairing. Los detalles del
+transporte se consultan solo al abrir un dispositivo, y los estados previos
+del backend no generan notificaciones de éxito al cambiar de pantalla.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. `just install R5CW11Z9WVM` actualizó el Samsung
+conservando sus datos; `DEVICES` abrió en primer plano, proceso activo y buffer
+de crash vacío. No se escribieron ni ejecutaron tests ni instrumentación.
+La revisión visual y los flujos de vinculación, detalle, VPN y Sync quedan
+para el recorrido manual del usuario.
+
+### Revisión visual de dispositivos y acciones
+
+La principal reúne Vincular y Privacidad en dos tarjetas de acción superiores,
+con etiquetas e iconos. La lista se separa en En conexión y Sin conexión; sus
+estados usan badges con icono, texto y tono propio. Las tarjetas conservan los
+nombres y estados de los dispositivos autorizados, sin recrear la vinculación.
+
+`DeviceUiComponents` unifica botones con fondo, avisos de estado e indicadores.
+En el detalle, la conexión se presenta con un icono destacado y el estado real;
+Desconectar y Detener usan rojo tonal y borde discreto. Los controles de huella,
+detalles y reintento tienen superficie propia, y Olvidar permanece dentro de la
+tarjeta de Vinculación. Las acciones conservan áreas táctiles de al menos 48 dp.
+
+Sync muestra iconos y estados diferenciados: Todo al día, Sincronizando,
+Actualizando bóveda, En pausa, falta de activación y errores. Se usa el estado
+del equipo seleccionado: un COMPLETE anterior no se presenta como conexión
+activa si ese equipo se desconectó. No se dibujan porcentajes inventados; los
+indicadores indeterminados aparecen solo mientras hay una operación en curso.
+La desactivación usa un interruptor y conserva la misma llamada al backend;
+activar continúa requiriendo desbloqueo y la preparación explícita previa.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. `just install R5CW11Z9WVM` actualizó el Samsung,
+conservando datos, y `DEVICES` abrió en primer plano. Proceso activo y buffer
+de crash vacío. No se ejecutaron tests ni instrumentación; la valoración
+visual y las acciones reales del detalle quedan para el usuario.
+
+### Vincular con FAB y privacidad dentro de Conexión
+
+La principal retira las tarjetas superiores de acciones y reutiliza
+`KryptoFab`, el mismo componente de creación de la bóveda, con icono Link y
+etiqueta accesible «Vincular dispositivo». Se reserva espacio al final de la
+lista para que no tape tarjetas y el snackbar se sitúa por encima del botón.
+El valor por defecto del FAB de la bóveda permanece igual.
+
+En el detalle, Conexión incorpora un desplegable Avanzado con estado accesible,
+contraído inicialmente. Contiene transporte, preferencias de VPN y excepción
+LAN, editables sin navegar a otra pantalla. Se indica que estas preferencias
+se aplican a todo el teléfono. Se retiró la ruta separada DEVICE_NETWORK.
+
+Avanzado incluye también «Borrar todas las vinculaciones». Usa la confirmación
+global y el mismo resetProfile existente; el texto aclara que afecta a todos
+los dispositivos de este teléfono y conserva bóveda y claves OpenPGP. El acceso
+del laboratorio sigue disponible. Añadir el acceso no ejecuta el borrado.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. Tras la desconexión USB, volvió la conexión ADB
+inalámbrica del mismo Samsung y `just install` completó la actualización,
+conservando datos. `DEVICES` abrió en primer plano, proceso activo y buffer
+de crash vacío. No se ejecutaron tests ni instrumentación; el borrado global
+no se ejecutó durante esta revisión.

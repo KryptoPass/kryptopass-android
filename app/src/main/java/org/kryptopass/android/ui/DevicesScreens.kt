@@ -17,9 +17,6 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,12 +74,10 @@ private fun DeviceId.toDefaultName(): String = "Dispositivo " + toHex().take(12)
 @Composable
 fun DevicesScreen(
     route: UiRoute,
-    state: PreviewUiState,
     actions: UiActions,
     vaultController: org.kryptopass.android.vault.LocalVaultController? = null,
 ) {
     val extended = LocalKryptoColors.current
-    val isDark = extended.isDark
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -95,7 +90,8 @@ fun DevicesScreen(
     var syntheticTransferAvailability by remember { mutableStateOf<SyntheticKeyTransferAvailability?>(null) }
     var isConnecting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(backend) {
+    LaunchedEffect(backend, route.page) {
+        if (route.page != Page.DEVICE_LAB || !BuildConfig.DEBUG) return@LaunchedEffect
         syntheticTransferAvailability = withContext(Dispatchers.IO) {
             backend?.syntheticKeyTransferAvailability()
         }
@@ -104,15 +100,14 @@ fun DevicesScreen(
     var pendingSasChoices by remember { mutableStateOf<List<SasEmoji>?>(null) }
     var sasDecisionCallback by remember { mutableStateOf<((DeviceSasDecision) -> Unit)?>(null) }
 
-    var selectedDeviceForDetails by remember { mutableStateOf<PreviewDevice?>(null) }
     var syntheticSyncDevice by remember { mutableStateOf<DeviceId?>(null) }
-    var vaultSyncDevice by remember { mutableStateOf<DeviceId?>(null) }
     var deviceToDisconnect by remember { mutableStateOf<PreviewDevice?>(null) }
     var deviceToForget by remember { mutableStateOf<PreviewDevice?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var deviceToRename by remember { mutableStateOf<PreviewDevice?>(null) }
     var newAliasInput by remember { mutableStateOf("") }
 
+    var showPairingOptions by remember { mutableStateOf(false) }
     var showScanSheet by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
     
@@ -122,7 +117,6 @@ fun DevicesScreen(
 
     var showCodeSheet by remember { mutableStateOf(false) }
     var manualInviteCode by remember { mutableStateOf("") }
-    var manualLanHost by remember { mutableStateOf("") }
     var isFromQrScan by remember { mutableStateOf(false) }
     var selectedDesktop by remember { mutableStateOf<DiscoveredDesktop?>(null) }
     var invitationPreview by remember { mutableStateOf<DeviceInvitationPreview?>(null) }
@@ -156,7 +150,7 @@ fun DevicesScreen(
         }
     }
     fun withNetwork(requireLanAccess: Boolean = true, action: () -> Unit) {
-        if (backend == null) { showNotice("El backend de vinculación está disponible en la versión de pruebas."); return }
+        if (backend == null) { showNotice("La vinculación no está disponible en esta versión."); return }
         if (!requireLanAccess || networkPermission == null || ContextCompat.checkSelfPermission(context, networkPermission) == PackageManager.PERMISSION_GRANTED) action()
         else { pendingNetworkAction = action; permissionLauncher.launch(networkPermission) }
     }
@@ -167,7 +161,6 @@ fun DevicesScreen(
             if (preview != null) {
                 manualInviteCode = contents
                 invitationPreview = preview
-                manualLanHost = selectedDesktop?.host ?: preview.host
                 isFromQrScan = true
                 pairingError = null
             } else {
@@ -184,12 +177,10 @@ fun DevicesScreen(
         val preview = if (manualInviteCode.length in 1..4096)
             backend?.inspectInvitation(manualInviteCode.trim()) else null
         invitationPreview = preview
-        manualLanHost = selectedDesktop?.host ?: preview?.host.orEmpty()
     }
     fun openManualPairing() {
         expectedReconnectDevice = null
         selectedDesktop = null
-        manualLanHost = ""
         manualInviteCode = ""
         invitationPreview = null
         isFromQrScan = false
@@ -210,6 +201,7 @@ fun DevicesScreen(
         if (backend == null) return@DisposableEffect onDispose {}
         val lease = backend.attachUi(
             onStatus = { statusMsg ->
+                val userRequestedConnection = pairingAttemptActive
                 backendStatus = statusMsg
                 isConnecting = statusMsg.busy
                 if (pairingAttemptActive && !statusMsg.busy && statusMsg.code in pairingFailureCodes) {
@@ -224,7 +216,6 @@ fun DevicesScreen(
                     if (pairingAttemptActive) {
                         showCodeSheet = false
                         manualInviteCode = ""
-                        manualLanHost = ""
                         expectedReconnectDevice = null
                         isFromQrScan = false
                         selectedDesktop = null
@@ -232,9 +223,9 @@ fun DevicesScreen(
                         pairingError = null
                         pairingAttemptActive = false
                     }
-                    showNotice(if (statusMsg.code == "trusted") "Dispositivo vinculado" else "Reconexión verificada")
+                    if (userRequestedConnection) showNotice(if (statusMsg.code == "trusted") "Dispositivo vinculado" else "Dispositivo conectado")
                 } else if (!statusMsg.busy && (statusMsg.code in pairingFailureCodes || statusMsg.code == "closed")) {
-                    if (!showCodeSheet) {
+                    if (userRequestedConnection && !showCodeSheet) {
                         pairingStatusMessage(statusMsg)?.let(::showNotice)
                     }
                 }
@@ -269,10 +260,11 @@ fun DevicesScreen(
     }
 
     var connectionDetails by remember { mutableStateOf<Map<String, DeviceConnectionDetails>>(emptyMap()) }
-    LaunchedEffect(backend, liveSnapshot) {
+    LaunchedEffect(backend, liveSnapshot, route.page, route.reference) {
+        if (route.page != Page.DEVICE_DETAIL) return@LaunchedEffect
         while (true) {
             connectionDetails = liveSnapshot?.devices.orEmpty()
-                .filter { it.connection.status == DeviceConnectionStatus.CONNECTED }
+                .filter { it.connection.status == DeviceConnectionStatus.CONNECTED && it.deviceId.toHex() == route.reference }
                 .mapNotNull { device ->
                     backend?.connectionDetails(device.deviceId)?.let { device.deviceId.toHex() to it }
                 }.toMap()
@@ -324,168 +316,115 @@ fun DevicesScreen(
         if (showScanSheet) { delay(12_000); isScanning = false }
     }
 
+    fun openDiscovery() {
+        withNetwork {
+            selectedDesktop = null
+            expectedReconnectDevice = null
+            discoveredEndpoints = emptyList()
+            scanError = null
+            isScanning = true
+            showScanSheet = true
+        }
+    }
+    fun reconnectDevice(device: PreviewDevice) {
+        val id = device.rawDeviceId
+        if (id == null) {
+            showNotice("No se pudo identificar este dispositivo.")
+        } else withNetwork(requireLanAccess = backend?.reconnectRequiresLanPermission(id) ?: true) {
+            pairingAttemptActive = true
+            pairingError = null
+            if (backend?.reconnectDevice(id) != true) {
+                pairingAttemptActive = false
+                showNotice("No se pudo iniciar la conexión. Espera a que termine la operación actual y vuelve a intentarlo.")
+            }
+        }
+    }
+    val profileIssue = when {
+        backend == null -> "La vinculación no está disponible en esta versión."
+        backendStatus?.code in setOf("profile_error", "trust_error") -> pairingStatusMessage(backendStatus)
+        else -> null
+    }
+    val loadingDevices = backend != null && liveSnapshot == null && backendStatus?.profileMissing != true && profileIssue == null
+    val selectedDevice = displayDevices.firstOrNull { it.id == route.reference }
+
     Box(Modifier.fillMaxSize()) {
-        PageBody {
-            if (backend == null) InfoCard("Vinculación no disponible en esta versión.", warning = true)
-            if (BuildConfig.DEBUG && backend != null) {
-                SectionTitle("Transferencia sintética de prueba")
-                KryptoCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Solo se recibe la clave OpenPGP sintética de prueba en esta build.")
-                        val availability = syntheticTransferAvailability
-                        Text(
-                            when {
-                                availability == null -> "Comprobando el almacén protegido…"
-                                availability.ready -> "Listo para recibir. La identidad se guardará en un almacén aislado protegido por biometría fuerte."
-                                else -> availability.reason ?: "La recepción sintética no está disponible."
-                            },
-                            color = if (availability?.ready == false) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        when (route.page) {
+            Page.DEVICE_DETAIL -> LinkedDeviceDetailScreen(
+                device = selectedDevice,
+                loading = loadingDevices,
+                issue = profileIssue,
+                canConnect = backend != null && !isConnecting,
+                vaultController = vaultController,
+                networkPrivacy = networkPrivacyState,
+                onNetworkPrivacyChange = { settings -> updateNetworkPrivacy { settings } },
+                onResetAll = { confirmReset = true },
+                onRename = {
+                    selectedDevice?.let { device ->
+                        newAliasInput = getSavedAlias(context, device.id).orEmpty()
+                        deviceToRename = device
                     }
-                }
-            }
-            if (isConnecting && pairingAttemptActive && !showCodeSheet) {
-                Text("Conectando…")
-                TextButton(onClick = { backend?.cancel() }) { Text("Cancelar") }
-            }
-            if (backend != null && networkPrivacyState != null) {
-                SectionTitle("Privacidad de red")
-                KryptoCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Ruta efectiva: ${networkRouteLabel(networkPrivacyState!!.route)}")
-                        Text(if (networkPrivacyState!!.vpnDetected) "VPN detectada" else "VPN no detectada")
-                        Text(networkPrivacyStatusLabel(networkPrivacyState!!))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KryptoFilterChip(
-                                selected = networkPrivacyState!!.settings.mode == DeviceNetworkPrivacyMode.FOLLOW_SYSTEM,
-                                onClick = { updateNetworkPrivacy { it.copy(mode = DeviceNetworkPrivacyMode.FOLLOW_SYSTEM) } },
-                                label = "Seguir sistema",
-                            )
-                            KryptoFilterChip(
-                                selected = networkPrivacyState!!.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN,
-                                onClick = { updateNetworkPrivacy { it.copy(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN) } },
-                                label = "Exigir VPN",
-                            )
-                        }
-                        if (networkPrivacyState!!.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN ||
-                            networkPrivacyState!!.vpnDetected
-                        ) {
-                            ToggleRow(
-                                title = "Permitir conexión por red local",
-                                subtitle = "La excepción puede anunciar direcciones de la red local.",
-                                checked = networkPrivacyState!!.settings.allowLanWhenVpnRequired,
-                                onChecked = { enabled ->
-                                    updateNetworkPrivacy { it.copy(allowLanWhenVpnRequired = enabled) }
-                                },
-                            )
-                        }
-                        ToggleRow(
-                            title = "Usar solo retransmisión",
-                            subtitle = "Si TURN no está disponible, la conexión se bloquea.",
-                            checked = networkPrivacyState!!.settings.relayOnly,
-                            onChecked = { enabled -> updateNetworkPrivacy { it.copy(relayOnly = enabled) } },
-                        )
-                    }
-                }
-            }
-            SectionTitle("Vincular nuevo dispositivo")
-            ActionRow(
-                title = "Buscar Desktop en la red", icon = Icons.Outlined.WifiFind,
-                subtitle = "Encuentra equipos en tu Wi-Fi",
-                onClick = { withNetwork {
-                    selectedDesktop = null
-                    expectedReconnectDevice = null
-                    discoveredEndpoints = emptyList()
-                    scanError = null
-                    isScanning = true
-                    showScanSheet = true
-                } },
+                },
+                onConnect = { selectedDevice?.let(::reconnectDevice) },
+                onDisconnect = { deviceToDisconnect = selectedDevice },
+                onForget = { deviceToForget = selectedDevice },
+                onCopyFingerprint = {
+                    selectedDevice?.let { clipboard.setText(AnnotatedString(it.fingerprint)); showNotice("Huella copiada") }
+                },
+                onOpenVault = { actions.open(UiRoute(Page.VAULT)) },
+                onBack = actions.back,
             )
-            ActionRow(title = "Manual y QR", icon = Icons.Outlined.QrCodeScanner,
-                subtitle = "Pega un código o escanea el QR de Desktop", onClick = { openManualPairing() })
-
-        // Sección 2: Dispositivos de confianza (en segundo lugar)
-        SectionTitle("Dispositivos de confianza (${displayDevices.size})")
-
-        if (displayDevices.isNotEmpty()) {
-            Text(
-                "La vinculación permite conectar de forma segura. La sincronización de la bóveda aún no está disponible en la app.",
-                style = MaterialTheme.typography.bodySmall,
-                color = extended.textSecondary,
+            Page.DEVICE_LAB -> if (BuildConfig.DEBUG) DeviceLabContent(
+                devices = displayDevices,
+                availability = syntheticTransferAvailability,
+                network = networkPrivacyState,
+                available = backend != null,
+                busy = isConnecting,
+                onRelayOnly = { enabled -> updateNetworkPrivacy { it.copy(relayOnly = enabled) } },
+                onSyntheticSync = { syntheticSyncDevice = it.rawDeviceId },
+                onReset = { confirmReset = true },
+            )
+            else -> LinkedDevicesContent(
+                devices = displayDevices,
+                loading = loadingDevices,
+                available = backend != null,
+                issue = profileIssue,
+                pairing = isConnecting && pairingAttemptActive,
+                onOpen = { actions.open(UiRoute(Page.DEVICE_DETAIL, reference = it.id)) },
+                onCancelPairing = { backend?.cancel() },
+                onRefresh = { backend?.refreshProfileState() },
             )
         }
-
-        if (displayDevices.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = extended.cardBackground,
-                border = BorderStroke(1.dp, extended.cardBorder),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.Devices,
-                        contentDescription = null,
-                        tint = extended.textSecondary,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Text(
-                        "No hay dispositivos vinculados",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = extended.textPrimary,
-                    )
-                    Text(
-                        "Añade tu Desktop para empezar.",
-                        fontSize = 13.sp,
-                        color = extended.textSecondary,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                }
-            }
-        } else {
-            displayDevices.forEach { device ->
-                DeviceCard(
-                    device = device,
-                    isDark = isDark,
-                    extended = extended,
-                    onTap = { selectedDeviceForDetails = device },
-                    onDisconnect = { deviceToDisconnect = device },
-                    onReconnect = {
-                        val id = device.rawDeviceId
-                        if (id == null) {
-                            showNotice("No se pudo identificar este dispositivo.")
-                        } else withNetwork(requireLanAccess = backend?.reconnectRequiresLanPermission(id) ?: true) {
-                            pairingAttemptActive = true
-                            pairingError = null
-                            if (backend?.reconnectDevice(id) != true) {
-                                pairingAttemptActive = false
-                                showNotice("No se pudo iniciar la reconexión. Espera a que termine la operación actual y vuelve a intentarlo.")
-                            }
-                        }
-                    },
-                )
-            }
+        val showLinkAction = route.page == Page.DEVICES && backend != null && !isConnecting
+        SnackbarHost(hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 16.dp, bottom = if (showLinkAction) 88.dp else 16.dp))
+        if (showLinkAction) {
+            KryptoFab(
+                onClick = { showPairingOptions = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                icon = Icons.Outlined.Link,
+                contentDescription = "Vincular dispositivo",
+            )
         }
-
-        TextButton(onClick = { confirmReset = true }, enabled = backend != null && !isConnecting) {
-            Text("Reiniciar vinculación", color = MaterialTheme.colorScheme.error)
-        }
-        Spacer(Modifier.height(88.dp))
     }
 
-    SnackbarHost(
-        hostState = snackbarHostState,
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = 24.dp, start = 16.dp, end = 16.dp),
-    )
-}
+    if (showPairingOptions) {
+        PairingSheetFrame("Vincular dispositivo", { showPairingOptions = false }) {
+            Text("Abre KryptoPass en tu computadora y elige Vincular dispositivo.", color = extended.textSecondary)
+            ActionRow("Escanear código QR", Icons.Outlined.QrCodeScanner, "Lee el código de tu computadora") {
+                showPairingOptions = false
+                scanQr()
+            }
+            ActionRow("Ingresar un código", Icons.Outlined.ContentPaste, "Pega el código de invitación") {
+                showPairingOptions = false
+                openManualPairing()
+            }
+            ActionRow("Buscar en la red local", Icons.Outlined.WifiFind, "Encuentra equipos en tu Wi-Fi") {
+                showPairingOptions = false
+                openDiscovery()
+            }
+        }
+    }
 
     // Modal BottomSheet: Búsqueda de Desktop en la red local
     if (showScanSheet) {
@@ -519,7 +458,6 @@ fun DevicesScreen(
             onSelectEndpoint = { ep ->
                 expectedReconnectDevice = null
                 selectedDesktop = ep
-                manualLanHost = ep.host
                 manualInviteCode = ""
                 invitationPreview = null
                 isFromQrScan = false
@@ -561,7 +499,6 @@ fun DevicesScreen(
             if (isConnecting && pairingAttemptActive) backend?.cancel()
             showCodeSheet = false
             manualInviteCode = ""
-            manualLanHost = ""
             selectedDesktop = null
             expectedReconnectDevice = null
             isFromQrScan = false
@@ -592,215 +529,28 @@ fun DevicesScreen(
         val forget = deviceToForget
         AlertDialog(
             onDismissRequest = { confirmReset = false; deviceToForget = null },
-            title = { Text(if (forget == null) "¿Reiniciar vinculación?" else "¿Olvidar dispositivo?") },
+            title = { Text(if (forget == null) "¿Borrar todas las vinculaciones?" else "¿Olvidar dispositivo?") },
             text = { Text(if (forget == null)
-                "Se cerrará la conexión y se borrarán la identidad de este dispositivo, sus autorizaciones y nombres locales. Para vincular de nuevo deberás comparar otro SAS en ambos equipos. La bóveda y OpenPGP no se borran."
+                "Se cerrarán las conexiones y se eliminarán de este teléfono todos los dispositivos vinculados y sus nombres. Tendrás que vincularlos de nuevo. Tu bóveda y tus claves OpenPGP se conservan."
                 else "Se cerrará la conexión y se eliminarán la autorización y el nombre local de «${forget.name}» en este teléfono. También olvida el teléfono en Desktop antes de volver a emparejarlos. La bóveda y OpenPGP se conservan.") },
             confirmButton = { TextButton(onClick = {
                 sasDecisionCallback?.invoke(DeviceSasDecision.CANCEL)
                 pendingSasChoices = null; sasDecisionCallback = null
                 showCodeSheet = false; showScanSheet = false
-                manualInviteCode = ""; manualLanHost = ""; expectedReconnectDevice = null
+                manualInviteCode = ""; expectedReconnectDevice = null
                 if (forget == null) backend?.resetProfile() else forget.rawDeviceId?.let { backend?.forgetDevice(it) }
                 aliasUpdateTick++
-                selectedDeviceForDetails = null
+                if (route.page == Page.DEVICE_DETAIL) actions.back()
                 confirmReset = false; deviceToForget = null
-            }) { Text(if (forget == null) "Reiniciar vinculación" else "Olvidar", color = MaterialTheme.colorScheme.error) } },
+            }) { Text(if (forget == null) "Borrar todas" else "Olvidar", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmReset = false; deviceToForget = null }) { Text("Cancelar") } },
         )
     }
 
-    // Modal: Detalle del dispositivo (con opción de editar alias local y copiar huella)
-    selectedDeviceForDetails?.let { selected ->
-        val device = displayDevices.firstOrNull { it.id == selected.id } ?: selected.copy(connectionStatus = DeviceConnectionStatus.DISCONNECTED, connectionPath = "", connectionFamily = "")
-        AlertDialog(
-            onDismissRequest = { selectedDeviceForDetails = null },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = extended.cardBackground,
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = device.name,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = extended.textPrimary,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(
-                        onClick = {
-                            newAliasInput = getSavedAlias(context, device.id).orEmpty()
-                            deviceToRename = device
-                        },
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Outlined.Edit,
-                            contentDescription = "Editar nombre",
-                            tint = extended.accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Información del equipo y claves criptográficas autenticadas.",
-                        fontSize = 13.sp,
-                        color = extended.textSecondary,
-                    )
-
-                    // Estado
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Estado de conexión:", fontSize = 13.sp, color = extended.textSecondary)
-                        StatusPill(status = device.connectionStatus, isDark = isDark)
-                    }
-
-                    // Confianza
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Confianza:", fontSize = 13.sp, color = extended.textSecondary)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isDark) Color(0xFF14532D).copy(alpha = 0.5f) else Color(0xFFDCFCE7),
-                            border = BorderStroke(0.5.dp, Color(0xFF22C55E)),
-                        ) {
-                            Text(
-                                "✓ Autorizado",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-
-                    // Canal Noise
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Protocolo seguro:", fontSize = 13.sp, color = extended.textSecondary)
-                        Text(
-                            "Noise XX (AES-GCM)",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = extended.textPrimary,
-                        )
-                    }
-
-                    // Dirección de red
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Transporte:", fontSize = 13.sp, color = extended.textSecondary)
-                        Text(
-                            if (device.connectionStatus == DeviceConnectionStatus.CONNECTED) device.connectionPath.ifEmpty { "Comprobando…" } else "Sin conexión",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            fontFamily = FontFamily.Monospace,
-                            color = extended.textPrimary,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Red:", fontSize = 13.sp, color = extended.textSecondary)
-                        Text(
-                            if (device.connectionStatus == DeviceConnectionStatus.CONNECTED) device.connectionFamily.ifEmpty { "—" } else "—",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = extended.textPrimary,
-                        )
-                    }
-
-                    if (BuildConfig.DEBUG && device.rawDeviceId != null && vaultController != null) {
-                        TextButton(onClick = {
-                            vaultSyncDevice = device.rawDeviceId
-                            selectedDeviceForDetails = null
-                        }) { Text("Sincronizar mi bóveda") }
-                    }
-                    if (BuildConfig.DEBUG && device.rawDeviceId != null) {
-                        TextButton(onClick = {
-                            syntheticSyncDevice = device.rawDeviceId
-                            selectedDeviceForDetails = null
-                        }) { Text("Probar sincronización") }
-                    }
-
-                    // Huella de dispositivo
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Huella de clave de identidad:", fontSize = 13.sp, color = extended.textSecondary)
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isDark) Color(0xFF26262B) else Color(0xFFF1F5F9),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    device.fingerprint,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = extended.textPrimary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(device.fingerprint)) },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.ContentCopy,
-                                        contentDescription = "Copiar huella",
-                                        tint = extended.accent,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deviceToForget = device }, enabled = !isConnecting) {
-                    Text("Olvidar dispositivo", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { selectedDeviceForDetails = null }) {
-                    Text("Cerrar", color = extended.accent)
-                }
-            },
-        )
-    }
-
-    syntheticSyncDevice?.let { deviceId ->
-        SyntheticSyncPanel(deviceId) { syntheticSyncDevice = null }
-    }
-    val controller = vaultController
-    vaultSyncDevice?.let { deviceId ->
-        if (controller != null) VaultSyncPanel(deviceId, controller) { vaultSyncDevice = null }
+    if (BuildConfig.DEBUG && route.page == Page.DEVICE_LAB) {
+        syntheticSyncDevice?.let { deviceId ->
+            SyntheticSyncPanel(deviceId) { syntheticSyncDevice = null }
+        }
     }
 
     // Modal para renombrar alias local del dispositivo
@@ -816,15 +566,15 @@ fun DevicesScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Asigna un alias local para identificar este dispositivo (ej: «PC de casa», «Laptop trabajo»). Solo se almacena localmente en este teléfono.",
+                        "Este nombre solo cambia en tu teléfono.",
                         fontSize = 13.sp,
                         color = extended.textSecondary,
                     )
                     OutlinedTextField(
                         value = newAliasInput,
                         onValueChange = { newAliasInput = it },
-                        label = { Text("Alias local") },
-                        placeholder = { Text("Dispositivo ${dev.id.take(8)}") },
+                        label = { Text("Nombre del dispositivo") },
+                        placeholder = { Text("PC de casa") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -837,8 +587,7 @@ fun DevicesScreen(
                         if (saveAlias(context, dev.id, newAliasInput)) {
                             aliasUpdateTick++
                             deviceToRename = null
-                            selectedDeviceForDetails = null
-                        } else showNotice("No se guardó el nombre. Usa hasta 64 caracteres/256 bytes sin controles.")
+                        } else showNotice("No se guardó el nombre. Usa hasta 64 caracteres sin símbolos de control.")
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = extended.accent),
@@ -856,7 +605,7 @@ fun DevicesScreen(
 
     // Confirmación de desconexión
     deviceToDisconnect?.let { device ->
-        val recovering = device.connectionStatus == DeviceConnectionStatus.RECONNECTING
+        val recovering = device.connectionStatus in setOf(DeviceConnectionStatus.CONNECTING, DeviceConnectionStatus.RECONNECTING)
         AlertDialog(
             onDismissRequest = { deviceToDisconnect = null },
             shape = RoundedCornerShape(24.dp),
@@ -869,10 +618,10 @@ fun DevicesScreen(
                     modifier = Modifier.size(32.dp),
                 )
             },
-            title = { Text(if (recovering) "¿Detener reconexión?" else "¿Desconectar sesión?") },
+            title = { Text(if (recovering) "¿Detener conexión?" else "¿Desconectar dispositivo?") },
             text = {
                 Text(
-                    "Se detendrá la conexión con «${device.name}». Pulsa Reconectar cuando quieras volver a conectarlo.",
+                    "Se detendrá la conexión con «${device.name}». Puedes usar Conectar cuando quieras volver a conectarlo.",
                     fontSize = 14.sp,
                     color = extended.textSecondary,
                 )
@@ -892,7 +641,7 @@ fun DevicesScreen(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
                 ) {
-                    Text("Desconectar", color = Color.White)
+                    Text(if (recovering) "Detener" else "Desconectar", color = Color.White)
                 }
             },
             dismissButton = {
@@ -1239,238 +988,4 @@ private fun PairingSubmit(code: String, busy: Boolean, message: String?, label: 
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     PrimaryButton(label = if (busy) "Conectando…" else label, icon = if (busy) null else Icons.Outlined.Link,
         enabled = code.isNotBlank() && !busy, onClick = onPair)
-}
-
-@Composable
-private fun DeviceCard(
-    device: PreviewDevice,
-    isDark: Boolean,
-    extended: KryptoExtendedColors,
-    onTap: () -> Unit,
-    onDisconnect: () -> Unit,
-    onReconnect: () -> Unit,
-) {
-    val isConnected = device.connectionStatus == DeviceConnectionStatus.CONNECTED
-    val sessionPresent = device.connectionStatus in setOf(DeviceConnectionStatus.CONNECTED,
-        DeviceConnectionStatus.CONNECTING, DeviceConnectionStatus.RECONNECTING, DeviceConnectionStatus.CLOSING)
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = extended.cardBackground,
-        border = BorderStroke(1.dp, if (isConnected) Color(0xFF22C55E).copy(alpha = 0.35f) else extended.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onTap),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Nombre del equipo y flecha de detalles
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = device.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = extended.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    Icons.Outlined.ChevronRight,
-                    contentDescription = "Ver detalles",
-                    tint = extended.textSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            // Badges de Autorización y Estado de conexión
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Badge de confianza
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isDark) Color(0xFF14532D).copy(alpha = 0.35f) else Color(0xFFDCFCE7),
-                    border = BorderStroke(0.5.dp, Color(0xFF22C55E).copy(alpha = 0.40f)),
-                ) {
-                    Text(
-                        "✓ Autorizado",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-
-                // Badge de estado de conexión
-                StatusPill(status = device.connectionStatus, isDark = isDark)
-            }
-
-            if (isConnected) {
-                Text(
-                    text = "Transporte: ${device.connectionPath.ifEmpty { "Comprobando…" }}",
-                    fontSize = 12.sp,
-                    color = extended.textSecondary,
-                )
-                Text(
-                    text = "Red: ${device.connectionFamily.ifEmpty { "—" }}",
-                    fontSize = 12.sp,
-                    color = extended.textSecondary,
-                )
-            }
-
-            // Fila inferior: Última conexión (si existe) y Acción rápida alineada
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (device.lastConnectedText.isNotBlank()) {
-                    Text(
-                        text = device.lastConnectedText,
-                        fontSize = 12.sp,
-                        color = extended.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-
-                // Botón de Reconectar / Desconectar
-                if (sessionPresent) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDark) Color(0xFF26262B) else Color(0xFFF1F5F9),
-                        border = BorderStroke(1.dp, extended.cardBorder),
-                        modifier = Modifier.clickable(onClick = onDisconnect),
-                    ) {
-                        Text(
-                            text = if (device.connectionStatus == DeviceConnectionStatus.RECONNECTING) "Detener reconexión" else "Desconectar",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFEF4444),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDark) Color(0xFF26262B) else Color(0xFFF1F5F9),
-                        border = BorderStroke(1.dp, extended.cardBorder),
-                        modifier = Modifier.clickable(onClick = onReconnect),
-                    ) {
-                        Text(
-                            text = "Reconectar",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = extended.accent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(status: DeviceConnectionStatus, isDark: Boolean) {
-    val (label, bg, border, text) = when (status) {
-        DeviceConnectionStatus.CONNECTED -> Quad(
-            "● Conectado",
-            if (isDark) Color(0xFF14532D).copy(alpha = 0.50f) else Color(0xFFDCFCE7),
-            Color(0xFF22C55E),
-            if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-        )
-        DeviceConnectionStatus.CONNECTING -> Quad(
-            "◌ Conectando…",
-            if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.50f) else Color(0xFFDBEAFE),
-            Color(0xFF3B82F6),
-            if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-        )
-        DeviceConnectionStatus.RECONNECTING -> Quad(
-            "◌ Reconectando…",
-            if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.50f) else Color(0xFFDBEAFE),
-            Color(0xFF3B82F6),
-            if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
-        )
-        DeviceConnectionStatus.DISCONNECTED -> Quad(
-            "○ Desconectado",
-            if (isDark) Color(0xFF26262B) else Color(0xFFF1F5F9),
-            Color(0xFF94A3B8),
-            if (isDark) Color(0xFFCBD5E1) else Color(0xFF64748B),
-        )
-        DeviceConnectionStatus.CLOSING -> Quad(
-            "Cerrando…",
-            if (isDark) Color(0xFF78350F).copy(alpha = 0.50f) else Color(0xFFFEF3C7),
-            Color(0xFFF59E0B),
-            if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
-        )
-        DeviceConnectionStatus.FAILURE -> Quad(
-            "✕ Error",
-            if (isDark) Color(0xFF7F1D1D).copy(alpha = 0.50f) else Color(0xFFFEE2E2),
-            Color(0xFFEF4444),
-            if (isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = bg,
-        border = BorderStroke(0.5.dp, border),
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = text,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
-}
-
-private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
-
-private fun networkRouteLabel(route: DeviceNetworkRoute): String = when (route) {
-    DeviceNetworkRoute.NONE -> "Sin ruta"
-    DeviceNetworkRoute.WIFI -> "Wi-Fi"
-    DeviceNetworkRoute.MOBILE -> "Datos móviles"
-    DeviceNetworkRoute.ETHERNET -> "Ethernet"
-    DeviceNetworkRoute.VPN -> "VPN"
-    DeviceNetworkRoute.OTHER -> "Otra red"
-    DeviceNetworkRoute.UNKNOWN -> "No verificable"
-}
-
-private fun networkPrivacyStatusLabel(state: DeviceNetworkPrivacyState): String {
-    if (state.internetAllowed) {
-        return if (state.settings.relayOnly) {
-            "Internet permitido por la ruta del sistema; solo TURN."
-        } else {
-            "Internet permitido por la ruta predeterminada del sistema."
-        }
-    }
-    return when (state.blockReason) {
-        DeviceNetworkBlockReason.NONE -> "Conexión por Internet bloqueada por la política actual."
-        DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE -> "Conexión por Internet bloqueada: ruta predeterminada no disponible."
-        DeviceNetworkBlockReason.INTERNET_UNAVAILABLE -> "Conexión por Internet bloqueada: la ruta no tiene acceso a Internet."
-        DeviceNetworkBlockReason.VPN_REQUIRED -> "Conexión por Internet bloqueada: activa una VPN."
-        DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE ->
-            "Conexión por Internet bloqueada: Android no permite verificar la cobertura de red de WebRTC."
-        DeviceNetworkBlockReason.AMBIGUOUS_ROUTE -> "Conexión por Internet bloqueada: ruta de red ambigua."
-        DeviceNetworkBlockReason.NETWORK_INVENTORY_UNAVAILABLE -> "Conexión por Internet bloqueada: inventario de red no disponible."
-        DeviceNetworkBlockReason.SETTINGS_STORAGE_UNAVAILABLE -> "Conexión por Internet bloqueada: no se pudo leer la política guardada."
-    }
 }

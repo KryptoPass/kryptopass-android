@@ -298,7 +298,12 @@ fun KryptoFilterChip(
 }
 
 @Composable
-fun KryptoFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun KryptoFab(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Outlined.Add,
+    contentDescription: String? = null,
+) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -307,7 +312,7 @@ fun KryptoFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
         modifier = modifier.size(58.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Add, contentDescription = s(R.string.new_entry), tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(icon, contentDescription = contentDescription ?: s(R.string.new_entry), tint = Color.White, modifier = Modifier.size(28.dp))
         }
     }
 }

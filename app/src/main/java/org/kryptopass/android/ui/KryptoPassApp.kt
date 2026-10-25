@@ -235,6 +235,8 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Page.FILE_PICKER -> "Elegir archivo"
             Page.TYPE_PICKER -> "Nuevo elemento"
             Page.DEVICES -> "Dispositivos vinculados"
+            Page.DEVICE_DETAIL -> s(R.string.device_details)
+            Page.DEVICE_LAB -> s(R.string.device_lab)
             Page.SAS_PREVIEW -> s(R.string.sas_preview)
         }
 
@@ -409,7 +411,12 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         Page.FILE_PICKER -> FilePickerScreen(route, state, actions)
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)
                         Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
-                        Page.DEVICES -> DevicesScreen(route, state, actions, vaultController)
+                        Page.DEVICES, Page.DEVICE_DETAIL -> DevicesScreen(route, actions, vaultController)
+                        Page.DEVICE_LAB -> if (BuildConfig.DEBUG) {
+                            DevicesScreen(route, actions, vaultController)
+                        } else {
+                            PreferencesScreen(UiRoute(Page.SETTINGS), state, actions)
+                        }
                         Page.SAS_PREVIEW -> if (BuildConfig.DEBUG) {
                             SasPreviewScreen()
                         } else {

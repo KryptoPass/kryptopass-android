@@ -471,4 +471,6 @@
   <string name="enter_invite_code">Ingresar código de invitación</string>
   <string name="pairing_lab">Laboratorio de pruebas</string>
   <string name="sas_preview">Verificación de emojis</string>
+  <string name="device_details">Dispositivo vinculado</string>
+  <string name="device_lab">Pruebas de dispositivos</string>
 </resources>

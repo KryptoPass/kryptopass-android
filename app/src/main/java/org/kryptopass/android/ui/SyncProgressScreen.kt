@@ -65,7 +65,7 @@ fun SyncProgressScreen() {
     val subtitle = when {
         sync.failure != null -> "Motivo: ${sync.failure}. Se reintenta en la próxima conexión."
         !sync.connected -> "Abre KryptoPass en Desktop y mantén esta app abierta para sincronizar."
-        !sync.syncEnabled -> "Actívalo en Dispositivos → tu Desktop → Sincronizar mi bóveda."
+        !sync.syncEnabled -> "Actívala en Dispositivos → tu equipo → Sincronización."
         sync.reloading -> "Actualizando la bóveda con lo recibido"
         sync.running -> sync.phase ?: "Sincronizando"
         sync.pendingToReceive > 0 -> "${sync.pendingToReceive} cambios de Desktop esperan la próxima ronda"

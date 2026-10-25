@@ -1,0 +1,139 @@
+package org.kryptopass.android.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import org.kryptopass.android.vault.LocalVaultController
+import org.kryptopass.devicecore.DeviceConnectionStatus
+import org.kryptopass.devicecore.DeviceId
+
+/** User-owned Sync preferences for one authorized device; no opt-in occurs on navigation. */
+@Composable
+internal fun VaultSyncSettings(
+    deviceId: DeviceId,
+    vaultController: LocalVaultController,
+    connection: DeviceConnectionStatus,
+    onOpenVault: () -> Unit,
+) {
+    val context = LocalContext.current
+    val bridge = remember(context) { VaultSyncBridgeProvider.get(context) }
+    val vault by vaultController.state.collectAsState()
+    var status by remember { mutableStateOf<VaultSyncStatus?>(null) }
+    var statusLoaded by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(bridge, deviceId, refreshTick) {
+        while (true) {
+            bridge?.status(deviceId) { status = it; statusLoaded = true }
+            delay(2_000)
+        }
+    }
+    val fingerprint = vault.key?.fingerprint
+    val enabled = status?.enabledFingerprint != null
+    val connected = connection == DeviceConnectionStatus.CONNECTED
+    KryptoCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                bridge == null -> DeviceStateHeader("No disponible", Icons.Outlined.SyncDisabled, DeviceTone.NEUTRAL)
+                fingerprint == null -> {
+                    DeviceStateHeader("Falta tu clave", Icons.Outlined.Key, DeviceTone.NEUTRAL,
+                        "Recíbela desde tu computadora o impórtala.")
+                    DeviceActionButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault)
+                }
+                status == null -> {
+                    DeviceStateHeader(
+                        if (statusLoaded) "No se pudo consultar" else "Consultando estado",
+                        if (statusLoaded) Icons.Outlined.SyncProblem else Icons.Outlined.CloudSync,
+                        if (statusLoaded) DeviceTone.NEGATIVE else DeviceTone.NEUTRAL,
+                        busy = !statusLoaded,
+                    )
+                    if (statusLoaded) DeviceActionButton("Reintentar", Icons.Outlined.Refresh,
+                        onClick = { statusLoaded = false; refreshTick++ })
+                }
+                enabled -> {
+                    val phase = status?.phase.orEmpty()
+                    when {
+                        working -> DeviceStateHeader("Aplicando cambio", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
+                        !connected -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
+                            "Se reanudará al conectar este equipo.")
+                        phase == "Sincronizada" && vault.busy -> DeviceStateHeader("Actualizando bóveda", Icons.Outlined.CloudDownload,
+                            DeviceTone.ACCENT, busy = true)
+                        phase == "Sincronizada" -> DeviceStateHeader("Todo al día", Icons.Outlined.CloudDone, DeviceTone.POSITIVE)
+                        phase == "Sincronizando…" -> DeviceStateHeader("Sincronizando", Icons.Outlined.CloudSync, DeviceTone.ACCENT, busy = true)
+                        phase.startsWith("Activa también") -> DeviceStateHeader("Falta activar en tu PC", Icons.Outlined.Devices, DeviceTone.ACCENT,
+                            "Activa Sincronizar bóveda en la computadora.")
+                        phase.startsWith("La última ronda falló") -> DeviceStateHeader("Sincronización detenida", Icons.Outlined.SyncProblem, DeviceTone.NEGATIVE,
+                            "Puedes reintentar la conexión.")
+                        else -> DeviceStateHeader("Esperando al equipo", Icons.Outlined.CloudSync, DeviceTone.NEUTRAL)
+                    }
+                    ToggleRow("Sincronizar este equipo", checked = true, enabled = !working, onChecked = { checked ->
+                        if (!checked) {
+                            working = true
+                            error = null
+                            bridge.disable(deviceId) { done ->
+                                working = false
+                                if (done == null) error = "No se pudo desactivar. Inténtalo de nuevo."
+                                refreshTick++
+                            }
+                        }
+                    })
+                    if (connected && phase != "Sincronizada" && phase != "Sincronizando…") {
+                        DeviceActionButton("Reintentar sincronización", Icons.Outlined.Refresh, enabled = !working,
+                            tone = DeviceTone.ACCENT, onClick = {
+                                status?.enabledFingerprint?.let { bridge.activate(deviceId, it) }
+                            })
+                    }
+                }
+                !vault.unlocked -> {
+                    DeviceStateHeader("Pendiente de activar", Icons.Outlined.SyncDisabled, DeviceTone.NEUTRAL,
+                        "Desbloquea la bóveda para continuar.")
+                    DeviceActionButton("Desbloquear bóveda", Icons.Outlined.LockOpen, onClick = onOpenVault)
+                }
+                else -> {
+                    DeviceStateHeader(if (working) "Activando sincronización" else "Desactivada",
+                        if (working) Icons.Outlined.CloudSync else Icons.Outlined.SyncDisabled,
+                        if (working) DeviceTone.ACCENT else DeviceTone.NEUTRAL,
+                        if (working) null else "Mantén tus cambios actualizados entre ambos equipos.", busy = working)
+                    DeviceActionButton("Activar sincronización", Icons.Outlined.Sync,
+                        enabled = !working && !vault.busy, primary = true, onClick = {
+                            working = true
+                            error = null
+                            bridge.prepare(deviceId, fingerprint) { repository ->
+                                if (repository == null) {
+                                    working = false
+                                    error = "No se pudo activar. Comprueba que el equipo sigue vinculado."
+                                    return@prepare
+                                }
+                                vaultController.attachSyncedRepository(repository) {
+                                    bridge.activate(deviceId, fingerprint)
+                                    working = false
+                                    refreshTick++
+                                }
+                            }
+                        })
+                }
+            }
+            error?.let { message ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, modifier = Modifier.size(20.dp),
+                        tint = deviceToneColor(DeviceTone.NEGATIVE))
+                    Text(message, color = deviceToneColor(DeviceTone.NEGATIVE), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    LaunchedEffect(vault.error, vault.busy) {
+        if (working && !vault.busy && vault.error != null) {
+            working = false
+            error = vault.error
+        }
+    }
+}
