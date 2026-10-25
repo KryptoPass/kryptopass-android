@@ -11,7 +11,9 @@ reales para producción ni se transfiere una clave privada por red.
 - `openpgp-core` es Kotlin/JVM, independiente de Android/UI/red. Usa PGPainless
   **2.0.4** y los módulos Bouncy Castle **1.86**, sin instalar ni sustituir un
   proveedor JCE global. Desktop conserva GnuPG/GPGME.
-- `SealedOpenPgpKeyStore` conserva una sola identidad privada importada en
+- `OpenPgpKeyRing` conserva una lista ordenada de hasta 8 identidades privadas,
+  únicas por fingerprint (ver «Varias identidades» más abajo). La primera
+  identidad vive, como siempre, en `SealedOpenPgpKeyStore`:
   `noBackupFilesDir/kryptopass-openpgp-v1/identity.bin`. El bloque OpenPGP debe
   estar protegido por contraseña y se sella adicionalmente con el proveedor
   Android Keystore existente: AES-256-GCM, hardware y biometría fuerte por uso.
@@ -36,6 +38,59 @@ el `CryptoObject` exacto de la operación Keystore en BiometricPrompt. No hay
 fallback a un archivo privado sin sellar, biometría débil o clave de software.
 La política actual requiere API 27+ y hardware/biometría compatibles. Una
 capacidad ausente o una clave invalidada produce un error explícito.
+
+## Varias identidades (2026-10-25)
+
+- El teléfono guarda hasta 8 identidades privadas, únicas por fingerprint. El
+  orden es el de importación. La **clave por defecto** («Por defecto» en la lista; menú
+  «Usar para elementos nuevos») solo es la clave con la que se cifran los elementos
+  nuevos; se guarda como preferencia (`defaultKeyFingerprint`, inicialmente la primera).
+  No determina el `vault_id` ni reglas de Sync; `SyncHello` anuncia una clave que se posee.
+- La importación (archivo o recepción desde Desktop) es create-only: añade una
+  identidad nueva y nunca reemplaza ni modifica una guardada. Un fingerprint ya
+  guardado se rechaza («Este teléfono ya tiene esa clave.») y la novena clave
+  también («Límite de claves alcanzado.»). Cada archivo importado sigue
+  admitiendo una sola identidad.
+- Migración desde la identidad única: el archivo y el alias Keystore originales
+  no se renombran, reescriben ni borran. Con una sola identidad todo queda como
+  antes. Al añadir la segunda se escribe de forma atómica un anillo sellado nuevo
+  (`kryptopass-openpgp-keyring-v1/identity.bin`, alias propio, AES-256-GCM con
+  biometría por uso) que contiene todas las identidades, la primera copiada del
+  almacén original; desde entonces el anillo es la fuente. Si la escritura se
+  interrumpe, la identidad original sigue intacta y usable. Añadir una clave con
+  otras ya guardadas pide dos biometrías (leer las actuales y sellar el conjunto).
+- Una sola biometría y una contraseña desbloquean todas las identidades. Se
+  usa la misma contraseña para todas: una clave que no la acepta queda bloqueada
+  y sus registros se muestran como no disponibles; el desbloqueo solo falla si
+  ninguna abre.
+- Cada registro Sync se descifra con la identidad que puede abrirlo. Uno que
+  ninguna clave guardada abre («Cifrado con una clave que este teléfono no
+  tiene.») o que no se puede leer se muestra como entrada de solo lectura y se
+  cuenta como no soportada; nunca hace fallar toda la bóveda. Una entrada
+  existente se vuelve a cifrar con la clave de su sobre (`keyFingerprint`); Desktop
+  conserva los demás destinatarios.
+
+### Quitar una clave, contraseña por clave y lenguaje (2026-10-25)
+
+- «Quitar de este teléfono» borra solo esa identidad privada (secreto sellado y
+  certificado público) de este teléfono. No revoca, no publica nada, no toca
+  Desktop ni GnuPG y no elimina entradas ni historial del ledger: los registros
+  cifrados con ella pasan a «Cifrado con una clave que este teléfono no tiene.»
+  hasta que se reciba de nuevo. Pide biometría (dos si quedan otras claves, porque el
+  anillo se reescribe atómicamente sin ella). Si era la clave por defecto, la siguiente
+  pasa a serlo. Al quitar la última, la app
+  vuelve al estado sin clave. Orden seguro: primero el archivo, después el alias; un
+  marcador `identity.removing` permite limpiar un alias huérfano tras un corte. Quitar o cambiar
+  cualquier clave no toca la vinculación Sync ni el ledger si el id es opaco (vinculaciones
+  nuevas); solo una vinculación legacy sigue atada a la primera clave guardada.
+  Sin ninguna clave la pantalla de bóveda dice «Este teléfono no tiene ninguna clave»
+  (no «vacía») y Sync queda en pausa hasta añadir una.
+- Desbloquear una clave con su propia contraseña («Desbloquear» en la lista de claves)
+  abre solo esa clave, sin tocar las demás; una contraseña incorrecta la deja bloqueada.
+  Cada tarjeta ofrece «Enviar a Desktop» para cualquier identidad.
+- Regla de lenguaje: «Quitar de este teléfono» solo para esta acción local;
+  «Revocar» solo para revocación OpenPGP real, dentro de «Avanzado» y con aviso
+  («Irreversible…»); no se usa «eliminar/borrar» para claves.
 
 ## API y límites
 

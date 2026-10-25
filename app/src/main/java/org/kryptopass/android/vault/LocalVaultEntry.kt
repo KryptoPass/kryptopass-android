@@ -54,6 +54,10 @@ class LocalVaultEntry(
     val folder: List<String> = emptyList(),
     /** Icon reference; null is automatic. */
     val icon: VaultIcon? = null,
+    /** Fingerprint recorded in the envelope: the key this entry is re-encrypted with on save. */
+    val keyFingerprint: String? = null,
+    /** Short reason when no held key can show this record; such an entry is read-only. */
+    val unavailableReason: String? = null,
 ) {
     /** Snapshot token for compare-and-swap edits. Empty means the record had no heads. */
     val expectedSyncHeads: List<ByteString> =
@@ -67,11 +71,13 @@ class LocalVaultEntry(
     fun withTrash(trashed: Boolean) = LocalVaultEntry(
         id, revision, title, kind, username, password, urls, value, notes, favorite, trashed,
         expectedSyncHeads, contentSupported, hasConflict, isTombstone, folder, icon,
+        keyFingerprint, unavailableReason,
     )
 
     fun withFavorite(favorite: Boolean) = LocalVaultEntry(
         id, revision, title, kind, username, password, urls, value, notes, favorite, trashed,
         expectedSyncHeads, contentSupported, hasConflict, isTombstone, folder, icon,
+        keyFingerprint, unavailableReason,
     )
 
     override fun toString(): String = "LocalVaultEntry(<redacted>)"
@@ -242,7 +248,7 @@ object LocalVaultEntryCodec {
         expectedSyncHeads: List<ByteString> = emptyList(),
     ): LocalVaultEntry {
         return try {
-            decodeObject(bytes, recordId, revision, fingerprint, expectedSyncHeads)
+            decodeObject(bytes, recordId, revision, setOf(fingerprint), expectedSyncHeads)
         } catch (_: Exception) {
             throw IllegalArgumentException("invalid_vault_object")
         }
@@ -255,11 +261,20 @@ object LocalVaultEntryCodec {
         revision: Long,
         fingerprint: String,
         expectedSyncHeads: List<ByteString> = emptyList(),
+    ): LocalVaultEntry = decodeForSync(bytes, recordId, revision, setOf(fingerprint), expectedSyncHeads)
+
+    /** Same, accepting an envelope whose `keyFingerprint` is any of [fingerprints] (held identities). */
+    fun decodeForSync(
+        bytes: ByteArray,
+        recordId: String,
+        revision: Long,
+        fingerprints: Set<String>,
+        expectedSyncHeads: List<ByteString> = emptyList(),
     ): LocalVaultEntry {
         return try {
-            decodeObject(bytes, recordId, revision, fingerprint, expectedSyncHeads)
+            decodeObject(bytes, recordId, revision, fingerprints, expectedSyncHeads)
         } catch (_: Exception) {
-            decodeUnsupportedWrapper(bytes, recordId, revision, fingerprint, expectedSyncHeads)
+            decodeUnsupportedWrapper(bytes, recordId, revision, fingerprints, expectedSyncHeads)
         }
     }
 
@@ -268,7 +283,7 @@ object LocalVaultEntryCodec {
         bytes: ByteArray,
         recordId: String,
         revision: Long,
-        fingerprint: String,
+        fingerprints: Set<String>,
         expectedSyncHeads: List<ByteString>,
     ): LocalVaultEntry {
         try {
@@ -318,8 +333,8 @@ object LocalVaultEntryCodec {
                 input.endObject()
                 require(input.peek() == JsonToken.END_DOCUMENT)
                 require(seen - OPTIONAL_OBJECT_KEYS == REQUIRED_OBJECT_KEYS)
-                require(format == FORMAT && id == recordId && key == fingerprint)
-                require(fingerprint.matches(Regex("(?:[0-9A-F]{40}|[0-9A-F]{64})")))
+                require(format == FORMAT && id == recordId && key in fingerprints)
+                require(key!!.matches(Regex("(?:[0-9A-F]{40}|[0-9A-F]{64})")))
                 require(UUID.fromString(recordId).toString() == recordId && recordId != "00000000-0000-0000-0000-000000000000")
                 val validTitle = requireNotNull(title)
                 require(validTitle.isNotBlank() && validTitle.toByteArray(Charsets.UTF_8).size <= 512)
@@ -335,6 +350,7 @@ object LocalVaultEntryCodec {
                     hasConflict = expectedSyncHeads.size > 1,
                     folder = folder,
                     icon = icon,
+                    keyFingerprint = key,
                 ).also(::validate)
             }
         } catch (_: Exception) {
@@ -346,7 +362,7 @@ object LocalVaultEntryCodec {
         bytes: ByteArray,
         recordId: String,
         revision: Long,
-        fingerprint: String,
+        fingerprints: Set<String>,
         expectedSyncHeads: List<ByteString>,
     ): LocalVaultEntry {
         require(bytes.size in 1..MAX_PLAINTEXT_BYTES)
@@ -390,7 +406,7 @@ object LocalVaultEntryCodec {
             }
             require(input.peek() == JsonToken.END_DOCUMENT)
             require(seen.containsAll(REQUIRED_OBJECT_KEYS))
-            require(format == FORMAT && id == recordId && key == fingerprint)
+            require(format == FORMAT && id == recordId && key in fingerprints)
             val fields = requireNotNull(content)
             return LocalVaultEntry(
                 id, revision, title, fields.kind, fields.username, fields.password,
@@ -400,6 +416,7 @@ object LocalVaultEntryCodec {
                 hasConflict = expectedSyncHeads.size > 1,
                 folder = folder,
                 icon = icon,
+                keyFingerprint = key,
             ).also(::validate)
         }
     }

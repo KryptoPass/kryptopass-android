@@ -20,8 +20,10 @@ requiere versión 2 negociada por ambos.
 
 ## Sync
 
-- Vault ID = primeros 16 bytes de SHA-256("org.kryptopass.vault-id.v1\0" ||
-  bytes del fingerprint). Ambos lo derivan; la red no elige la bóveda.
+- Vault ID: en vínculos nuevos es opaco y lo elige Desktop (16 bytes aleatorios); el
+  teléfono lo adopta del primer SyncHello de ese Desktop y no depende de ninguna clave.
+  Solo los vínculos **legacy** derivan el id (primeros 16 bytes de SHA-256(
+  "org.kryptopass.vault-id.v1\0" || fingerprint de la clave principal)) y siguen igual.
 - Desktop: **Sincronizar bóveda** por teléfono guarda la selección en
   `sync-vaults-v1/` (sustituye solo la de la prueba sintética). Con la bóveda
   desbloqueada, `vault_sync/mirror.rs` intercambia cada 5 s los cambios entre la
@@ -31,9 +33,12 @@ requiere versión 2 negociada por ambos.
   lados editan, gana Desktop y la versión del teléfono queda como copia
   «(copia del teléfono)». El descifrado nunca abre pinentry.
 - Android: Dispositivos → Desktop → **Sincronizar mi bóveda** (con la bóveda
-  desbloqueada). Las credenciales locales se migran al ledger vacío antes de
-  conectar. La selección persiste por Desktop (`noBackupFilesDir/
-  kryptopass-vault-sync-v1/`) y se borra al olvidar el dispositivo o resetear.
+  desbloqueada). Con un vínculo legacy las credenciales locales se migran al ledger
+  vacío antes de conectar. En uno nuevo la app muestra «Esperando a Desktop…» hasta
+  recibir el SyncHello de Desktop; entonces crea el ledger `vault-<id>` y migra lo local.
+  El estado (legacy v1 / pendiente / adoptado v2) persiste por Desktop (`noBackupFilesDir/
+  kryptopass-vault-sync-v1/`) y se borra al olvidar el dispositivo o resetear. Sin
+  claves privadas: «En pausa: este teléfono no tiene claves», sin tocar vínculo ni ledger.
 - Orden recomendado: activar en Desktop y luego en el teléfono. Si se hace al
   revés, **Reconectar sync** en el teléfono renegocia la sesión.
 

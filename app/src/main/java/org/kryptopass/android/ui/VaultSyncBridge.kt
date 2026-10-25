@@ -7,9 +7,21 @@ import org.kryptopass.devicecore.DeviceId
 
 /** Public state of the user's vault Sync with one Desktop; never contains vault contents. */
 data class VaultSyncStatus(
+    /** True while Sync is on for the Desktop, including while it waits for Desktop or is paused. */
+    val enabled: Boolean,
+    /** Only a binding that predates opaque vault IDs records a fingerprint. */
     val enabledFingerprint: String?,
     val phase: String,
 )
+
+/** Result of [VaultSyncBridge.prepare]; [repository] is null when Sync waits for Desktop's vault ID. */
+class PreparedVaultSync(val repository: SyncedVaultRepository?)
+
+/** Phase texts shared by the backend and the screens. */
+object VaultSyncPhases {
+    const val WAITING_DESKTOP = "Esperando a Desktop…"
+    const val PAUSED_NO_KEYS = "En pausa: este teléfono no tiene claves"
+}
 
 /**
  * Sync of the user's vault with paired Desktops. Every callback runs on the main thread and
@@ -18,8 +30,8 @@ data class VaultSyncStatus(
 interface VaultSyncBridge {
     fun status(deviceId: DeviceId, callback: (VaultSyncStatus?) -> Unit)
 
-    /** Returns the adapter for enabling [deviceId], before the opt-in is recorded. */
-    fun prepare(deviceId: DeviceId, fingerprint: String, callback: (SyncedVaultRepository?) -> Unit)
+    /** Returns what enabling [deviceId] needs, before the opt-in is recorded; null on failure. */
+    fun prepare(deviceId: DeviceId, fingerprint: String, callback: (PreparedVaultSync?) -> Unit)
 
     /** Records the opt-in and starts exchanging revisions, once the local vault is in the ledger. */
     fun activate(deviceId: DeviceId, fingerprint: String)

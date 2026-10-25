@@ -1830,3 +1830,40 @@ por ADB inalámbrico, conservando datos; proceso y actividad en primer plano,
 buffer de crash vacío. No se ejecutaron tests ni instrumentación ni se inició
 una transferencia nueva. La comprobación visual durante una importación real
 queda para el usuario.
+
+
+## 2026-10-25 — Recepción de la clave elegida en Desktop
+
+El selector Desktop reutiliza KeyListDelegate y permite elegir entre las claves
+privadas locales válidas con cifrado, en vez de imponer la principal de su
+bóveda. Android ya valida contra la huella ofrecida y conserva su almacén
+create-only de una identidad, sin sustituciones ni cambios de protocolo.
+Se ajustaron únicamente los textos de oferta y finalización para describir
+la clave elegida, sin afirmar que cualquier elección abra la bóveda Desktop.
+No se modificó el receptor, el almacén ni la autorización biométrica.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. `just install` completó la actualización del
+Samsung por ADB inalámbrico, conservando datos; proceso activo y buffer de
+crash vacío. No se iniciaron transferencias ni se exportaron claves. No se
+escribieron ni ejecutaron tests o instrumentación. El almacenamiento de
+varias identidades en el teléfono sigue pendiente y no se presenta como disponible.
+
+## 2026-10-25 — Varias identidades, VaultKeys y vault_id adoptado
+
+El almacén admite hasta 8 identidades privadas, create-only y sin sustituciones
+(sustituye el límite de una identidad de la entrada anterior). La identidad
+existente se lee tal cual; el almacén nuevo se escribe de forma atómica solo al
+añadir una segunda clave. Se puede quitar una clave solo de este teléfono, sin
+revocar ni tocar Desktop, y cada clave se desbloquea por separado. Un registro
+que ninguna clave abre queda como marcador de solo lectura y no impide abrir el
+resto.
+
+El teléfono declara sus claves con `VaultKeys` (tipo 29). Los vínculos nuevos de
+Sync adoptan el `vault_id` aleatorio de Desktop; los anteriores conservan el
+derivado. Sin claves, Sync queda en pausa. La clave principal pasa a ser la
+clave por defecto para elementos nuevos.
+
+No se escribieron ni ejecutaron tests ni instrumentación. El almacén nuevo, su
+migración y la adopción del `vault_id` se compilaron pero no se probaron
+de extremo a extremo en un dispositivo.

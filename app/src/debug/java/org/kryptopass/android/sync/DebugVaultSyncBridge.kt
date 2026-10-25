@@ -13,7 +13,7 @@ class DebugVaultSyncBridge(context: Context) : VaultSyncBridge {
     override fun status(deviceId: DeviceId, callback: (VaultSyncStatus?) -> Unit) =
         owner.vaultSyncStatus(deviceId, callback)
 
-    override fun prepare(deviceId: DeviceId, fingerprint: String, callback: (SyncedVaultRepository?) -> Unit) =
+    override fun prepare(deviceId: DeviceId, fingerprint: String, callback: (org.kryptopass.android.ui.PreparedVaultSync?) -> Unit) =
         owner.prepareVaultSync(deviceId, fingerprint, callback)
 
     override fun activate(deviceId: DeviceId, fingerprint: String) = owner.activateVaultSync(deviceId, fingerprint)

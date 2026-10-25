@@ -6,6 +6,8 @@ import org.kryptopass.android.vault.storage.VaultCiphertextRepository
 import org.kryptopass.android.security.SecurityError
 import org.kryptopass.android.security.SecurityResult
 import org.kryptopass.openpgp.OpenPgpEngine
+import org.kryptopass.openpgp.OpenPgpErrorCode
+import org.kryptopass.openpgp.OpenPgpException
 import org.kryptopass.openpgp.UnlockedOpenPgpKey
 import org.kryptopass.sync.Operation
 import org.kryptopass.sync.Revision
@@ -50,6 +52,8 @@ class SyncedVaultRepository(
     localVaultId: ByteString,
     val openPgpFingerprint: String,
     private val engine: OpenPgpEngine = OpenPgpEngine(),
+    /** True for a ledger whose ID was derived from [openPgpFingerprint]; false for an opaque ID. */
+    val legacyBinding: Boolean = true,
 ) {
     val localDeviceId: ByteString = localDeviceId
     val localVaultId: ByteString = localVaultId
@@ -71,9 +75,24 @@ class SyncedVaultRepository(
     /** Count of stored revisions; changes when Sync stores a remote revision or a local save. */
     fun revisionCount(): Int = ledger.revisionCount()
 
-    /** Loads every current head, including conflicts and signed tombstones. */
+    /** Single-key convenience for callers that hold only one unlocked identity. */
     fun listEntries(
         unlockedKey: UnlockedOpenPgpKey,
+        previous: List<LocalVaultEntry> = emptyList(),
+        ensureActive: () -> Unit = {},
+    ): SyncedVaultProjection = listEntries(listOf(unlockedKey), previous, ensureActive)
+
+    /** Single-key convenience for [readAsset]. */
+    fun readAsset(sha256: String, unlockedKey: UnlockedOpenPgpKey): ByteArray? =
+        readAsset(sha256, listOf(unlockedKey))
+
+    /**
+     * Loads every current head, including conflicts and signed tombstones. Each record is opened
+     * with whichever of [unlockedKeys] can read it; a record no held key opens, or that cannot be
+     * read, becomes a read-only placeholder counted as unsupported instead of failing the vault.
+     */
+    fun listEntries(
+        unlockedKeys: List<UnlockedOpenPgpKey>,
         previous: List<LocalVaultEntry> = emptyList(),
         ensureActive: () -> Unit = {},
     ): SyncedVaultProjection {
@@ -85,8 +104,10 @@ class SyncedVaultRepository(
         var unsupportedCount = 0
         // Revisions are immutable, so an entry projected from the same single head is still
         // exact; only new or changed records are decrypted again. Conflicts always re-read.
+        val heldFingerprints = unlockedKeys.map { it.fingerprint }.toSet() +
+            (if (legacyBinding) setOf(openPgpFingerprint) else emptySet())
         val reusable = previous
-            .filter { it.expectedSyncHeads.size == 1 }
+            .filter { it.expectedSyncHeads.size == 1 && it.unavailableReason == null }
             .associateBy { it.expectedSyncHeads.single() }
         var reused = 0
 
@@ -131,9 +152,20 @@ class SyncedVaultRepository(
 
             val ciphertext = revision.ciphertext.toByteArray()
             val plaintext = try {
-                engine.decrypt(ciphertext, unlockedKey)
+                decryptWithAny(ciphertext, unlockedKeys)
+            } catch (failure: OpenPgpException) {
+                if (failure.code == OpenPgpErrorCode.KEY_CLOSED) throw failure
+                android.util.Log.w("KryptoPassVault", "Record unreadable code=${failure.code}")
+                entries += placeholder(recordId, allHeadIds, UNREADABLE_TITLE, UNREADABLE_REASON)
+                unsupportedCount++
+                continue
             } finally {
                 ciphertext.fill(0)
+            }
+            if (plaintext == null) {
+                entries += placeholder(recordId, allHeadIds, FOREIGN_KEY_TITLE, FOREIGN_KEY_REASON)
+                unsupportedCount++
+                continue
             }
             try {
                 ensureActive()
@@ -141,13 +173,19 @@ class SyncedVaultRepository(
                 if (totalPlaintextBytes > MAX_OPEN_PLAINTEXT_BYTES) {
                     throw SyncedVaultFailure("La bóveda supera el límite de memoria de esta versión.")
                 }
-                val entry = LocalVaultEntryCodec.decodeForSync(
-                    plaintext,
-                    recordId,
-                    revision = 0,
-                    fingerprint = openPgpFingerprint,
-                    expectedSyncHeads = allHeadIds,
-                )
+                val entry = try {
+                    LocalVaultEntryCodec.decodeForSync(
+                        plaintext,
+                        recordId,
+                        revision = 0,
+                        fingerprints = heldFingerprints,
+                        expectedSyncHeads = allHeadIds,
+                    )
+                } catch (_: IllegalArgumentException) {
+                    entries += placeholder(recordId, allHeadIds, UNREADABLE_TITLE, UNREADABLE_REASON)
+                    unsupportedCount++
+                    continue
+                }
                 if (!entry.contentSupported || entry.kind == LocalEntryKind.UNSUPPORTED ||
                     entry.icon is VaultIcon.Unsupported
                 ) unsupportedCount++
@@ -160,11 +198,43 @@ class SyncedVaultRepository(
         return SyncedVaultProjection(entries, unsupportedCount)
     }
 
-    /** Encrypts the current wrapper and appends it only if its exact head token still matches. */
+    /**
+     * Tries each key in order and returns the plaintext of the first that is a recipient, or null
+     * when none is. Other failures (integrity, malformed) propagate: they are not a key mismatch.
+     */
+    private fun decryptWithAny(ciphertext: ByteArray, keys: List<UnlockedOpenPgpKey>): ByteArray? {
+        for (key in keys) {
+            try {
+                return engine.decrypt(ciphertext, key)
+            } catch (failure: OpenPgpException) {
+                if (failure.code != OpenPgpErrorCode.WRONG_RECIPIENT) throw failure
+            }
+        }
+        return null
+    }
+
+    private fun placeholder(recordId: String, heads: List<ByteString>, title: String, reason: String) = LocalVaultEntry(
+        id = recordId,
+        revision = 0,
+        title = title,
+        kind = LocalEntryKind.UNSUPPORTED,
+        notes = reason,
+        expectedSyncHeads = heads,
+        contentSupported = false,
+        hasConflict = heads.size > 1,
+        unavailableReason = reason,
+    )
+
+    /**
+     * Encrypts the current wrapper and appends it only if its exact head token still matches. The
+     * object is sealed to [keyFingerprint] (default: the primary identity) with its certificate
+     * [openPgpCertificate]; Desktop preserves the object's other recipients.
+     */
     fun save(
         entry: LocalVaultEntry,
         unlockedKey: UnlockedOpenPgpKey,
         openPgpCertificate: ByteArray,
+        keyFingerprint: String = openPgpFingerprint,
     ): Revision {
         if (!entry.isEditable) {
             throw SyncedVaultFailure(readOnlyReason(entry))
@@ -181,10 +251,10 @@ class SyncedVaultRepository(
             throw SyncException(SyncError.HEAD_CONFLICT)
         }
 
-        val plaintext = LocalVaultEntryCodec.encode(entry, openPgpFingerprint)
+        val plaintext = LocalVaultEntryCodec.encode(entry, keyFingerprint)
         val certificate = openPgpCertificate.copyOf()
         val ciphertext = try {
-            engine.encrypt(plaintext, certificate, openPgpFingerprint)
+            engine.encrypt(plaintext, certificate, keyFingerprint)
         } finally {
             plaintext.fill(0)
             certificate.fill(0)
@@ -209,14 +279,14 @@ class SyncedVaultRepository(
      * Reads the icon image with this hash, fully validated; null while the ledger holds no copy.
      * A copy that fails to decrypt or validate is skipped and logged without content.
      */
-    fun readAsset(sha256: String, unlockedKey: UnlockedOpenPgpKey): ByteArray? {
+    fun readAsset(sha256: String, unlockedKeys: List<UnlockedOpenPgpKey>): ByteArray? {
         val recordId = VaultIconAssets.assetRecordId(localVaultId, sha256)
         for (head in ledger.heads(recordId)) {
             val revision = ledger.get(head.revisionId) ?: continue
             if (revision.operation != Operation.WRITE) continue
             val ciphertext = revision.ciphertext.toByteArray()
             try {
-                val plaintext = engine.decrypt(ciphertext, unlockedKey)
+                val plaintext = decryptWithAny(ciphertext, unlockedKeys) ?: continue
                 try {
                     return VaultIconAssets.decode(plaintext, sha256)
                 } finally {
@@ -239,7 +309,7 @@ class SyncedVaultRepository(
      * it. Returns false when the ledger already holds it (deduplicated by hash). A tombstoned
      * asset is written again over its tombstone, which is safe because the content is immutable.
      */
-    fun writeAsset(png: ByteArray, openPgpCertificate: ByteArray): Boolean {
+    fun writeAsset(png: ByteArray, openPgpCertificate: ByteArray, keyFingerprint: String = openPgpFingerprint): Boolean {
         val sha256 = VaultIconAssets.sha256Hex(png)
         val recordId = VaultIconAssets.assetRecordId(localVaultId, sha256)
         val heads = ledger.heads(recordId)
@@ -260,7 +330,7 @@ class SyncedVaultRepository(
         val plaintext = VaultIconAssets.encode(png)
         val certificate = openPgpCertificate.copyOf()
         val ciphertext = try {
-            engine.encrypt(plaintext, certificate, openPgpFingerprint)
+            engine.encrypt(plaintext, certificate, keyFingerprint)
         } finally {
             plaintext.fill(0)
             certificate.fill(0)
@@ -353,7 +423,7 @@ class SyncedVaultRepository(
                         plaintext,
                         record.recordId,
                         record.revision,
-                        openPgpFingerprint,
+                        unlockedKey.fingerprint,
                     )
                     if (!entry.contentSupported || entry.kind == LocalEntryKind.UNSUPPORTED) {
                         throw SyncedVaultFailure("Hay contenido que Android todavía no puede editar. No se migró ningún registro.")
@@ -441,6 +511,10 @@ class SyncedVaultRepository(
 
     companion object {
         private const val SYNC_ID_BYTES = 16
+        private const val FOREIGN_KEY_TITLE = "Cifrado con otra clave"
+        private const val FOREIGN_KEY_REASON = "Cifrado con una clave que este teléfono no tiene."
+        private const val UNREADABLE_TITLE = "Registro ilegible"
+        private const val UNREADABLE_REASON = "No se pudo descifrar o leer este registro; se conserva sin cambios."
         private const val MAX_OPEN_PLAINTEXT_BYTES = 8L * 1024 * 1024
         private const val MAX_SYNC_CIPHERTEXT_BYTES = 2 * 1024 * 1024
         private const val MAX_INITIAL_BATCH_REVISIONS = 32

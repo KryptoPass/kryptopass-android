@@ -194,16 +194,19 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                             )
-                            if (!userId.revoked) Row {
-                                if (!userId.primary) {
-                                    TextButton(onClick = { pendingOperation = KeyOperation.PrimaryUserId(userId.id) }) {
-                                        Text(s(R.string.primary_identity))
-                                    }
-                                }
-                                TextButton(onClick = { pendingOperation = KeyOperation.RevokeUserId(userId.id) }) {
-                                    Text(s(R.string.revoke_identity), color = MaterialTheme.colorScheme.error)
+                            if (!userId.revoked && !userId.primary) {
+                                TextButton(onClick = { pendingOperation = KeyOperation.PrimaryUserId(userId.id) }) {
+                                    Text(s(R.string.primary_identity))
                                 }
                             }
+                        }
+                    }
+                }
+                val revocable = info?.userIds.orEmpty().filter { !it.revoked }
+                if (revocable.isNotEmpty()) AdvancedSection("Irreversible: invalida la identidad para todos los que reciban la revocación.") {
+                    revocable.forEach { userId ->
+                        TextButton(onClick = { pendingOperation = KeyOperation.RevokeUserId(userId.id) }) {
+                            Text("${s(R.string.revoke_identity)}: ${userId.id}", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -229,23 +232,30 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (!subkey.primary && !subkey.revoked) Row {
+                            if (!subkey.primary && !subkey.revoked) {
                                 TextButton(onClick = { chooser = "expiry:${subkey.fingerprint.value}" }) { Text(s(R.string.change_expiry)) }
-                                TextButton(onClick = { pendingOperation = KeyOperation.RevokeSubkey(subkey.fingerprint.value) }) {
-                                    Text(s(R.string.revoke_subkey), color = MaterialTheme.colorScheme.error)
-                                }
                             }
+                        }
+                    }
+                }
+                val revocable = info?.subkeys.orEmpty().filter { !it.primary && !it.revoked }
+                if (revocable.isNotEmpty()) AdvancedSection("Irreversible: invalida la subclave para todos los que reciban la revocación.") {
+                    revocable.forEach { subkey ->
+                        TextButton(onClick = { pendingOperation = KeyOperation.RevokeSubkey(subkey.fingerprint.value) }) {
+                            Text("${s(R.string.revoke_subkey)}: ${subkey.fingerprint.value.takeLast(8)}", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
             }
             else -> {
                 InfoCard("Guarda un certificado de revocación fuera del teléfono: si pierdes la clave o te la roban, publicarlo la invalida.")
-                PrimaryButton(s(R.string.revocation_certificate), Icons.Outlined.Description) {
-                    pendingOperation = KeyOperation.RevocationCertificate
-                }
-                TextButton(onClick = { confirmRevokeKey = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(s(R.string.revoke_key), color = MaterialTheme.colorScheme.error)
+                AdvancedSection("Irreversible: invalida la clave para todos los que reciban la revocación.") {
+                    PrimaryButton(s(R.string.revocation_certificate), Icons.Outlined.Description) {
+                        pendingOperation = KeyOperation.RevocationCertificate
+                    }
+                    TextButton(onClick = { confirmRevokeKey = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(s(R.string.revoke_key), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
@@ -295,6 +305,17 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
                 }
             }
         }
+    }
+}
+
+/** Revocation is permanent, so it sits behind an explicit expander with a one-line warning. */
+@Composable
+private fun AdvancedSection(warning: String, content: @Composable ColumnScope.() -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Ocultar avanzado" else "Avanzado") }
+    if (expanded) {
+        Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Column { content() }
     }
 }
 

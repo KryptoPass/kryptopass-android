@@ -113,8 +113,8 @@
   <string name="delete">Eliminar</string>
   <string name="delete_folder">Eliminar carpeta</string>
   <string name="delete_folder_notice">Los elementos y subcarpetas de ejemplo pasarán al nivel superior.</string>
-  <string name="delete_key">Eliminar material local</string>
-  <string name="delete_key_hint">Eliminar material local no revoca una clave. Esta vista previa no modifica ningún llavero.</string>
+  <string name="delete_key">Quitar de este teléfono</string>
+  <string name="delete_key_hint">Solo quita la clave de este teléfono. No revoca nada.</string>
   <string name="delete_permanently">Eliminar definitivamente</string>
   <string name="design_reference">Referencia de diseño</string>
   <string name="digits">Dígitos</string>

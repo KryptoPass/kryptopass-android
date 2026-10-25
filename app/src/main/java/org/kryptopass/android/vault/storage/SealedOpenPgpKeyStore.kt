@@ -13,21 +13,35 @@ import org.kryptopass.android.security.failure
 import java.security.MessageDigest
 import javax.crypto.Cipher
 
-/** Selects one create-only file and Keystore alias pair for an OpenPGP identity. */
+/**
+ * Selects the storage of an OpenPGP identity set. The first three values describe the original
+ * single-identity file and Keystore alias, which are never renamed or rewritten by the multi-key
+ * layout; the `ring*` values describe the additional sealed file that holds every identity once
+ * a second one is added (see [OpenPgpKeyRing]).
+ */
 enum class OpenPgpKeyStoreProfile(
     internal val directoryName: String,
     internal val keyProfileId: ProfileId,
     internal val aadDomain: String,
+    internal val ringDirectoryName: String,
+    internal val ringKeyProfileId: ProfileId,
+    internal val ringAadDomain: String,
 ) {
     NORMAL(
         "kryptopass-openpgp-v1",
         requireProfileId("openpgp-key-v1"),
         "org.kryptopass.android.openpgp-key.v1\u0000",
+        "kryptopass-openpgp-keyring-v1",
+        requireProfileId("openpgp-keyring-v1"),
+        "org.kryptopass.android.openpgp-keyring.v1\u0000",
     ),
     SYNTHETIC_DEBUG(
         "kryptopass-openpgp-synthetic-debug-v1",
         requireProfileId("openpgp-synthetic-debug-key-v1"),
         "org.kryptopass.android.openpgp-synthetic-debug-key.v1\u0000",
+        "kryptopass-openpgp-synthetic-debug-keyring-v1",
+        requireProfileId("openpgp-synthetic-debug-keyring-v1"),
+        "org.kryptopass.android.openpgp-synthetic-debug-keyring.v1\u0000",
     ),
 }
 
@@ -119,6 +133,45 @@ class SealedOpenPgpKeyStore(
             parsed.clear()
         }
     }
+
+    /** True while an interrupted "remove from this phone" may have left an alias without a record. */
+    internal fun removalPending(): Boolean = file.removalMarked()
+
+    /**
+     * First step of removal: marks it, then deletes the record (never the alias first), so a crash
+     * leaves either the intact record or a marked orphan alias that [finishInterruptedRemoval] cleans.
+     */
+    internal fun beginRemoval(): SecurityResult<Unit> {
+        when (val marked = file.markRemoval()) {
+            is SecurityResult.Failure -> return marked
+            is SecurityResult.Success -> Unit
+        }
+        return file.deleteRecord()
+    }
+
+    /** Deletes the alias of a record that is already gone, then clears the marker. */
+    internal fun finishInterruptedRemoval(): SecurityResult<Unit> {
+        when (val read = file.read()) {
+            is SecurityResult.Failure -> return read
+            is SecurityResult.Success -> if (read.value != null) {
+                read.value?.fill(0)
+                return failure(SecurityError.INVALID_OPERATION)
+            }
+        }
+        when (val deleted = try {
+            keyProvider.deleteKey(keyProfileId)
+        } catch (_: Exception) {
+            failure(SecurityError.BACKEND_UNAVAILABLE)
+        }) {
+            is SecurityResult.Failure -> return deleted
+            is SecurityResult.Success -> Unit
+        }
+        file.clearRemovalMark()
+        return SecurityResult.Success(Unit)
+    }
+
+    /** Clears a stale marker once the record is known to exist again. */
+    internal fun abandonRemovalMark() = file.clearRemovalMark()
 
     /**
      * Prepares first import only. The OpenPGP engine must validate the certificate/private-key
@@ -577,16 +630,16 @@ class PendingOpenPgpKeyWrite internal constructor(
     private val prepared: PreparedAead,
     /** Null when replacing an existing identity: the record and its alias already exist. */
     private val reservation: OpenPgpIdentityCreationReservation?,
-) : AutoCloseable {
+) : PendingKeyRingWrite {
     private val replacing = reservation == null
 
-    val cryptoObject: BiometricPrompt.CryptoObject
+    override val cryptoObject: BiometricPrompt.CryptoObject
         get() = prepared.cryptoObject
 
     private var finished = false
 
     @Synchronized
-    fun finish(authenticatedCipher: Cipher): SecurityResult<Unit> {
+    override fun finish(authenticatedCipher: Cipher): SecurityResult<Unit> {
         if (finished) return failure(SecurityError.INVALID_OPERATION)
         finished = true
         var storageAttempted = false

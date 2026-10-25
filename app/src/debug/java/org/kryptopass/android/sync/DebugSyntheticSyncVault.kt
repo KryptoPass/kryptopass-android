@@ -93,7 +93,7 @@ class DebugSyntheticSyncVault(private val context: Context, private val profile:
     fun snapshot(peer: DeviceId, phase: String, automaticRounds: Boolean = false): SyntheticSyncSnapshot {
         val binding = existingBinding(peer) ?: return SyntheticSyncSnapshot(false)
         return withRepository(peer, binding) { repository, key, _ ->
-            SyntheticSyncSnapshot(true, binding.ledger.revisionCount(), phase, repository.listEntries(key).entries, automaticRounds)
+            SyntheticSyncSnapshot(true, binding.ledger.revisionCount(), phase, repository.listEntries(listOf(key)).entries, automaticRounds)
         }
     }
 
@@ -108,7 +108,7 @@ class DebugSyntheticSyncVault(private val context: Context, private val profile:
                     password = "synthetic-android-password", notes = "Solo datos de prueba",
                 ), key, certificate)
             } else {
-                val current = repository.listEntries(key).entries.singleOrNull { it.id == recordId }
+                val current = repository.listEntries(listOf(key)).entries.singleOrNull { it.id == recordId }
                     ?: error("synthetic_sync_record_unavailable")
                 check(current.isEditable) { "synthetic_sync_record_read_only" }
                 when (action) {

@@ -62,6 +62,14 @@ La clave del almacén exige autenticación por operación.
    prueba de descifrado de un desafío no sensible. Una descarga completa
    no se muestra como identidad importada si el usuario cancela la protección.
 
+## Gestión de claves en el teléfono (2026-10-25)
+
+La lista de claves muestra una tarjeta por identidad (Principal, Bloqueada o
+Desbloqueada), «Desbloquear» con la contraseña propia de esa clave y un menú
+con «Enviar a Desktop» (cualquier clave), «Quitar de este teléfono» (solo local,
+no revoca ni toca Desktop) y «Avanzado» (edición y revocación OpenPGP, solo la
+principal). Detalle en [openpgp-local-vault-v1.md](openpgp-local-vault-v1.md).
+
 ## Reglas que debe cumplir el siguiente hito
 
 - Operación independiente de Sync: nunca transmitir automáticamente claves
@@ -77,8 +85,11 @@ La clave del almacén exige autenticación por operación.
   objeto; la autenticación corresponde a Noise y al trust local.
 - Sin claves, contraseñas, payloads Protobuf ni SDP en logs o reportes; sin
   temporales persistentes de exportación. El secreto nunca atraviesa QML/Compose.
-- Importación create-only: una identidad existente o almacenamiento incoherente
-  produce error; nunca reemplazo silencioso. La UI debe explicar la recuperación
+- Importación create-only: una clave con otro fingerprint se **añade** como
+  identidad adicional (hasta 8; ver
+  [openpgp-local-vault-v1.md](openpgp-local-vault-v1.md)); el mismo
+  fingerprint, el límite o un almacenamiento incoherente producen error; nunca
+  reemplazo silencioso de una identidad guardada. La UI debe explicar la recuperación
   sin reiniciar trust ni borrar la bóveda existente.
 - Pruebas con claves sintéticas y el mismo código de producto, incluyendo
   ausencia de aprobaciones, rechazo, repetición, sesión sustituida, cortes,

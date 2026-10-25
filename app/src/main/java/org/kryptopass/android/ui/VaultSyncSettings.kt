@@ -37,12 +37,29 @@ internal fun VaultSyncSettings(
         }
     }
     val fingerprint = vault.key?.fingerprint
-    val enabled = status?.enabledFingerprint != null
+    val enabled = status?.enabled == true
     val connected = connection == DeviceConnectionStatus.CONNECTED
     KryptoCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {
                 bridge == null -> DeviceStateHeader("No disponible", Icons.Outlined.SyncDisabled, DeviceTone.NEUTRAL)
+                // No private key held: Sync is paused, not broken, and resumes once a key is added.
+                enabled && fingerprint == null -> {
+                    DeviceStateHeader(VaultSyncPhases.PAUSED_NO_KEYS, Icons.Outlined.PauseCircle, DeviceTone.NEUTRAL,
+                        "Se reanudará al añadir una clave.")
+                    DeviceActionButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault)
+                    ToggleRow("Sincronizar este equipo", checked = true, enabled = !working, onChecked = { checked ->
+                        if (!checked) {
+                            working = true
+                            error = null
+                            bridge.disable(deviceId) { done ->
+                                working = false
+                                if (done == null) error = "No se pudo desactivar. Inténtalo de nuevo."
+                                refreshTick++
+                            }
+                        }
+                    })
+                }
                 fingerprint == null -> {
                     DeviceStateHeader("Falta tu clave", Icons.Outlined.Key, DeviceTone.NEUTRAL,
                         "Recíbela desde tu computadora o impórtala.")
@@ -62,6 +79,8 @@ internal fun VaultSyncSettings(
                     val phase = status?.phase.orEmpty()
                     when {
                         working -> DeviceStateHeader("Aplicando cambio", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
+                        phase == VaultSyncPhases.WAITING_DESKTOP -> DeviceStateHeader(VaultSyncPhases.WAITING_DESKTOP,
+                            Icons.Outlined.CloudSync, DeviceTone.NEUTRAL, busy = true)
                         !connected -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
                             "Se reanudará al conectar este equipo.")
                         phase == "Sincronizada" && vault.busy -> DeviceStateHeader("Actualizando bóveda", Icons.Outlined.CloudDownload,
@@ -85,10 +104,11 @@ internal fun VaultSyncSettings(
                             }
                         }
                     })
-                    if (connected && phase != "Sincronizada" && phase != "Sincronizando…") {
+                    if (connected && phase != "Sincronizada" && phase != "Sincronizando…" &&
+                        phase != VaultSyncPhases.WAITING_DESKTOP) {
                         DeviceActionButton("Reintentar sincronización", Icons.Outlined.Refresh, enabled = !working,
                             tone = DeviceTone.ACCENT, onClick = {
-                                status?.enabledFingerprint?.let { bridge.activate(deviceId, it) }
+                                bridge.activate(deviceId, status?.enabledFingerprint ?: fingerprint)
                             })
                     }
                 }
@@ -106,13 +126,19 @@ internal fun VaultSyncSettings(
                         enabled = !working && !vault.busy, primary = true, onClick = {
                             working = true
                             error = null
-                            bridge.prepare(deviceId, fingerprint) { repository ->
-                                if (repository == null) {
+                            bridge.prepare(deviceId, fingerprint) { prepared ->
+                                if (prepared == null) {
                                     working = false
                                     error = "No se pudo activar. Comprueba que el equipo sigue vinculado."
                                     return@prepare
                                 }
-                                vaultController.attachSyncedRepository(repository) {
+                                val repository = prepared.repository
+                                if (repository == null) {
+                                    // The computer announces the vault; nothing to attach yet.
+                                    bridge.activate(deviceId, fingerprint)
+                                    working = false
+                                    refreshTick++
+                                } else vaultController.attachSyncedRepository(repository) {
                                     bridge.activate(deviceId, fingerprint)
                                     working = false
                                     refreshTick++

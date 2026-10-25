@@ -149,13 +149,18 @@ fun LocalVaultScreen(
             TextButton(onClick = { controller.refresh() }, enabled = !snapshot.busy) { Text("Volver a cargar") }
         }
         val key = snapshot.key
-        if (key == null && snapshot.ready && snapshot.error == null) {
+        if ((key == null || manualImport) && snapshot.ready && snapshot.error == null) {
             when {
                 manualImport -> {
                     LocalVaultStatePanel(
                         icon = Icons.Outlined.FileDownload,
-                        title = "Importar una clave",
-                        message = "Selecciona tu archivo de clave privada OpenPGP protegido con contraseña.",
+                        title = if (snapshot.keys.isEmpty()) "Importar una clave" else "Añadir otra clave",
+                        message = if (snapshot.keys.isEmpty()) {
+                            "Selecciona tu archivo de clave privada OpenPGP protegido con contraseña."
+                        } else {
+                            "Este teléfono guarda ${snapshot.keys.size} clave(s). Selecciona otro archivo con una sola identidad " +
+                                "para añadirla; ninguna clave guardada se sustituye."
+                        },
                         action = "Elegir archivo", enabled = !snapshot.busy,
                         onAction = { picker.launch(arrayOf("*/*")) },
                     )
@@ -163,8 +168,8 @@ fun LocalVaultScreen(
                 keyOnly -> {
                     LocalVaultStatePanel(
                         icon = Icons.Outlined.Key,
-                        title = "Todavía no tienes claves",
-                        message = "Tu clave OpenPGP protege los elementos de tu bóveda. Importa la misma que usas en Desktop.",
+                        title = "Todavía no hay claves",
+                        message = "Todavía no hay claves en este teléfono. Importa la que usas en Desktop.",
                         action = "Importar desde archivo", enabled = !snapshot.busy,
                         onAction = openManualImport,
                     )
@@ -174,13 +179,21 @@ fun LocalVaultScreen(
                         onClick = openDevices,
                     )
                 }
-                else -> LocalVaultStatePanel(
-                    icon = Icons.Outlined.Inventory2,
-                    title = "Tu bóveda está vacía",
-                    message = "Aquí guardarás tus accesos y notas. Añade primero tu clave en Claves para empezar.",
-                    action = "Ir a Claves", enabled = !snapshot.busy,
-                    onAction = openKeys,
-                )
+                // Without a private key the items cannot be opened, which is not the same as having none.
+                else -> {
+                    LocalVaultStatePanel(
+                        icon = Icons.Outlined.Key,
+                        title = "Este teléfono no tiene ninguna clave",
+                        message = "Tus elementos siguen guardados. Añade una clave para abrirlos.",
+                        action = "Importar desde archivo", enabled = !snapshot.busy,
+                        onAction = openManualImport,
+                    )
+                    ActionRow(
+                        title = "Recibir mi clave desde Desktop",
+                        subtitle = "Desde tus dispositivos vinculados",
+                        onClick = openDevices,
+                    )
+                }
             }
         } else if (key != null) {
             if (keyOnly) {
@@ -195,7 +208,7 @@ fun LocalVaultScreen(
                     Icon(Icons.Outlined.Lock, null, modifier = Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
                     Text("Tu bóveda, en pausa", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
                     Text(
-                        "Desbloquéala para consultar y editar tus accesos y notas.",
+                        "Desbloquea tus claves para ver tus elementos",
                         style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
                     )
                     PrimaryButton("Desbloquear bóveda", Icons.Outlined.LockOpen, enabled = !snapshot.busy) {
@@ -356,7 +369,7 @@ private fun LocalEntryEditor(
                     urls.lines().map(String::trim).filter(String::isNotEmpty), value, notes,
                     entry.favorite, entry.trashed,
                     entry.expectedSyncHeads, entry.contentSupported, entry.hasConflict, entry.isTombstone,
-                    entry.folder, icon,
+                    entry.folder, icon, entry.keyFingerprint,
                 ), pickedIcon?.takeIf { (icon as? VaultIcon.Image)?.sha256 == it.sha256 }?.png)
             }) { Text("Guardar cifrado") }
         },

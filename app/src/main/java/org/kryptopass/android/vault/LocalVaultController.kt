@@ -19,8 +19,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kryptopass.android.security.SecurityError
 import org.kryptopass.android.security.SecurityResult
-import org.kryptopass.android.vault.storage.SealedOpenPgpKeyStore
+import org.kryptopass.android.vault.storage.AddIdentityOutcome
+import org.kryptopass.android.vault.storage.OpenPgpKeyRing
+import org.kryptopass.android.vault.storage.ProtectedKeyBlock
 import org.kryptopass.android.vault.storage.StoredOpenPgpIdentity
+import org.kryptopass.android.vault.storage.wipeAll
 import org.kryptopass.android.vault.storage.VaultCiphertextRepository
 import org.kryptopass.openpgp.OpenPgpEngine
 import org.kryptopass.openpgp.OpenPgpException
@@ -36,6 +39,7 @@ import javax.crypto.Cipher
 
 class LocalVaultSnapshot(
     val ready: Boolean = false,
+    /** The phone's primary identity (the first one stored). */
     val key: OpenPgpKeySummary? = null,
     val importCandidate: OpenPgpKeySummary? = null,
     val unlocked: Boolean = false,
@@ -45,6 +49,10 @@ class LocalVaultSnapshot(
     val error: String? = null,
     /** Decoded icon images by SHA-256, in memory only; dropped when the vault locks. */
     val iconImages: Map<String, Bitmap> = emptyMap(),
+    /** Every held private identity in stored order; [key] is the first. */
+    val keys: List<OpenPgpKeySummary> = emptyList(),
+    /** Fingerprints of the identities currently opened; a held identity not listed is locked. */
+    val openFingerprints: Set<String> = emptySet(),
 ) {
     override fun toString() = "LocalVaultSnapshot(<redacted>)"
 }
@@ -55,16 +63,38 @@ typealias AuthenticateVault = suspend (BiometricPrompt.CryptoObject) -> Cipher?
 class LocalVaultController(context: Context) : AutoCloseable {
     private val context = context.applicationContext
     private val engine = OpenPgpEngine()
-    private val keyStore = SealedOpenPgpKeyStore(this.context)
+    private val keyRing = OpenPgpKeyRing(this.context)
     private val repository = VaultCiphertextRepository(this.context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(LocalVaultSnapshot())
     val state = mutable.asStateFlow()
     private val boundary = Any()
     @Volatile private var generation = 0L
-    private var identity: StoredOpenPgpIdentity? = null
-    private var unlockedKey: UnlockedOpenPgpKey? = null
-    private var openingKey: UnlockedOpenPgpKey? = null
+    private var identities: List<StoredOpenPgpIdentity> = emptyList()
+    /** The primary identity: the first one stored. */
+    private val identity: StoredOpenPgpIdentity? get() = identities.firstOrNull()
+    /** The key that encrypts new entries; unrelated to which records Sync exchanges. */
+    private val defaultIdentity: StoredOpenPgpIdentity?
+        get() {
+            val wanted = DefaultKeyPreference.resolve(context, identities.map { it.fingerprint })
+            return identities.firstOrNull { it.fingerprint == wanted } ?: identity
+        }
+
+    /** Fingerprint of the key used for new entries, or null without keys. */
+    fun defaultFingerprint(): String? = synchronized(boundary) { defaultIdentity?.fingerprint }
+
+    /** Makes [fingerprint] the key for new entries. Existing records and Sync are untouched. */
+    fun setDefaultKey(fingerprint: String): Boolean = synchronized(boundary) {
+        if (closed || identities.none { it.fingerprint == fingerprint }) return@synchronized false
+        DefaultKeyPreference.save(context, fingerprint)
+    }
+
+    /** A legacy ledger belongs to the first stored key; an adopted one only needs some held key. */
+    private fun repositoryFitsKeys(repository: SyncedVaultRepository): Boolean =
+        if (repository.legacyBinding) identity?.fingerprint == repository.openPgpFingerprint else identities.isNotEmpty()
+    /** Keys opened by the last unlock; may omit identities whose passphrase differs. */
+    private var unlockedKeys: List<UnlockedOpenPgpKey> = emptyList()
+    private var openingKeys: List<UnlockedOpenPgpKey> = emptyList()
     private var stagedKey: ByteArray? = null
     private var syncedRepository: SyncedVaultRepository? = null
     private var syncAuthorityCommitted = false
@@ -79,8 +109,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     /** Opts this controller into the supplied ledger while it is locked and idle. */
     fun bindSyncedRepository(repository: SyncedVaultRepository): Boolean = synchronized(boundary) {
-        if (closed || mutable.value.busy || unlockedKey != null || !mutable.value.ready) return@synchronized false
-        if (identity?.fingerprint != repository.openPgpFingerprint) return@synchronized false
+        if (closed || mutable.value.busy || unlockedKeys.isNotEmpty() || !mutable.value.ready) return@synchronized false
+        if (!repositoryFitsKeys(repository)) return@synchronized false
         val current = syncedRepository
         if (current != null && current !== repository) return@synchronized false
         syncedRepository = repository
@@ -89,12 +119,15 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     /** Drops only the controller's optional backend binding; it never removes ledger data. */
     fun unbindSyncedRepository(): Boolean = synchronized(boundary) {
-        if (closed || mutable.value.busy || unlockedKey != null || syncAuthorityCommitted) return@synchronized false
+        if (closed || mutable.value.busy || unlockedKeys.isNotEmpty() || syncAuthorityCommitted) return@synchronized false
         syncedRepository = null
         true
     }
 
     fun hasSyncedRepository(): Boolean = synchronized(boundary) { syncedRepository != null }
+
+    /** Opaque ID of the ledger the vault currently reads, or null while none is attached. */
+    fun syncedVaultId(): okio.ByteString? = synchronized(boundary) { syncedRepository?.localVaultId }
 
     /** Public certificate of the stored identity, for display and export; null without a key. */
     fun publicCertificate(): ByteArray? = synchronized(boundary) { identity?.publicCertificate }
@@ -106,23 +139,26 @@ class LocalVaultController(context: Context) : AutoCloseable {
      */
     fun attachSyncedRepository(repository: SyncedVaultRepository, onAttached: () -> Unit = {}) = operation { epoch ->
         val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
-        if (stored.fingerprint != repository.openPgpFingerprint) {
+        if (!repositoryFitsKeys(repository)) {
             throw VaultFailure("La bóveda Sync configurada no corresponde a esta clave.")
         }
-        val key = synchronized(boundary) {
+        val keys = synchronized(boundary) {
             val current = syncedRepository
-            if (current != null && current !== repository) throw VaultFailure("Ya hay otra bóveda Sync vinculada.")
+            if (current != null && current !== repository && current.legacyBinding && repository.legacyBinding) {
+                throw VaultFailure("Ya hay otra bóveda Sync vinculada.")
+            }
+            if (current != null && current !== repository) loadedSyncRevisionCount = -1
             syncedRepository = repository
-            unlockedKey
+            unlockedKeys
         }
-        if (key != null) {
+        if (keys.isNotEmpty()) {
             val projection = withContext(Dispatchers.IO) {
                 ensureCurrent(epoch)
                 if (!repository.hasRevisions() && this@LocalVaultController.repository.listIds().required().isNotEmpty()) {
-                    repository.migrateLegacyVault(this@LocalVaultController.repository, key)
+                    repository.migrateLegacyVault(this@LocalVaultController.repository, primaryKey(keys, stored))
                 }
                 markSyncAuthorityCommitted(epoch)
-                loadEntries(key, stored.fingerprint, repository, epoch)
+                loadEntries(keys, stored.fingerprint, repository, epoch)
             }
             synchronized(boundary) {
                 ensureCurrent(epoch)
@@ -139,7 +175,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
     /** Rereads the open vault when Sync stored revisions since the last projection. */
     fun reloadIfLedgerChanged() {
         val selected = synchronized(boundary) {
-            if (closed || mutable.value.busy || unlockedKey == null) return
+            if (closed || mutable.value.busy || unlockedKeys.isEmpty()) return
             syncedRepository ?: return
         }
         scope.launch {
@@ -151,10 +187,10 @@ class LocalVaultController(context: Context) : AutoCloseable {
             android.util.Log.i("KryptoPassVault", "Ledger changed; reloading vault loaded=$loadedSyncRevisionCount now=$count")
             operation { epoch ->
                 val stored = identity ?: return@operation
-                val key = synchronized(boundary) { unlockedKey } ?: return@operation
+                val keys = synchronized(boundary) { unlockedKeys }.takeIf { it.isNotEmpty() } ?: return@operation
                 val projection = withContext(Dispatchers.IO) {
                     ensureCurrent(epoch)
-                    loadEntries(key, stored.fingerprint, selected, epoch)
+                    loadEntries(keys, stored.fingerprint, selected, epoch)
                 }
                 synchronized(boundary) {
                     ensureCurrent(epoch)
@@ -169,49 +205,54 @@ class LocalVaultController(context: Context) : AutoCloseable {
     }
 
     fun refresh() = operation { epoch ->
-        val stored = withContext(Dispatchers.IO) { keyStore.readIdentity().required() }
-        val summary = withContext(Dispatchers.Default) {
-            stored?.let {
-                val certificate = it.publicCertificate
-                try {
-                    engine.inspectPublicCertificate(certificate).also { summary ->
-                        require(summary.fingerprint == it.fingerprint && summary.canEncrypt)
-                    }.copy(
-                        // The store only accepts a passphrase-protected private key, sealed
-                        // separately; the public certificate alone would report neither.
-                        hasSecretKey = true,
-                        isPassphraseProtected = true,
-                    )
-                } finally { certificate.fill(0) }
-            }
-        }
-        if (stored == null) {
+        val stored = withContext(Dispatchers.IO) { keyRing.readIdentities().required() }
+        val summaries = withContext(Dispatchers.Default) { stored.map { summarize(it) } }
+        if (stored.isEmpty()) {
             val remaining = withContext(Dispatchers.IO) { repository.listIds().required() }
             if (remaining.isNotEmpty()) throw VaultFailure("Falta la clave de una bóveda existente. No se reemplazará automáticamente.")
         }
         synchronized(boundary) {
             if (epoch == generation && !closed) {
-                // Rereading the same identity must not hide an open vault: the unlocked key
-                // stays valid, so only a different (or removed) identity resets the state.
-                val sameIdentity = stored != null && stored.fingerprint == identity?.fingerprint
-                identity = stored
-                if (sameIdentity && unlockedKey != null) {
+                // Rereading the same identities must not hide an open vault: the unlocked keys
+                // stay valid, so only a different (or removed) set resets the state.
+                val sameIdentity = stored.isNotEmpty() &&
+                    stored.map { it.fingerprint } == identities.map { it.fingerprint }
+                identities = stored
+                if (sameIdentity && unlockedKeys.isNotEmpty()) {
                     android.util.Log.i("KryptoPassVault", "Vault refresh kept the open vault")
-                    mutable.value = snapshot(unlocked = true)
+                    mutable.value = snapshot(unlocked = true, key = summaries.firstOrNull(), keys = summaries)
                 } else {
-                    if (unlockedKey != null) {
-                        android.util.Log.i("KryptoPassVault", "Vault refresh found another identity, locking")
-                        unlockedKey?.close()
-                        unlockedKey = null
+                    if (unlockedKeys.isNotEmpty()) {
+                        android.util.Log.i("KryptoPassVault", "Vault refresh found other identities, locking")
+                        unlockedKeys.forEach { it.close() }
+                        unlockedKeys = emptyList()
                     }
-                    mutable.value = LocalVaultSnapshot(ready = true, key = summary)
+                    mutable.value = LocalVaultSnapshot(ready = true, key = summaries.firstOrNull(), keys = summaries)
                 }
             }
         }
     }
 
+    private fun summarize(stored: StoredOpenPgpIdentity): OpenPgpKeySummary {
+        val certificate = stored.publicCertificate
+        return try {
+            engine.inspectPublicCertificate(certificate).also { summary ->
+                require(summary.fingerprint == stored.fingerprint && summary.canEncrypt)
+            }.copy(
+                // The store only accepts a passphrase-protected private key, sealed
+                // separately; the public certificate alone would report neither.
+                hasSecretKey = true,
+                isPassphraseProtected = true,
+            )
+        } finally { certificate.fill(0) }
+    }
+
+    /** The unlocked session of the primary identity, which the legacy SQLite vault needs. */
+    private fun primaryKey(keys: List<UnlockedOpenPgpKey>, primary: StoredOpenPgpIdentity): UnlockedOpenPgpKey =
+        keys.firstOrNull { it.fingerprint == primary.fingerprint }
+            ?: throw VaultFailure("La clave principal no se abrió con esa contraseña.")
+
     fun stageImport(uri: Uri) = operation { epoch ->
-        if (identity != null) throw VaultFailure("Ya hay una clave importada. No se sustituirá.")
         val bytes = withContext(Dispatchers.IO) {
             val buffer = ByteArray(MAX_KEY_BYTES + 1)
             try {
@@ -233,6 +274,10 @@ class LocalVaultController(context: Context) : AutoCloseable {
         try {
             val summary = withContext(Dispatchers.Default) { engine.inspectPrivateKey(bytes) }
             synchronized(boundary) {
+                if (identities.any { it.fingerprint == summary.fingerprint }) {
+                    throw VaultFailure("Este teléfono ya tiene esa clave.")
+                }
+                if (identities.size >= OpenPgpKeyRing.MAX_IDENTITIES) throw VaultFailure("Límite de claves alcanzado.")
                 if (epoch == generation && !closed) {
                     stagedKey?.fill(0)
                     stagedKey = bytes
@@ -261,41 +306,55 @@ class LocalVaultController(context: Context) : AutoCloseable {
             } finally { passphrase.fill('\u0000') }
             synchronized(boundary) {
                 ensureCurrent(epoch)
-                openingKey = key
+                openingKeys = listOfNotNull(key)
             }
             val certificate = withContext(Dispatchers.Default) { engine.derivePublicCertificate(bytes) }
             try {
-                val pending = withContext(Dispatchers.IO) {
-                    ensureCurrent(epoch)
-                    keyStore.prepareImport(bytes, certificate, candidate.fingerprint).required()
+                ensureCurrent(epoch)
+                // Create-only: a held identity is never replaced or modified by an import.
+                when (val outcome = keyRing.addIdentity(
+                    protectedKey = bytes,
+                    publicCertificate = certificate,
+                    fingerprint = candidate.fingerprint,
+                    authenticate = { crypto -> authenticate(crypto) },
+                    beforeCommit = { synchronized(boundary) { ensureCurrent(epoch) } },
+                )) {
+                    AddIdentityOutcome.Added -> Unit
+                    AddIdentityOutcome.Cancelled -> throw VaultFailure("Importación cancelada.")
+                    is AddIdentityOutcome.Refused -> throw VaultFailure(outcome.reason.message)
+                    is AddIdentityOutcome.Failed -> throw VaultFailure(securityMessage(outcome.code))
                 }
-                try {
-                    ensureCurrent(epoch)
-                    val cipher = authenticate(pending.cryptoObject)
-                        ?: throw VaultFailure("Importación cancelada.")
-                    withContext(Dispatchers.IO) {
-                        synchronized(boundary) {
-                            ensureCurrent(epoch)
-                            pending.finish(cipher).required()
-                        }
-                    }
-                } finally { pending.close() }
             } finally { certificate.fill(0) }
-            val stored = withContext(Dispatchers.IO) { keyStore.readIdentity().required() }
-                ?: throw VaultFailure("No se pudo comprobar la clave guardada.")
+            val stored = withContext(Dispatchers.IO) { keyRing.readIdentities().required() }
+            if (stored.none { it.fingerprint == candidate.fingerprint }) {
+                throw VaultFailure("No se pudo comprobar la clave guardada.")
+            }
+            val summaries = withContext(Dispatchers.Default) { stored.map { summarize(it) } }
             synchronized(boundary) {
                 ensureCurrent(epoch)
-                identity = stored
-                unlockedKey = key
-                transferred = true
+                val first = identities.isEmpty()
+                identities = stored
                 stagedKey?.fill(0)
                 stagedKey = null
-                mutable.value = LocalVaultSnapshot(ready = true, key = candidate, unlocked = true)
+                if (first) {
+                    unlockedKeys.forEach { it.close() }
+                    unlockedKeys = listOfNotNull(key)
+                    transferred = true
+                    mutable.value = LocalVaultSnapshot(
+                        ready = true, key = summaries.firstOrNull(), unlocked = true, keys = summaries,
+                        openFingerprints = unlockedKeys.map { it.fingerprint }.toSet(),
+                    )
+                } else {
+                    // An additional identity: lock so the next unlock opens every key together.
+                    unlockedKeys.forEach { it.close() }
+                    unlockedKeys = emptyList()
+                    mutable.value = LocalVaultSnapshot(ready = true, key = summaries.firstOrNull(), keys = summaries)
+                }
             }
         } finally {
             bytes.fill(0)
             synchronized(boundary) {
-                if (openingKey === key) openingKey = null
+                if (openingKeys.any { it === key }) openingKeys = emptyList()
             }
             if (!transferred) key?.close()
         }
@@ -310,33 +369,41 @@ class LocalVaultController(context: Context) : AutoCloseable {
             phaseStartedAt = now
         }
         val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
-        val pending = withContext(Dispatchers.IO) { keyStore.prepareUnlock(stored.fingerprint).required() }
+        val pending = withContext(Dispatchers.IO) { keyRing.prepareUnlockAll().required() }
         logPhase("prepare_keystore")
-        var key: UnlockedOpenPgpKey? = null
+        var keys: List<UnlockedOpenPgpKey> = emptyList()
         var transferred = false
         try {
             ensureCurrent(epoch)
             val cipher = authenticate(pending.cryptoObject) ?: throw VaultFailure("Desbloqueo cancelado.")
             logPhase("biometric")
-            val bytes = withContext(Dispatchers.IO) { ensureCurrent(epoch); pending.finish(cipher).required() }
+            val blocks = withContext(Dispatchers.IO) { ensureCurrent(epoch); pending.finish(cipher).required() }
             logPhase("read_protected_key")
             try {
-                key = withContext(Dispatchers.Default) { engine.unlockPrivateKey(bytes, passphrase, stored.fingerprint) }
-            } finally { bytes.fill(0); passphrase.fill('\u0000') }
+                keys = withContext(Dispatchers.Default) { openAll(blocks, passphrase) }
+            } finally { blocks.wipeAll(); passphrase.fill('\u0000') }
             logPhase("openpgp_key")
             val selectedSyncRepository = synchronized(boundary) {
                 ensureCurrent(epoch)
-                openingKey = key
+                openingKeys = keys
                 syncedRepository
             }
             val projection = withContext(Dispatchers.IO) {
                 if (selectedSyncRepository == null) {
-                    loadEntries(requireNotNull(key), stored.fingerprint, null, epoch)
+                    loadEntries(keys, stored.fingerprint, null, epoch)
                 } else {
                     try {
                         ensureCurrent(epoch)
-                        if (selectedSyncRepository.hasRevisions()) markSyncAuthorityCommitted(epoch)
-                        loadEntries(requireNotNull(key), stored.fingerprint, selectedSyncRepository, epoch)
+                        if (selectedSyncRepository.hasRevisions()) {
+                            markSyncAuthorityCommitted(epoch)
+                        } else if (this@LocalVaultController.repository.listIds().required().isNotEmpty()) {
+                            // An adopted ledger starts empty: move the older local rows in once.
+                            keys.firstOrNull { it.fingerprint == stored.fingerprint }?.let { first ->
+                                selectedSyncRepository.migrateLegacyVault(this@LocalVaultController.repository, first)
+                                markSyncAuthorityCommitted(epoch)
+                            }
+                        }
+                        loadEntries(keys, stored.fingerprint, selectedSyncRepository, epoch)
                     } catch (failure: Exception) {
                         // A failed Sync read must never silently fall back to a stale SQLite view.
                         markSyncAuthorityCommitted(epoch)
@@ -347,8 +414,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
             logPhase("entries")
             synchronized(boundary) {
                 ensureCurrent(epoch)
-                unlockedKey?.close()
-                unlockedKey = key
+                unlockedKeys.forEach { it.close() }
+                unlockedKeys = keys
                 transferred = true
                 if (selectedSyncRepository != null && projection.entries.isNotEmpty()) {
                     syncAuthorityCommitted = true
@@ -360,14 +427,38 @@ class LocalVaultController(context: Context) : AutoCloseable {
                     iconImages = projection.icons,
                 )
             }
-            android.util.Log.i("KryptoPassVault", "Unlock complete duration_ms=${SystemClock.elapsedRealtime() - startedAt} entries=${projection.entries.size}")
+            android.util.Log.i("KryptoPassVault", "Unlock complete duration_ms=${SystemClock.elapsedRealtime() - startedAt} entries=${projection.entries.size} keys=${keys.size}/${identities.size}")
         } finally {
             pending.close()
             synchronized(boundary) {
-                if (openingKey === key) openingKey = null
+                if (openingKeys === keys) openingKeys = emptyList()
             }
-            if (!transferred) key?.close()
+            if (!transferred) keys.forEach { it.close() }
         }
+    }
+
+    /**
+     * Opens every block with the one entered passphrase. A key that does not open with it stays
+     * locked (its records show as unavailable); the unlock fails only when no key opens.
+     */
+    private fun openAll(blocks: List<ProtectedKeyBlock>, passphrase: CharArray): List<UnlockedOpenPgpKey> {
+        val opened = ArrayList<UnlockedOpenPgpKey>(blocks.size)
+        var firstFailure: OpenPgpException? = null
+        try {
+            for (block in blocks) {
+                try {
+                    opened += engine.unlockPrivateKey(block.bytes, passphrase, block.fingerprint)
+                } catch (failure: OpenPgpException) {
+                    android.util.Log.w("KryptoPassVault", "Identity not opened code=${failure.code}")
+                    if (firstFailure == null) firstFailure = failure
+                }
+            }
+        } catch (failure: Throwable) {
+            opened.forEach { it.close() }
+            throw failure
+        }
+        if (opened.isEmpty()) throw firstFailure ?: VaultFailure("No se pudo abrir ninguna clave.")
+        return opened
     }
 
     /**
@@ -404,7 +495,12 @@ class LocalVaultController(context: Context) : AutoCloseable {
      */
     fun save(entry: LocalVaultEntry, iconPng: ByteArray? = null, onSaved: () -> Unit = {}) = operation { epoch ->
         val stored = identity ?: throw VaultFailure("Importa primero tu clave.")
-        val key = unlockedKey ?: throw VaultFailure("Desbloquea la bóveda para guardar.")
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda para guardar.")
+        // An existing entry keeps the key recorded in its envelope; a new one uses the default key.
+        val target = entry.keyFingerprint?.let { wanted ->
+            identities.firstOrNull { it.fingerprint == wanted }
+                ?: throw VaultFailure("Esta credencial usa una clave que este teléfono no tiene.")
+        } ?: defaultIdentity ?: stored
         if (!entry.isEditable) {
             throw VaultFailure(when {
                 entry.isTombstone -> "Esta credencial fue eliminada en una revisión Sync y no se puede editar."
@@ -418,19 +514,21 @@ class LocalVaultController(context: Context) : AutoCloseable {
         val projection = withContext(Dispatchers.IO) {
             ensureCurrent(epoch)
             if (selectedSyncRepository != null) {
-                val certificate = stored.publicCertificate
+                val certificate = target.publicCertificate
+                val targetCertificate = target.publicCertificate
                 try {
                     synchronized(boundary) { ensureCurrent(epoch) }
                     val icon = entry.icon
                     if (icon is VaultIcon.Image && iconPng != null) {
                         require(VaultIconAssets.sha256Hex(iconPng) == icon.sha256) { "vault_icon_mismatch" }
-                        selectedSyncRepository.writeAsset(iconPng, certificate)
+                        selectedSyncRepository.writeAsset(iconPng, certificate, target.fingerprint)
                         VaultIconAssets.decodeForDisplay(iconPng)?.let { iconCache.put(icon.sha256, it) }
                     }
-                    selectedSyncRepository.save(entry, key, certificate)
+                    selectedSyncRepository.save(entry, keys.first(), targetCertificate, target.fingerprint)
                     synchronized(boundary) { syncAuthorityCommitted = true }
                 } finally {
                     certificate.fill(0)
+                    targetCertificate.fill(0)
                 }
             } else {
                 if (entry.icon is VaultIcon.Image) {
@@ -448,7 +546,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                     }
                 } finally { ciphertext.fill(0) }
             }
-            loadEntries(key, stored.fingerprint, selectedSyncRepository, epoch)
+            loadEntries(keys, stored.fingerprint, selectedSyncRepository, epoch)
         }
         synchronized(boundary) {
             ensureCurrent(epoch)
@@ -469,7 +567,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
         val selectedSyncRepository = synchronized(boundary) { syncedRepository }
             ?: throw VaultFailure("Configura primero un destino Sync para migrar la bóveda.")
         val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
-        val key = unlockedKey ?: throw VaultFailure("Desbloquea la bóveda antes de migrarla.")
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda antes de migrarla.")
+        val key = primaryKey(keys, stored)
         val result = withContext(Dispatchers.IO) {
             ensureCurrent(epoch)
             try {
@@ -490,7 +589,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
         }
         val projection = withContext(Dispatchers.IO) {
             ensureCurrent(epoch)
-            loadEntries(key, stored.fingerprint, selectedSyncRepository, epoch)
+            loadEntries(keys, stored.fingerprint, selectedSyncRepository, epoch)
         }
         synchronized(boundary) {
             ensureCurrent(epoch)
@@ -504,16 +603,109 @@ class LocalVaultController(context: Context) : AutoCloseable {
         onMigrated(result)
     }
 
+    /**
+     * Opens one identity with its own passphrase, e.g. a key whose passphrase differs from the one
+     * used for the rest. Other open keys stay open; a wrong passphrase leaves this one locked.
+     */
+    fun unlockKey(fingerprint: String, passphrase: CharArray, authenticate: AuthenticateVault) =
+        operation(passphrase) { epoch ->
+            val primary = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
+            if (identities.none { it.fingerprint == fingerprint }) throw VaultFailure("Esa clave ya no está en este teléfono.")
+            if (unlockedKeys.any { it.fingerprint == fingerprint }) return@operation
+            val blocks = readProtectedKeyBlocks(authenticate, epoch)
+            var key: UnlockedOpenPgpKey? = null
+            var transferred = false
+            try {
+                try {
+                    val block = blocks.firstOrNull { it.fingerprint == fingerprint }
+                        ?: throw VaultFailure("La clave guardada no coincide con esta operación.")
+                    key = withContext(Dispatchers.Default) { engine.unlockPrivateKey(block.bytes, passphrase, fingerprint) }
+                } finally { blocks.wipeAll(); passphrase.fill('\u0000') }
+                val opened = checkNotNull(key)
+                val keys = synchronized(boundary) {
+                    ensureCurrent(epoch)
+                    openingKeys = listOf(opened)
+                    unlockedKeys + opened
+                }
+                val selectedSyncRepository = synchronized(boundary) { syncedRepository }
+                val projection = if (selectedSyncRepository != null || keys.any { it.fingerprint == primary.fingerprint }) {
+                    withContext(Dispatchers.IO) { loadEntries(keys, primary.fingerprint, selectedSyncRepository, epoch) }
+                } else null
+                synchronized(boundary) {
+                    ensureCurrent(epoch)
+                    unlockedKeys = keys
+                    transferred = true
+                    mutable.value = if (projection != null) {
+                        snapshot(
+                            unlocked = true,
+                            entries = projection.entries,
+                            unsupportedEntryCount = projection.unsupportedEntryCount,
+                            iconImages = projection.icons,
+                        )
+                    } else {
+                        snapshot(unlocked = true)
+                    }
+                }
+            } finally {
+                synchronized(boundary) { if (openingKeys.any { it === key }) openingKeys = emptyList() }
+                if (!transferred) key?.close()
+            }
+        }
+
+    /**
+     * Removes one private identity from this phone only: its sealed secret and stored certificate.
+     * Nothing is revoked or published, Desktop and GnuPG are untouched, vault entries and ledger
+     * history stay. Records sealed to it show as unavailable until the key is received again.
+     * Removing the primary promotes the next identity in stored order. Needs one biometric operation
+     * (two when other identities remain, because the keyring is rewritten without it).
+     */
+    fun removeKey(fingerprint: String, authenticate: AuthenticateVault, onRemoved: () -> Unit = {}) = operation { epoch ->
+        if (identities.none { it.fingerprint == fingerprint }) throw VaultFailure("Esa clave ya no está en este teléfono.")
+        val blocks = readProtectedKeyBlocks(authenticate, epoch)
+        try {
+            if (identities.size == 1) {
+                withContext(Dispatchers.IO) { ensureCurrent(epoch); keyRing.removeAll().required() }
+            } else {
+                val pending = withContext(Dispatchers.IO) { keyRing.prepareRemove(blocks, fingerprint).required() }
+                try {
+                    val cipher = authenticate(pending.cryptoObject) ?: throw VaultFailure("Operación cancelada. No se quitó nada.")
+                    withContext(Dispatchers.IO) { ensureCurrent(epoch); pending.finish(cipher).required() }
+                } finally { pending.close() }
+            }
+        } finally { blocks.wipeAll() }
+        android.util.Log.i("KryptoPassVault", "Identity removed from this phone remaining=${identities.size - 1}")
+        val stored = withContext(Dispatchers.IO) { keyRing.readIdentities().required() }
+        val summaries = withContext(Dispatchers.Default) { stored.map { summarize(it) } }
+        synchronized(boundary) {
+            // Not ensureCurrent: the removal already happened, so the state must follow it.
+            identities = stored
+            openingKeys.forEach { it.close() }
+            openingKeys = emptyList()
+            unlockedKeys.forEach { it.close() }
+            unlockedKeys = emptyList()
+            iconCache.evictAll()
+            // Only a legacy ledger depends on a key: its ID was derived from the first one. An adopted
+            // ledger has an opaque ID, so removing any key leaves the binding and its data alone.
+            val bound = syncedRepository
+            if (bound != null && bound.legacyBinding && bound.openPgpFingerprint != stored.firstOrNull()?.fingerprint) {
+                syncedRepository = null
+            }
+            mutable.value = LocalVaultSnapshot(ready = true, key = summaries.firstOrNull(), keys = summaries)
+        }
+        onRemoved()
+    }
+
     fun lock() = synchronized(boundary) {
         generation++
         mutable.value = LocalVaultSnapshot(
             ready = mutable.value.ready && !mutable.value.busy,
             key = mutable.value.key,
+            keys = mutable.value.keys,
         )
-        openingKey?.close()
-        openingKey = null
-        unlockedKey?.close()
-        unlockedKey = null
+        openingKeys.forEach { it.close() }
+        openingKeys = emptyList()
+        unlockedKeys.forEach { it.close() }
+        unlockedKeys = emptyList()
         stagedKey?.fill(0)
         stagedKey = null
         iconCache.evictAll()
@@ -539,7 +731,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
      */
     private fun loadIcons(
         entries: List<LocalVaultEntry>,
-        key: UnlockedOpenPgpKey,
+        keys: List<UnlockedOpenPgpKey>,
         repository: SyncedVaultRepository,
         epoch: Long,
     ): Map<String, Bitmap> {
@@ -553,7 +745,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
             ensureCurrent(epoch)
             if (iconCache.get(sha) != null) continue
             val png = try {
-                repository.readAsset(sha, key)
+                repository.readAsset(sha, keys)
             } catch (failure: Exception) {
                 android.util.Log.w(
                     "KryptoPassIcons",
@@ -580,7 +772,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
     }
 
     private fun loadEntries(
-        key: UnlockedOpenPgpKey,
+        keys: List<UnlockedOpenPgpKey>,
         fingerprint: String,
         selectedSyncRepository: SyncedVaultRepository?,
         epoch: Long,
@@ -593,12 +785,12 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 // listEntries checks twice per record; the last projection's size estimates the total.
                 val estimate = mutable.value.entries.size.takeIf { it > 0 } ?: loadedSyncRevisionCount
                 var checks = 0
-                val projection = selectedSyncRepository.listEntries(key, mutable.value.entries) {
+                val projection = selectedSyncRepository.listEntries(keys, mutable.value.entries) {
                     ensureCurrent(epoch)
                     checks++
                     if (checks % 50 == 0) SyncActivity.reloadProgress(checks / 2, estimate)
                 }
-                val icons = loadIcons(projection.entries, key, selectedSyncRepository, epoch)
+                val icons = loadIcons(projection.entries, keys, selectedSyncRepository, epoch)
                 SyncActivity.reloadFinished(projection.entries.size)
                 VaultProjection(projection.entries, projection.unsupportedContentCount, icons)
             } catch (failure: Exception) {
@@ -606,6 +798,9 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 throw failure
             }
         }
+        // The legacy SQLite vault predates multi-key support: it only holds the primary identity.
+        val key = keys.firstOrNull { it.fingerprint == fingerprint }
+            ?: throw VaultFailure("La clave principal no se abrió con esa contraseña.")
         var total = 0L
         val entries = repository.listIds().required().map { info ->
             ensureCurrent(epoch)
@@ -659,6 +854,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
         unsupportedEntryCount: Int = mutable.value.unsupportedEntryCount,
         error: String? = mutable.value.error,
         iconImages: Map<String, Bitmap> = mutable.value.iconImages,
+        keys: List<OpenPgpKeySummary> = mutable.value.keys,
+        openFingerprints: Set<String> = unlockedKeys.map { it.fingerprint }.toSet(),
     ) = LocalVaultSnapshot(
         mutable.value.ready,
         key,
@@ -669,6 +866,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
         unsupportedEntryCount,
         error,
         iconImages,
+        keys,
+        openFingerprints,
     )
 
     private fun ensureCurrent(epoch: Long) {
@@ -682,16 +881,28 @@ class LocalVaultController(context: Context) : AutoCloseable {
     }
 
     /**
-     * Reads the protected private key after the biometric prompt of this exact operation.
-     * The caller owns and must wipe the returned bytes; they are never unprotected.
+     * Reads every protected block after the biometric prompt of this exact operation (one prompt
+     * for the whole set). The caller owns and must wipe the returned blocks; they are never unprotected.
      */
-    private suspend fun readProtectedKey(stored: StoredOpenPgpIdentity, authenticate: AuthenticateVault, epoch: Long): ByteArray {
-        val pending = withContext(Dispatchers.IO) { keyStore.prepareUnlock(stored.fingerprint).required() }
+    private suspend fun readProtectedKeyBlocks(authenticate: AuthenticateVault, epoch: Long): List<ProtectedKeyBlock> {
+        val pending = withContext(Dispatchers.IO) { keyRing.prepareUnlockAll().required() }
         val cipher = authenticate(pending.cryptoObject) ?: run {
             pending.close()
             throw VaultFailure("Operación cancelada.")
         }
         return withContext(Dispatchers.IO) { ensureCurrent(epoch); pending.finish(cipher).required() }
+    }
+
+    /** Reads the primary identity's protected key alone; the caller wipes the returned bytes. */
+    private suspend fun readProtectedKey(stored: StoredOpenPgpIdentity, authenticate: AuthenticateVault, epoch: Long): ByteArray {
+        val blocks = readProtectedKeyBlocks(authenticate, epoch)
+        try {
+            val block = blocks.firstOrNull { it.fingerprint == stored.fingerprint }
+                ?: throw VaultFailure("La clave guardada no coincide con esta operación.")
+            return block.bytes.copyOf()
+        } finally {
+            blocks.wipeAll()
+        }
     }
 
     /**
@@ -708,12 +919,18 @@ class LocalVaultController(context: Context) : AutoCloseable {
     ) = operation(passphrase) { epoch ->
         val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
         android.util.Log.i("KryptoPassKeyring", "Key edit started step=$step")
-        val current = readProtectedKey(stored, authenticate, epoch)
+        val blocks = readProtectedKeyBlocks(authenticate, epoch)
+        val current = blocks.firstOrNull { it.fingerprint == stored.fingerprint }?.bytes?.copyOf()
+            ?: run { blocks.wipeAll(); throw VaultFailure("La clave guardada no coincide con esta operación.") }
         val edited = try {
             withContext(Dispatchers.Default) { transform(Keyring(), current, passphrase.copyOf()) }
         } catch (failure: KeyringException) {
             android.util.Log.w("KryptoPassKeyring", "Key edit failed step=$step error=${failure.error}")
+            blocks.wipeAll()
             throw VaultFailure(keyringMessage(failure.error))
+        } catch (failure: Exception) {
+            blocks.wipeAll()
+            throw failure
         } finally {
             current.fill(0)
         }
@@ -723,7 +940,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 val summary = withContext(Dispatchers.Default) { engine.inspectPublicCertificate(certificate) }
                 if (summary.fingerprint != stored.fingerprint) throw VaultFailure("La clave editada no conserva su huella.")
                 val pending = withContext(Dispatchers.IO) {
-                    keyStore.prepareReplace(edited, certificate, stored.fingerprint).required()
+                    keyRing.prepareReplace(blocks, stored.fingerprint, edited, certificate).required()
                 }
                 val cipher = authenticate(pending.cryptoObject) ?: run {
                     pending.close()
@@ -733,9 +950,11 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 android.util.Log.i("KryptoPassKeyring", "Key edit saved step=$step")
                 synchronized(boundary) {
                     ensureCurrent(epoch)
-                    identity = StoredOpenPgpIdentity(certificate, stored.fingerprint)
+                    identities = listOf(StoredOpenPgpIdentity(certificate, stored.fingerprint)) + identities.drop(1)
+                    val updated = summary.copy(hasSecretKey = true, isPassphraseProtected = true)
                     mutable.value = snapshot(
-                        key = summary.copy(hasSecretKey = true, isPassphraseProtected = true),
+                        key = updated,
+                        keys = listOf(updated) + mutable.value.keys.drop(1),
                     )
                 }
             } finally {
@@ -743,6 +962,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
             }
         } finally {
             edited.fill(0)
+            blocks.wipeAll()
         }
         onSaved()
     }
@@ -767,9 +987,14 @@ class LocalVaultController(context: Context) : AutoCloseable {
      * Reads the protected key for an explicit transfer to Desktop. Runs [send] with bytes the
      * callee must not retain; they are wiped afterwards.
      */
-    fun withProtectedKeyForTransfer(authenticate: AuthenticateVault, send: (fingerprint: String, key: ByteArray, certificate: ByteArray) -> Unit) =
+    fun withProtectedKeyForTransfer(
+        authenticate: AuthenticateVault,
+        fingerprint: String? = null,
+        send: (fingerprint: String, key: ByteArray, certificate: ByteArray) -> Unit,
+    ) =
         operation { epoch ->
-            val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
+            val stored = (if (fingerprint == null) identity else identities.firstOrNull { it.fingerprint == fingerprint })
+                ?: throw VaultFailure("Esa clave ya no está en este teléfono.")
             val current = readProtectedKey(stored, authenticate, epoch)
             val certificate = stored.publicCertificate
             try {
@@ -802,16 +1027,18 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     private fun <T> SecurityResult<T>.required(): T = when (this) {
         is SecurityResult.Success -> value
-        is SecurityResult.Failure -> throw VaultFailure(when (code) {
-            SecurityError.BACKEND_UNAVAILABLE -> "Se necesita biometría fuerte y almacenamiento seguro de hardware compatible."
-            SecurityError.KEY_INVALIDATED -> "Android invalidó la clave de protección. Conserva tu respaldo OpenPGP."
-            SecurityError.ALREADY_EXISTS -> "Ya existe una clave o un registro. No se reemplazará."
-            SecurityError.INVALID_OPERATION -> "El registro cambió. Recarga la bóveda antes de guardar."
-            SecurityError.SIZE_LIMIT_EXCEEDED -> "Se superó el límite de almacenamiento o tamaño."
-            SecurityError.PROFILE_MISMATCH, SecurityError.KEY_PROFILE_MISMATCH, SecurityError.CORRUPT_RECORD ->
-                "La clave o el almacenamiento no corresponden o están dañados. No se reemplazarán automáticamente."
-            else -> "No se pudo completar la operación de almacenamiento seguro."
-        })
+        is SecurityResult.Failure -> throw VaultFailure(securityMessage(code))
+    }
+
+    private fun securityMessage(code: SecurityError): String = when (code) {
+        SecurityError.BACKEND_UNAVAILABLE -> "Se necesita biometría fuerte y almacenamiento seguro de hardware compatible."
+        SecurityError.KEY_INVALIDATED -> "Android invalidó la clave de protección. Conserva tu respaldo OpenPGP."
+        SecurityError.ALREADY_EXISTS -> "Ya existe una clave o un registro. No se reemplazará."
+        SecurityError.INVALID_OPERATION -> "El registro cambió. Recarga la bóveda antes de guardar."
+        SecurityError.SIZE_LIMIT_EXCEEDED -> "Se superó el límite de almacenamiento o tamaño."
+        SecurityError.PROFILE_MISMATCH, SecurityError.KEY_PROFILE_MISMATCH, SecurityError.CORRUPT_RECORD ->
+            "La clave o el almacenamiento no corresponden o están dañados. No se reemplazarán automáticamente."
+        else -> "No se pudo completar la operación de almacenamiento seguro."
     }
 
     private fun safeMessage(failure: Exception): String = when (failure) {

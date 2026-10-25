@@ -164,3 +164,20 @@ Las pantallas muestran la ruta ICE observada (directa, directa en red privada
 o TURN) y la familia IPv4/IPv6; la configuración LAN/Internet no determina esa
 etiqueta. API tipada Rust/Kotlin, campos Qt, actualización, limpieza y límites
 en [Ruta activa de conexión](connection-path-ui-v1.md).
+
+## Claves de Sync por teléfono — 2026-10-25
+
+Desktop deja de atar Sync a su clave principal: el usuario elige, por teléfono,
+qué claves con clave privada se comparten. El teléfono las declara con
+`VaultKeys` y Desktop solo ofrece y sincroniza las comunes. El `vault_id` de los
+vínculos nuevos es aleatorio y lo elige Desktop; el teléfono lo adopta del primer
+`SyncHello` si el usuario activó Sync (estado «Esperando a Desktop…»). Los
+vínculos anteriores conservan su `vault_id` derivado. La clave principal solo es
+la opción por defecto para cifrar elementos nuevos. Los registros se
+intercambian cifrados a una de las claves compartidas, según el `keyFingerprint`
+de su sobre. Detalle en el repositorio Desktop:
+`docs/sin-revisar/sync/claves-por-telefono.md`.
+
+Actualización: el teléfono declara sus claves a Desktop con el mensaje
+`VaultKeys` (tipo 29, `SessionHello.vault_keys_version = 7`); véase
+`docs/protocol-v1.md`. Desktop solo ofrece y sincroniza las claves comunes.

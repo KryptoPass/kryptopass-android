@@ -190,7 +190,7 @@ fun SendKeyToDesktopCard(onSend: () -> Unit) {
         Text("Enviar mi clave a Desktop", style = MaterialTheme.typography.titleMedium, color = extended.textPrimary)
         Text(
             when (transfer.phase) {
-                KeyTransferToDesktop.Phase.IDLE -> "Desktop la importa en GnuPG y la combina con la que ya tenga, sin borrar nada. Se envía protegida por su contraseña."
+                KeyTransferToDesktop.Phase.IDLE -> "Desktop la importa en GnuPG y la combina con la que ya tenga, sin quitar nada. Se envía protegida por su contraseña."
                 KeyTransferToDesktop.Phase.PREPARING -> "Preparando…"
                 KeyTransferToDesktop.Phase.WAITING_ACCEPTANCE -> "Acepta la clave en Desktop."
                 KeyTransferToDesktop.Phase.SENDING -> "Enviando ${transfer.sentBytes / 1024} de ${transfer.totalBytes / 1024} KiB…"

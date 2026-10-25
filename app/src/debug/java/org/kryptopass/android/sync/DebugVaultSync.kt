@@ -27,29 +27,94 @@ import java.security.MessageDigest
 /**
  * Sync of the user's vault with explicitly selected, already trusted Desktops.
  *
- * Unlike the synthetic exercise, the opt-in persists: a marker per peer records the local
- * identity, the peer and the OpenPGP fingerprint the user enabled. Every Desktop shares one
- * ledger whose vault ID both ends derive from that fingerprint, so no network message selects
- * the vault. A marker never grants trust; the peer is checked against pairing trust each time.
+ * The opt-in persists in one marker per peer, in one of three states:
+ * - LEGACY (v1 marker): the vault ID is derived from the recorded OpenPGP fingerprint and the
+ *   ledger is the single "vault-v1" file; the strict hello rules apply. Never rewritten.
+ * - PENDING (v2 marker): the user enabled Sync but Desktop has not announced its vault ID yet.
+ *   No ledger exists and the phone sends no SyncHello.
+ * - ADOPTED (v2 marker): the opaque ID chosen by Desktop is persisted with the marker, and the
+ *   ledger "vault-<id>" is created if missing. The ID does not depend on any key.
+ * A marker never grants trust; the peer is checked against pairing trust each time.
  */
-class DebugVaultSync(private val context: Context, private val profile: ProfileId) : AutoCloseable {
-    private var store: AndroidSyncLedgerStore? = null
-    private var cachedBinding: DebugSyncLedgerBinding? = null
-    private var cachedFingerprint: String? = null
-    private var cachedRepository: SyncedVaultRepository? = null
-    private var closed = false
+class DebugVaultSync(
+    private val context: Context,
+    private val profile: ProfileId,
+    /** A fingerprint of a held key to announce in SyncHello; null when the phone holds none. */
+    private val helloFingerprint: () -> String? = { null },
+) : AutoCloseable {
+    private class Opened(val store: AndroidSyncLedgerStore, val ledger: SyncLedger, val trust: PairingSyncTrustSource)
 
-    /** The fingerprint this peer was enabled with, or null when Sync with it is off. */
-    @Synchronized
-    fun enabledFingerprint(peer: DeviceId): String? = withIdentity(peer) { identity ->
-        readMarker(identity, peer)
+    /** What the persisted opt-in for one peer says. */
+    enum class State { NONE, LEGACY, PENDING, ADOPTED }
+
+    private sealed interface Marker {
+        data class Legacy(val fingerprint: String) : Marker
+        data object Pending : Marker
+        data class Adopted(val vaultId: ByteString) : Marker
     }
 
-    /** Opens the ledger for an enabled peer; null when the user has not enabled it. */
+    private val opened = HashMap<String, Opened>()
+    private val repositories = HashMap<String, SyncedVaultRepository>()
+    private var closed = false
+
+    /** Persisted state of the opt-in for [peer]; adopted and pending never expose key material. */
+    @Synchronized
+    fun state(peer: DeviceId): State = withIdentity(peer) { identity ->
+        when (readMarker(identity, peer)) {
+            null -> State.NONE
+            is Marker.Legacy -> State.LEGACY
+            Marker.Pending -> State.PENDING
+            is Marker.Adopted -> State.ADOPTED
+        }
+    }
+
+    /**
+     * Records the opt-in for a Desktop that has no legacy binding: it waits for Desktop's vault
+     * ID. A legacy or already adopted peer keeps its state and returns its binding.
+     */
+    @Synchronized
+    fun activate(peer: DeviceId): DebugSyncLedgerBinding? = withIdentity(peer) { identity ->
+        when (val marker = readMarker(identity, peer)) {
+            is Marker.Legacy -> openLegacy(identity, marker.fingerprint, create = false)
+            is Marker.Adopted -> openAdopted(identity, marker.vaultId)
+            Marker.Pending -> null
+            null -> {
+                writeMarker(marker(peer, createDirectory = true), markerBytes(identity, peer, "pending", "-"))
+                null
+            }
+        }
+    }
+
+    /**
+     * Adopts [vaultId], announced by the authenticated Desktop, while [peer] is PENDING. The ID is
+     * persisted first and the ledger created or opened afterwards, so a crash in between is
+     * repaired by the next open. Anything but PENDING is refused: an adopted ID never changes.
+     */
+    @Synchronized
+    fun adopt(peer: DeviceId, vaultId: ByteString): DebugSyncLedgerBinding = withIdentity(peer) { identity ->
+        check(vaultId.size == 16 && vaultId.toByteArray().any { it != 0.toByte() }) { "vault_sync_vault_id_invalid" }
+        check(readMarker(identity, peer) == Marker.Pending) { "vault_sync_not_pending" }
+        writeMarker(marker(peer, createDirectory = true), markerBytes(identity, peer, "adopted", vaultId.hex()))
+        openAdopted(identity, vaultId)
+    }
+
+    /** The fingerprint a LEGACY peer was enabled with; null for every other state. */
+    @Synchronized
+    fun enabledFingerprint(peer: DeviceId): String? = withIdentity(peer) { identity ->
+        (readMarker(identity, peer) as? Marker.Legacy)?.fingerprint
+    }
+
+    /**
+     * Opens the ledger for an enabled peer; null when the user has not enabled it, while the
+     * adoption is pending, or when an adopted binding has no held key to announce.
+     */
     @Synchronized
     fun existingBinding(peer: DeviceId): DebugSyncLedgerBinding? = withIdentity(peer) { identity ->
-        val fingerprint = readMarker(identity, peer) ?: return@withIdentity null
-        openBinding(identity, fingerprint, create = false)
+        when (val marker = readMarker(identity, peer)) {
+            null, Marker.Pending -> null
+            is Marker.Legacy -> openLegacy(identity, marker.fingerprint, create = false)
+            is Marker.Adopted -> openAdopted(identity, marker.vaultId)
+        }
     }
 
     /** Records the opt-in for [peer] and creates the shared ledger if this is the first one. */
@@ -57,23 +122,16 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
     fun enable(peer: DeviceId, fingerprint: String): DebugSyncLedgerBinding = withIdentity(peer) { identity ->
         require(fingerprint.matches(FINGERPRINT)) { "vault_sync_fingerprint_invalid" }
         val marker = marker(peer, createDirectory = true)
-        readMarker(identity, peer)?.let { existing ->
-            check(existing == fingerprint) { "vault_sync_other_key_enabled" }
-            return@withIdentity openBinding(identity, fingerprint, create = false)
+        when (val existing = readMarker(identity, peer)) {
+            is Marker.Legacy -> {
+                check(existing.fingerprint == fingerprint) { "vault_sync_other_key_enabled" }
+                return@withIdentity openLegacy(identity, fingerprint, create = false)
+            }
+            null -> Unit
+            else -> error("vault_sync_not_legacy")
         }
-        val binding = openBinding(identity, fingerprint, create = true)
-        val atomic = AtomicFile(marker)
-        var pending: java.io.FileOutputStream? = null
-        try {
-            pending = atomic.startWrite()
-            pending.write(markerBytes(identity, peer, fingerprint))
-            atomic.finishWrite(pending)
-            pending = null
-            Os.chmod(marker.path, 0x180)
-        } catch (failure: Exception) {
-            pending?.let { atomic.failWrite(it) }
-            throw failure
-        }
+        val binding = openLegacy(identity, fingerprint, create = true)
+        writeMarker(marker, markerBytes(identity, peer, fingerprint))
         binding
     }
 
@@ -104,43 +162,60 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
     @Synchronized
     fun repositoryForEnabling(peer: DeviceId, fingerprint: String): SyncedVaultRepository = withIdentity(peer) { identity ->
         require(fingerprint.matches(FINGERPRINT)) { "vault_sync_fingerprint_invalid" }
-        readMarker(identity, peer)?.let { existing -> check(existing == fingerprint) { "vault_sync_other_key_enabled" } }
-        val binding = openBinding(identity, fingerprint, create = true)
-        repositoryForBinding(identity, binding, fingerprint)
+        (readMarker(identity, peer) as? Marker.Legacy)?.let { existing ->
+            check(existing.fingerprint == fingerprint) { "vault_sync_other_key_enabled" }
+        }
+        val binding = openLegacy(identity, fingerprint, create = true)
+        repositoryForBinding(identity, binding, LEGACY_NAMESPACE, vaultIdFor(fingerprint), fingerprint, legacy = true)
     }
 
     /**
-     * Opens the existing local vault independently of which Desktops currently sync it.
-     * Signing loads the pairing identity per revision, so the adapter holds no private key.
+     * Opens the existing local vault independently of which Desktops currently sync it. A legacy
+     * ledger stays selected while a legacy opt-in exists; otherwise the most recently adopted
+     * ledger is, and older files are left on disk untouched. Signing loads the pairing identity
+     * per revision, so the adapter holds no private key.
      */
     @Synchronized
     fun repository(fingerprint: String): SyncedVaultRepository? {
         check(!closed) { "vault_sync_closed" }
         require(fingerprint.matches(FINGERPRINT)) { "vault_sync_fingerprint_invalid" }
-        if (!regularExists(ledgerFile())) return null
         val identity = loadIdentity() ?: return null
         identity.use {
-            val binding = openBinding(identity, fingerprint, create = false)
+            val adopted = adoptedIds(identity)
+            val legacyExists = regularExists(ledgerFile(LEGACY_NAMESPACE))
+            val legacyOptIn = legacyExists && hasLegacyMarker(identity)
+            val chosenAdopted = if (legacyOptIn) null else adopted.firstOrNull { regularExists(ledgerFile(namespaceFor(it))) }
+            if (chosenAdopted != null) {
+                val announce = helloFingerprint() ?: fingerprint
+                val binding = openAdopted(identity, chosenAdopted, announce)
+                return repositoryForBinding(identity, binding, namespaceFor(chosenAdopted), chosenAdopted, announce, legacy = false)
+            }
+            if (!legacyExists) return null
+            val binding = openLegacy(identity, fingerprint, create = false)
             android.util.Log.i("KryptoPassVaultSync", "Local ledger opened independently of network sync selection")
-            return repositoryForBinding(identity, binding, fingerprint)
+            return repositoryForBinding(identity, binding, LEGACY_NAMESPACE, vaultIdFor(fingerprint), fingerprint, legacy = true)
         }
     }
 
     private fun repositoryForBinding(
         identity: LabIdentity,
         binding: DebugSyncLedgerBinding,
+        namespace: String,
+        vaultId: ByteString,
         fingerprint: String,
+        legacy: Boolean,
     ): SyncedVaultRepository {
-        cachedRepository?.let { return it }
+        repositories[namespace]?.let { return it }
         val local = syncPublicIdentity(identity.publicIdentity())
         return SyncedVaultRepository(
             binding.ledger,
             ProfileSyncIdentity(context, profile, local),
             binding.trust,
             local.deviceId,
-            vaultIdFor(fingerprint),
+            vaultId,
             fingerprint,
-        ).also { cachedRepository = it }
+            legacyBinding = legacy,
+        ).also { repositories[namespace] = it }
     }
 
     /** The caller must drain sessions borrowing the binding before releasing this store. */
@@ -148,37 +223,44 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
     override fun close() {
         if (closed) return
         closed = true
-        cachedBinding = null
-        cachedFingerprint = null
-        cachedRepository = null
-        store?.close()
-        store = null
+        repositories.clear()
+        opened.values.forEach { runCatching { it.store.close() } }
+        opened.clear()
     }
 
-    private fun openBinding(identity: LabIdentity, fingerprint: String, create: Boolean): DebugSyncLedgerBinding {
-        cachedBinding?.let {
-            check(cachedFingerprint == fingerprint) { "vault_sync_other_key_enabled" }
-            return it
+    private fun openLegacy(identity: LabIdentity, fingerprint: String, create: Boolean): DebugSyncLedgerBinding {
+        opened[LEGACY_NAMESPACE]?.let { _ ->
+            check(legacyFingerprint == fingerprint) { "vault_sync_other_key_enabled" }
         }
-        val vaultId = vaultIdFor(fingerprint)
+        val ledger = openLedger(identity, LEGACY_NAMESPACE, vaultIdFor(fingerprint), create)
+        legacyFingerprint = fingerprint
+        return DebugSyncLedgerBinding(ledger.ledger, ledger.trust, fingerprint.decodeHex(), strictPeerFingerprint = true, realVault = true)
+    }
+
+    private fun openAdopted(identity: LabIdentity, vaultId: ByteString, announce: String? = helloFingerprint()): DebugSyncLedgerBinding {
+        val ledger = openLedger(identity, namespaceFor(vaultId), vaultId, create = true)
+        val fingerprint = announce ?: error("vault_sync_no_key")
+        return DebugSyncLedgerBinding(ledger.ledger, ledger.trust, fingerprint.decodeHex(), strictPeerFingerprint = false, realVault = true)
+    }
+
+    private fun openLedger(identity: LabIdentity, namespace: String, vaultId: ByteString, create: Boolean): Opened {
+        opened[namespace]?.let { return it }
         val local = syncPublicIdentity(identity.publicIdentity())
         val peers = DebugTrustRepository(context, profile, local.deviceId.toByteArray())
         peers.validateExistingProfile()
         val trust = PairingSyncTrustSource(local, peers)
-        val path = ledgerFile()
-        val database = if (create && !regularExists(path)) AndroidSyncLedgerStore.create(context, NAMESPACE, vaultId)
-            else AndroidSyncLedgerStore.openExisting(context, NAMESPACE, vaultId)
+        val path = ledgerFile(namespace)
+        val database = if (create && !regularExists(path)) AndroidSyncLedgerStore.create(context, namespace, vaultId)
+            else AndroidSyncLedgerStore.openExisting(context, namespace, vaultId)
         try {
-            val binding = DebugSyncLedgerBinding(SyncLedger(database, trust), trust, fingerprint.decodeHex())
-            store = database
-            cachedBinding = binding
-            cachedFingerprint = fingerprint
-            return binding
+            return Opened(database, SyncLedger(database, trust), trust).also { opened[namespace] = it }
         } catch (failure: Exception) { database.close(); throw failure }
     }
 
-    private fun ledgerFile(): File =
-        File(context.noBackupFilesDir, "kryptopass-sync-ledgers-v1/kryptopass-sync-ledger-v1-$NAMESPACE.db")
+    private var legacyFingerprint: String? = null
+
+    private fun ledgerFile(namespace: String): File =
+        File(context.noBackupFilesDir, "kryptopass-sync-ledgers-v1/kryptopass-sync-ledger-v1-$namespace.db")
 
     private fun <T> withIdentity(peer: DeviceId, block: (LabIdentity) -> T): T {
         check(!closed) { "vault_sync_closed" }
@@ -197,7 +279,7 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
         is SecurityResult.Failure -> null
     }
 
-    private fun readMarker(identity: LabIdentity, peer: DeviceId): String? {
+    private fun readMarker(identity: LabIdentity, peer: DeviceId): Marker? {
         val marker = marker(peer, createDirectory = false)
         check(!regularExists(File(marker.path + ".new")) && !regularExists(File(marker.path + ".bak"))) {
             "vault_sync_marker_incomplete"
@@ -205,11 +287,54 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
         if (!regularExists(marker)) return null
         check(marker.length() <= MAX_MARKER_BYTES) { "vault_sync_marker_invalid" }
         val lines = marker.readBytes().toString(Charsets.US_ASCII).split('\n')
-        check(lines.size == 5 && lines[0] == MARKER_HEADER && lines[4].isEmpty()) { "vault_sync_marker_invalid" }
+        check(lines.size >= 5 && lines.last().isEmpty()) { "vault_sync_marker_invalid" }
         check(lines[1] == identity.publicIdentity().deviceId().toByteString().hex()) { "vault_sync_marker_mismatch" }
         check(lines[2] == peer.copyBytes().toByteString().hex()) { "vault_sync_marker_mismatch" }
-        check(lines[3].matches(FINGERPRINT)) { "vault_sync_marker_invalid" }
-        return lines[3]
+        return when (lines[0]) {
+            MARKER_HEADER -> {
+                check(lines.size == 5 && lines[3].matches(FINGERPRINT)) { "vault_sync_marker_invalid" }
+                Marker.Legacy(lines[3])
+            }
+            MARKER_HEADER_V2 -> {
+                check(lines.size == 6) { "vault_sync_marker_invalid" }
+                when (lines[3]) {
+                    "pending" -> { check(lines[4] == "-") { "vault_sync_marker_invalid" }; Marker.Pending }
+                    "adopted" -> {
+                        check(lines[4].matches(VAULT_ID_HEX)) { "vault_sync_marker_invalid" }
+                        val id = lines[4].decodeHex()
+                        check(id.toByteArray().any { it != 0.toByte() }) { "vault_sync_marker_invalid" }
+                        Marker.Adopted(id)
+                    }
+                    else -> error("vault_sync_marker_invalid")
+                }
+            }
+            else -> error("vault_sync_marker_invalid")
+        }
+    }
+
+    /** Adopted vault IDs of every peer, most recently written first. */
+    private fun adoptedIds(identity: LabIdentity): List<ByteString> =
+        enabledPeers().mapNotNull { peer ->
+            val marker = runCatching { readMarker(identity, peer) }.getOrNull() as? Marker.Adopted ?: return@mapNotNull null
+            marker.vaultId to marker(peer, createDirectory = false).lastModified()
+        }.sortedByDescending { it.second }.map { it.first }.distinct()
+
+    private fun hasLegacyMarker(identity: LabIdentity): Boolean =
+        enabledPeers().any { peer -> runCatching { readMarker(identity, peer) }.getOrNull() is Marker.Legacy }
+
+    private fun writeMarker(marker: File, bytes: ByteArray) {
+        val atomic = AtomicFile(marker)
+        var pending: java.io.FileOutputStream? = null
+        try {
+            pending = atomic.startWrite()
+            pending.write(bytes)
+            atomic.finishWrite(pending)
+            pending = null
+            Os.chmod(marker.path, 0x180)
+        } catch (failure: Exception) {
+            pending?.let { atomic.failWrite(it) }
+            throw failure
+        }
     }
 
     private fun enabledPeers(): List<DeviceId> {
@@ -245,6 +370,12 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
         return directory
     }
 
+    private fun markerBytes(identity: LabIdentity, peer: DeviceId, state: String, vaultIdHex: String): ByteArray =
+        (MARKER_HEADER_V2 + "\n" +
+            identity.publicIdentity().deviceId().toByteString().hex() + "\n" +
+            peer.copyBytes().toByteString().hex() + "\n" +
+            state + "\n" + vaultIdHex + "\n").toByteArray(Charsets.US_ASCII)
+
     private fun markerBytes(identity: LabIdentity, peer: DeviceId, fingerprint: String): ByteArray =
         (MARKER_HEADER + "\n" +
             identity.publicIdentity().deviceId().toByteString().hex() + "\n" +
@@ -262,8 +393,12 @@ class DebugVaultSync(private val context: Context, private val profile: ProfileI
     }
 
     companion object {
-        private const val NAMESPACE = "vault-v1"
+        private const val LEGACY_NAMESPACE = "vault-v1"
         private const val MARKER_HEADER = "KryptoPass vault sync v1"
+        private const val MARKER_HEADER_V2 = "KryptoPass vault sync v2"
+        private val VAULT_ID_HEX = Regex("[0-9a-f]{32}")
+
+        private fun namespaceFor(vaultId: ByteString) = "vault-" + vaultId.hex()
         private const val MAX_MARKER_BYTES = 256L
         private val FINGERPRINT = Regex("[0-9A-F]{40}")
         private val MARKER_NAME = Regex("[0-9a-f]{64}\\.bind")

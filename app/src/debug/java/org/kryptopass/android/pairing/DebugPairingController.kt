@@ -34,7 +34,7 @@ import org.kryptopass.android.ui.SyntheticKeyTransferSnapshot
 import org.kryptopass.android.ui.SyntheticKeyTransferAvailability
 import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.storage.OpenPgpKeyStoreProfile
-import org.kryptopass.android.vault.storage.SealedOpenPgpKeyStore
+import org.kryptopass.android.vault.storage.OpenPgpKeyRing
 import org.kryptopass.android.ui.DeviceInvitationPreview
 import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import org.kryptopass.android.ui.DeviceNetworkPrivacyState
@@ -70,6 +70,7 @@ import org.kryptopass.protocol.v1.SessionClose
 import org.kryptopass.protocol.v1.SessionHello
 import org.kryptopass.protocol.v1.SessionPing
 import org.kryptopass.protocol.v1.SessionPong
+import org.kryptopass.protocol.v1.VaultKeys
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
@@ -171,7 +172,7 @@ class DebugPairingController(
     // A process owner never inherits authorization left by an earlier owner or crash.
     private val syntheticSyncReady = runCatching { syntheticSyncVault.resetOptIns() }.isSuccess
     // The user's vault opt-in persists per Desktop; trust is still checked on every use.
-    private val vaultSync = org.kryptopass.android.sync.DebugVaultSync(appContext, profileId)
+    private val vaultSync = org.kryptopass.android.sync.DebugVaultSync(appContext, profileId) { defaultHeldFingerprint() }
     private val sessionWorker: ExecutorService = Executors.newSingleThreadExecutor { command ->
         Thread(command, "pairing-debug-session").apply { isDaemon = true }
     }
@@ -208,11 +209,11 @@ class DebugPairingController(
                 return SyntheticKeyTransferAvailability(false, "El dispositivo no tiene hardware biométrico fuerte compatible.")
             else -> return SyntheticKeyTransferAvailability(false, "El hardware biométrico fuerte no está disponible.")
         }
-        return when (val stored = SealedOpenPgpKeyStore(
+        return when (val stored = OpenPgpKeyRing(
             appContext,
-            storageProfile = OpenPgpKeyStoreProfile.SYNTHETIC_DEBUG,
-        ).readIdentity()) {
-            is SecurityResult.Success -> if (stored.value == null) {
+            profile = OpenPgpKeyStoreProfile.SYNTHETIC_DEBUG,
+        ).readIdentities()) {
+            is SecurityResult.Success -> if (stored.value.isEmpty()) {
                 SyntheticKeyTransferAvailability(true, null)
             } else {
                 SyntheticKeyTransferAvailability(false, "El almacén aislado de pruebas ya contiene una identidad; no se reemplazará.")
@@ -232,8 +233,42 @@ class DebugPairingController(
     /** The phone can offer its vault identity to Desktop once it stores one (debug builds). */
     private fun canSendVaultKey(): Boolean {
         if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return false
-        val stored = SealedOpenPgpKeyStore(appContext, storageProfile = OpenPgpKeyStoreProfile.NORMAL).readIdentity()
-        return stored is SecurityResult.Success && stored.value != null
+        val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
+        return stored is SecurityResult.Success && stored.value.isNotEmpty()
+    }
+
+    /** Fingerprints (hex) of every private identity held here, in stored order; empty when none or unreadable. */
+    private fun heldFingerprintStrings(): List<String> {
+        if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return emptyList()
+        val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
+        return (stored as? SecurityResult.Success)?.value?.map { it.fingerprint }.orEmpty()
+    }
+
+    /** The key for new entries; Sync only announces it as "a held key" and never relies on it. */
+    private fun defaultHeldFingerprint(): String? =
+        org.kryptopass.android.vault.DefaultKeyPreference.resolve(appContext, heldFingerprintStrings())
+
+    /**
+     * Raw fingerprints of every private identity held here, the default key first. The order is
+     * irrelevant for Sync: Desktop only reads the set. Empty means this phone holds no key.
+     */
+    private fun heldPrivateKeyFingerprints(): List<ByteString> {
+        val held = heldFingerprintStrings()
+        val default = org.kryptopass.android.vault.DefaultKeyPreference.resolve(appContext, held)
+        val ordered = listOfNotNull(default) + held.filter { it != default }
+        val result = ArrayList<ByteString>(ordered.size)
+        for (hex in ordered) {
+            if (hex.length != 40 && hex.length != 64) return emptyList()
+            val bytes = ByteArray(hex.length / 2) {
+                val high = Character.digit(hex[it * 2], 16)
+                val low = Character.digit(hex[it * 2 + 1], 16)
+                if (high < 0 || low < 0) return emptyList()
+                ((high shl 4) or low).toByte()
+            }
+            if (bytes.all { it == 0.toByte() }) return emptyList()
+            result += ByteString.of(*bytes)
+        }
+        return result.take(MAX_VAULT_KEYS)
     }
 
     private fun keyTransferReceiverReady(): Boolean {
@@ -242,8 +277,9 @@ class DebugPairingController(
         if (BiometricManager.from(appContext).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
             BiometricManager.BIOMETRIC_SUCCESS
         ) return false
-        val stored = SealedOpenPgpKeyStore(appContext, storageProfile = OpenPgpKeyStoreProfile.NORMAL).readIdentity()
-        return stored is SecurityResult.Success && stored.value == null
+        // The phone can take another identity until the limit is reached; duplicates are refused per offer.
+        val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
+        return stored is SecurityResult.Success && stored.value.size < OpenPgpKeyRing.MAX_IDENTITIES
     }
     private val operationLock = Any()
     private val networkPrivacyObservers = java.util.concurrent.CopyOnWriteArrayList<(DeviceNetworkPrivacyState) -> Unit>()
@@ -1479,10 +1515,11 @@ class DebugPairingController(
     /** Whether the user's vault syncs with [deviceId], and how the last round went. */
     fun vaultSyncStatus(deviceId: DeviceId, callback: (org.kryptopass.android.ui.VaultSyncStatus?) -> Unit) =
         vaultSyncTask(callback) {
-            val fingerprint = vaultSync.enabledFingerprint(deviceId)
+            val state = vaultSync.state(deviceId)
             org.kryptopass.android.ui.VaultSyncStatus(
-                enabledFingerprint = fingerprint,
-                phase = vaultSyncPhase(deviceId, fingerprint != null),
+                enabled = state != org.kryptopass.android.sync.DebugVaultSync.State.NONE,
+                enabledFingerprint = vaultSync.enabledFingerprint(deviceId),
+                phase = vaultSyncPhase(deviceId, state),
             )
         }
 
@@ -1493,18 +1530,24 @@ class DebugPairingController(
     fun prepareVaultSync(
         deviceId: DeviceId,
         fingerprint: String,
-        callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,
-    ) = vaultSyncTask(callback) { vaultSync.repositoryForEnabling(deviceId, fingerprint) }
+        callback: (org.kryptopass.android.ui.PreparedVaultSync?) -> Unit,
+    ) = vaultSyncTask(callback) {
+        // Only a Desktop with a legacy opt-in reuses a ledger now; any other waits for its vault ID.
+        if (vaultSync.state(deviceId) == org.kryptopass.android.sync.DebugVaultSync.State.LEGACY) {
+            org.kryptopass.android.ui.PreparedVaultSync(vaultSync.repositoryForEnabling(deviceId, fingerprint))
+        } else org.kryptopass.android.ui.PreparedVaultSync(null)
+    }
 
     /**
      * Records the opt-in, binds the ledger to [deviceId] and renegotiates so the next session
      * carries Sync. Also re-renegotiates an already enabled Desktop.
      */
     fun activateVaultSync(deviceId: DeviceId, fingerprint: String) = vaultSyncTask({}) {
-        val binding = vaultSync.enable(deviceId, fingerprint)
+        // A legacy opt-in keeps its binding; otherwise Sync waits (pending) for Desktop's vault ID.
+        val binding = vaultSync.activate(deviceId)
         android.util.Log.i("KryptoPassSync", "Vault sync enabled for a Desktop; renegotiating session")
         val runtime = synchronized(operationLock) {
-            syncLedgerBindings[deviceId] = binding
+            if (binding != null) syncLedgerBindings[deviceId] = binding else syncLedgerBindings.remove(deviceId)
             syncProgressByPeer.remove(deviceId)
             activeSession?.takeIf { it.deviceId == deviceId }
         }
@@ -1530,8 +1573,11 @@ class DebugPairingController(
         callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,
     ) = vaultSyncTask(callback) { vaultSync.repository(fingerprint) }
 
-    private fun vaultSyncPhase(deviceId: DeviceId, enabled: Boolean): String {
-        if (!enabled) return "Desactivado"
+    private fun vaultSyncPhase(deviceId: DeviceId, state: org.kryptopass.android.sync.DebugVaultSync.State): String {
+        if (state == org.kryptopass.android.sync.DebugVaultSync.State.NONE) return "Desactivado"
+        // Without a private key Sync stays off; it resumes by itself once a key is added.
+        if (heldFingerprintStrings().isEmpty()) return org.kryptopass.android.ui.VaultSyncPhases.PAUSED_NO_KEYS
+        if (state == org.kryptopass.android.sync.DebugVaultSync.State.PENDING) return org.kryptopass.android.ui.VaultSyncPhases.WAITING_DESKTOP
         return when (syncProgressByPeer[deviceId]?.state) {
             SyncSession.State.COMPLETE -> "Sincronizada"
             SyncSession.State.RUNNING -> "Sincronizando…"
@@ -2813,7 +2859,15 @@ class DebugPairingController(
             val helloDeadline = deadlineAfter(System.nanoTime(), HELLO_TIMEOUT_NANOS)
             continuousSyncRoundsAvailable = false
             pendingSyncRoundRequest.set(false)
-            if (!instrumentedTestMode && syncLedgerBindings[peerId] == null) {
+            var vaultState = org.kryptopass.android.sync.DebugVaultSync.State.NONE
+            if (!instrumentedTestMode) {
+                try { vaultState = vaultSync.state(peerId) } catch (_: Exception) { return protocolFailure() }
+            }
+            val syncWanted = vaultState != org.kryptopass.android.sync.DebugVaultSync.State.NONE
+            // Without any private key Sync does not start: no engine, no SyncHello, no ledger writes.
+            // Binding and ledger are left as they are; the session renegotiates once a key appears.
+            val pausedNoKeys = syncWanted && heldFingerprintStrings().isEmpty()
+            if (!instrumentedTestMode && !pausedNoKeys && syncLedgerBindings[peerId] == null) {
                 try {
                     val binding = vaultSync.existingBinding(peerId)
                         ?: if (syntheticSyncReady) syntheticSyncVault.existingBinding(peerId) else null
@@ -2822,7 +2876,10 @@ class DebugPairingController(
                     return protocolFailure()
                 }
             }
-            val syncBinding = syncLedgerBindings[peerId]
+            val syncBinding = if (pausedNoKeys) null else syncLedgerBindings[peerId]
+            // Pending adoption: wait for the authenticated Desktop's SyncHello before any ledger exists.
+            val pendingAdoption = !pausedNoKeys && syncBinding == null &&
+                vaultState == org.kryptopass.android.sync.DebugVaultSync.State.PENDING
             if (syncBinding == null) syncProgressByPeer.remove(peerId)
             request.get()?.let { reason ->
                 return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(reason), reason)
@@ -2876,14 +2933,15 @@ class DebugPairingController(
                                     authenticatedPeerDeviceId = ByteString.of(*peerDeviceId),
                                     expectedPeerIdentity = syncPublicIdentity(expectedPeer),
                                     expectedOpenPgpFingerprint = binding.openPgpFingerprint,
+                                    requirePeerFingerprintMatch = binding.strictPeerFingerprint,
                                 ),
                             )
                         } finally {
                             peerDeviceId.fill(0)
                         }
                     }
-                    localSyncVersion = if (syncSession != null) SyncSession.SYNC_VERSION else 0
-                    localSyncRoundsVersion = if (syncSession != null) CONTINUOUS_SYNC_ROUNDS_VERSION else 0
+                    localSyncVersion = if (syncSession != null || pendingAdoption) SyncSession.SYNC_VERSION else 0
+                    localSyncRoundsVersion = if (syncSession != null || pendingAdoption) CONTINUOUS_SYNC_ROUNDS_VERSION else 0
                     syncSession?.let {
                         if (syncLedgerBindings[peerId] === syncBinding) syncProgressByPeer[peerId] = it.progress()
                     }
@@ -2900,13 +2958,17 @@ class DebugPairingController(
                             } else 0,
                             sync_version = localSyncVersion,
                             sync_rounds_version = localSyncRoundsVersion,
+                            vault_keys_version = VAULT_KEYS_VERSION,
                         ),
                         SESSION_IO_TIMEOUT_MS,
                     )
                 } finally {
                     localId.fill(0)
                 }
-                runLoop(helloDeadline, syncSession, localSyncVersion, localSyncRoundsVersion, syncBinding, keyTransfer)
+                runLoop(
+                    helloDeadline, syncSession, localSyncVersion, localSyncRoundsVersion, syncBinding, keyTransfer,
+                    pendingAdoption = pendingAdoption, syncWanted = syncWanted, keysHeldAtStart = !pausedNoKeys,
+                )
             } catch (_: DebugTrustStoreException) {
                 Termination(
                     DeviceConnectionStatus.DISCONNECTED,
@@ -2958,8 +3020,22 @@ class DebugPairingController(
                         syncProgressByPeer.remove(peerId)
                     }
                 }
+                adoptedSyncSession?.let {
+                    it.close()
+                    if (syncLedgerBindings[peerId] === adoptedSyncBinding) {
+                        syncProgressByPeer[peerId] = it.progress()
+                    } else {
+                        syncProgressByPeer.remove(peerId)
+                    }
+                }
+                adoptedSyncSession = null
+                adoptedSyncBinding = null
             }
         }
+
+        /** Engine and binding created mid-session by an adoption; closed with the session. */
+        private var adoptedSyncSession: SyncSession? = null
+        private var adoptedSyncBinding: DebugSyncLedgerBinding? = null
 
         private fun transportTermination(error: PairingLabTransportError): Termination {
             request.get()?.let { return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(it), it) }
@@ -2991,12 +3067,20 @@ class DebugPairingController(
 
         private fun runLoop(
             helloDeadline: Long,
-            syncSession: SyncSession?,
+            initialSyncSession: SyncSession?,
             localSyncVersion: Int,
             localSyncRoundsVersion: Int,
-            syncBinding: DebugSyncLedgerBinding?,
+            initialSyncBinding: DebugSyncLedgerBinding?,
             keyTransfer: DebugSyntheticKeyTransfer?,
+            pendingAdoption: Boolean,
+            syncWanted: Boolean,
+            keysHeldAtStart: Boolean,
         ): Termination {
+            var syncSession = initialSyncSession
+            var syncBinding = initialSyncBinding
+            var adoptionPending = pendingAdoption
+            var negotiatedRemoteSyncVersion = 0
+            var negotiatedContinuous = false
             var nextTrustCheck = deadlineAfter(System.nanoTime(), TRUST_CHECK_INTERVAL_NANOS)
             var connected = false
             var syntheticTransferNegotiated = false
@@ -3010,6 +3094,22 @@ class DebugPairingController(
             val rateLimiter = ControlRateLimiter()
             val syncRateLimiter = ControlRateLimiter(2_048)
             val dataRateLimiter = ControlRateLimiter(4_096)
+            // Remote advertised VaultKeys support; the last list sent is kept to send once per change.
+            var remoteVaultKeysVersion = 0
+            var lastSentVaultKeys: List<ByteString>? = null
+
+            /** Sends the held-private-key fingerprints when they differ from what the peer last received. */
+            fun sendVaultKeysIfChanged() {
+                if (remoteVaultKeysVersion < 1) return
+                val current = heldPrivateKeyFingerprints()
+                if (current == lastSentVaultKeys) return
+                session.sendMessage(
+                    MessageType.MESSAGE_TYPE_VAULT_KEYS,
+                    VaultKeys(openpgp_fingerprints = current),
+                    SESSION_IO_TIMEOUT_MS,
+                )
+                lastSentVaultKeys = current
+            }
 
             fun failedSyncTermination(failure: SyncSessionFailure?): Termination =
                 if (failure == SyncSessionFailure.UNTRUSTED_PEER) {
@@ -3052,6 +3152,67 @@ class DebugPairingController(
                     syncSuspended = true
                     continuousSyncRoundsAvailable = false
                 }
+                return null
+            }
+
+            /**
+             * Adopts the vault ID of the first SyncHello from the authenticated Desktop of a PENDING
+             * binding, then runs the normal engine with that hello. Any invalid input or storage
+             * failure suspends Sync for this session only; the pending state stays.
+             */
+            fun startAdoptedEngine(remoteHello: SyncHello): Termination? {
+                fun suspendFor(code: String): Termination? {
+                    android.util.Log.w("KryptoPassSync", "Adoption refused; Sync suspended for this session failure=$code")
+                    org.kryptopass.android.sync.SyncActivity.failed(code)
+                    syncSuspended = true
+                    continuousSyncRoundsAvailable = false
+                    return null
+                }
+                val peerDeviceId = expectedPeer.deviceId()
+                val fromPeer = try { MessageDigest.isEqual(remoteHello.device_id.toByteArray(), peerDeviceId) } finally { peerDeviceId.fill(0) }
+                if (!fromPeer || remoteHello.vault_id.size != 16 || remoteHello.vault_id.toByteArray().all { it == 0.toByte() } ||
+                    remoteHello.openpgp_fingerprint.size !in listOf(20, 32) ||
+                    remoteHello.openpgp_fingerprint.toByteArray().all { it == 0.toByte() } ||
+                    remoteHello.known_revision_count < 0L ||
+                    negotiatedRemoteSyncVersion != SyncSession.SYNC_VERSION
+                ) return suspendFor(SyncSessionFailure.INVALID_HELLO.name)
+                val binding = try {
+                    vaultSync.adopt(peerId, remoteHello.vault_id)
+                } catch (_: Exception) {
+                    return suspendFor(SyncSessionFailure.STORAGE.name)
+                }
+                val engine = try {
+                    val localId = session.localDeviceId()
+                    val peerBytes = expectedPeer.deviceId()
+                    try {
+                        SyncSession(
+                            SyncSession.Binding(
+                                ledger = binding.ledger,
+                                trust = binding.trust,
+                                localDeviceId = ByteString.of(*localId),
+                                authenticatedPeerDeviceId = ByteString.of(*peerBytes),
+                                expectedPeerIdentity = syncPublicIdentity(expectedPeer),
+                                expectedOpenPgpFingerprint = binding.openPgpFingerprint,
+                                requirePeerFingerprintMatch = false,
+                            ),
+                        )
+                    } finally { localId.fill(0); peerBytes.fill(0) }
+                } catch (_: Exception) {
+                    return suspendFor(SyncSessionFailure.INVALID_BINDING.name)
+                }
+                synchronized(operationLock) { syncLedgerBindings[peerId] = binding }
+                adoptedSyncSession = engine
+                adoptedSyncBinding = binding
+                syncSession = engine
+                syncBinding = binding
+                if (negotiatedContinuous && !engine.enableContinuousRounds()) return protocolFailure()
+                engine.start(SyncSession.SYNC_VERSION, negotiatedRemoteSyncVersion)
+                continuousSyncRoundsAvailable = negotiatedContinuous && engine.state == SyncSession.State.RUNNING
+                if (engine.state == SyncSession.State.RUNNING) {
+                    engine.onMessage(MessageType.MESSAGE_TYPE_SYNC_HELLO, remoteHello)
+                }
+                publishSyncProgress()
+                if (engine.state == SyncSession.State.FAILED) return suspendSyncOrTerminate(engine.failureCode)
                 return null
             }
 
@@ -3147,13 +3308,24 @@ class DebugPairingController(
                         )
                     }
                     nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
+                    if (connected) sendVaultKeysIfChanged()
+                    // Gaining or losing the last key changes whether Sync may run: renegotiate.
+                    if (connected && syncWanted && heldFingerprintStrings().isNotEmpty() != keysHeldAtStart) {
+                        android.util.Log.i("KryptoPassSync", "Key availability changed; renegotiating session")
+                        return Termination(
+                            DeviceConnectionStatus.DISCONNECTED,
+                            disconnectReason(SessionCloseReason.SUPERSEDED),
+                            SessionCloseReason.SUPERSEDED,
+                        )
+                    }
                 }
-                if (connected && syncSession != null && !syncSuspended) {
+                val ticking = syncSession
+                if (connected && ticking != null && !syncSuspended) {
                     if (syncLedgerBindings[peerId] !== syncBinding) return requestedTermination()
-                    syncSession.tick()
+                    ticking.tick()
                     publishSyncProgress()
-                    if (syncSession.state == SyncSession.State.FAILED) {
-                        suspendSyncOrTerminate(syncSession.failureCode)?.let { return it }
+                    if (ticking.state == SyncSession.State.FAILED) {
+                        suspendSyncOrTerminate(ticking.failureCode)?.let { return it }
                     }
                 }
                 if (connected && pendingPongs.isNotEmpty()) {
@@ -3291,11 +3463,13 @@ class DebugPairingController(
                             authenticatedId.fill(0)
                         }
                         if (!valid) return protocolFailure()
-                        val continuousRoundsNegotiated = syncSession != null &&
+                        val continuousRoundsNegotiated = (syncSession != null || adoptionPending) &&
                             localSyncVersion == SyncSession.SYNC_VERSION && hello.sync_version == SyncSession.SYNC_VERSION &&
                             localSyncRoundsVersion == CONTINUOUS_SYNC_ROUNDS_VERSION &&
                             hello.sync_rounds_version == CONTINUOUS_SYNC_ROUNDS_VERSION
-                        if (continuousRoundsNegotiated && syncSession?.enableContinuousRounds() != true) {
+                        negotiatedRemoteSyncVersion = hello.sync_version
+                        negotiatedContinuous = continuousRoundsNegotiated
+                        if (continuousRoundsNegotiated && syncSession?.enableContinuousRounds() == false) {
                             return protocolFailure()
                         }
                         keyTransferVersion = if (keyTransfer != null || canSendVaultKey()) {
@@ -3309,14 +3483,18 @@ class DebugPairingController(
                         )
                         android.util.Log.i("KryptoPassSync", "Negotiated local_version=$localSyncVersion remote_version=${hello.sync_version} continuous=$continuousRoundsNegotiated")
                         org.kryptopass.android.sync.SyncActivity.sessionConnected(
-                            syncSession != null && hello.sync_version == SyncSession.SYNC_VERSION,
+                            (syncSession != null || adoptionPending) && hello.sync_version == SyncSession.SYNC_VERSION,
                         )
-                        syncSession?.start(localSyncVersion, hello.sync_version)
+                        remoteVaultKeysVersion = hello.vault_keys_version
+                        // Must precede the first SyncHello, which only leaves through the polling below.
+                        sendVaultKeysIfChanged()
+                        val startedEngine = syncSession
+                        startedEngine?.start(localSyncVersion, hello.sync_version)
                         continuousSyncRoundsAvailable = continuousRoundsNegotiated &&
-                            syncSession?.state == SyncSession.State.RUNNING
+                            startedEngine?.state == SyncSession.State.RUNNING
                         publishSyncProgress()
-                        if (syncSession?.state == SyncSession.State.FAILED) {
-                            suspendSyncOrTerminate(syncSession.failureCode)?.let { return it }
+                        if (startedEngine?.state == SyncSession.State.FAILED) {
+                            suspendSyncOrTerminate(startedEngine.failureCode)?.let { return it }
                         }
                         var notifyReconnected = false
                         synchronized(metadataTransitionLock) {
@@ -3374,6 +3552,12 @@ class DebugPairingController(
                         lastReceivedNonce = nonce
                         if (pendingPongs.size >= MAX_PENDING_PONGS) return protocolFailure()
                         pendingPongs.addLast(nonce)
+                    }
+                    MessageType.MESSAGE_TYPE_VAULT_KEYS -> {
+                        // Validated by the codec; this phone never acts on the peer's list.
+                        if (!connected || remoteVaultKeysVersion < 1 || decoded.payload !is VaultKeys) {
+                            return protocolFailure()
+                        }
                     }
                     MessageType.MESSAGE_TYPE_SESSION_PONG -> {
                         if (!connected) return protocolFailure()
@@ -3478,6 +3662,14 @@ class DebugPairingController(
                     MessageType.MESSAGE_TYPE_SYNC_ACK,
                     MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> {
                         if (!connected) return protocolFailure()
+                        if (syncSession == null && adoptionPending && decoded.messageType == MessageType.MESSAGE_TYPE_SYNC_HELLO) {
+                            adoptionPending = false
+                            val hello = decoded.payload as? SyncHello ?: return protocolFailure()
+                            startAdoptedEngine(hello)?.let { return it }
+                            continue
+                        }
+                        // Paused without keys: a late peer message is ignored, never answered.
+                        if (syncSession == null && syncWanted && !keysHeldAtStart) continue
                         val engine = syncSession ?: return protocolFailure()
                         // After a local Sync failure the peer may still send its pending round.
                         if (!syncSuspended) {
@@ -4196,6 +4388,8 @@ class DebugPairingController(
         private const val SESSION_IO_TIMEOUT_MS = 3_000L
         private const val HELLO_TIMEOUT_NANOS = 30_000_000_000L
         private const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
+        private const val VAULT_KEYS_VERSION = 1
+        private const val MAX_VAULT_KEYS = 8
         private const val RECEIVE_POLL_NANOS = 250_000_000L
         private const val SYNC_OUTBOUND_POLL_NANOS = 1_000_000L
         private const val MAX_RECEIVE_TIMEOUT_MILLIS = 250L

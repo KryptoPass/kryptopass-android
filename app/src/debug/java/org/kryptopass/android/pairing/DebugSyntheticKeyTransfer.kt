@@ -13,9 +13,11 @@ import org.kryptopass.android.ui.SyntheticKeyTransferPhase
 import org.kryptopass.android.ui.SyntheticKeyTransferSnapshot
 import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.storage.OpenPgpKeyStoreProfile
-import org.kryptopass.android.vault.storage.PendingOpenPgpKeyRead
-import org.kryptopass.android.vault.storage.PendingOpenPgpKeyWrite
-import org.kryptopass.android.vault.storage.SealedOpenPgpKeyStore
+import org.kryptopass.android.vault.storage.AddIdentityOutcome
+import org.kryptopass.android.vault.storage.OpenPgpKeyRing
+import org.kryptopass.android.vault.storage.PendingOpenPgpKeysRead
+import org.kryptopass.android.vault.storage.ProtectedKeyBlock
+import org.kryptopass.android.vault.storage.wipeAll
 import org.kryptopass.android.security.SecurityError
 import org.kryptopass.android.security.SecurityResult
 import org.kryptopass.devicecore.DeviceId
@@ -570,8 +572,7 @@ internal class DebugSyntheticKeyTransfer(
         passphrase: CharArray,
         authenticate: AuthenticateVault,
     ) {
-        var pendingWrite: PendingOpenPgpKeyWrite? = null
-        var pendingRead: PendingOpenPgpKeyRead? = null
+        var pendingRead: PendingOpenPgpKeysRead? = null
         var publicCertificate: ByteArray? = null
         var unlocked: UnlockedOpenPgpKey? = null
         var savedKeyBytes: ByteArray? = null
@@ -585,43 +586,50 @@ internal class DebugSyntheticKeyTransfer(
         try {
             withContext(Dispatchers.Default) {
                 ensureImportCurrent(operationEpoch)
-                if (store.readIdentity().required() != null) throw TransferFailure(existingIdentityMessage())
+                storeRefusalLocked()?.let { throw TransferFailure(it) }
                 val summary = engine.inspectPrivateKey(protectedKey)
                 if (summary.fingerprint != expectedFingerprint || !summary.isPassphraseProtected || !summary.canEncrypt) {
                     throw TransferFailure("La clave no coincide con la oferta.")
                 }
                 unlocked = engine.unlockPrivateKey(protectedKey, passphrase, expectedFingerprint)
                 publicCertificate = engine.derivePublicCertificate(protectedKey)
-                pendingWrite = store.prepareImport(protectedKey, checkNotNull(publicCertificate), expectedFingerprint).required()
             }
             step("authenticate_write")
             ensureImportCurrent(operationEpoch)
-            val firstCipher = authenticate(checkNotNull(pendingWrite).cryptoObject)
-                ?: throw UserCancelledImport()
-            ensureImportCurrent(operationEpoch)
-            step("persist")
-            withContext(Dispatchers.IO) {
-                ensureImportCurrent(operationEpoch)
-                synchronized(lock) {
-                    ensureImportCurrentLocked(operationEpoch)
-                    persistenceAttempted = true
+            // Create-only: adds this identity after the held ones; never replaces any of them.
+            val outcome = store.addIdentity(
+                protectedKey = protectedKey,
+                publicCertificate = checkNotNull(publicCertificate),
+                fingerprint = expectedFingerprint,
+                authenticate = { crypto -> authenticate(crypto) },
+                beforeCommit = {
+                    step("persist")
+                    ensureImportCurrent(operationEpoch)
+                    synchronized(lock) {
+                        ensureImportCurrentLocked(operationEpoch)
+                        persistenceAttempted = true
+                    }
+                },
+            )
+            when (outcome) {
+                AddIdentityOutcome.Added -> synchronized(lock) {
+                    persisted = true
+                    persistenceAttempted = false
                 }
-                when (val result = checkNotNull(pendingWrite).finish(firstCipher)) {
-                    is SecurityResult.Success -> synchronized(lock) {
-                        persisted = true
+                AddIdentityOutcome.Cancelled -> throw UserCancelledImport()
+                is AddIdentityOutcome.Refused -> throw TransferFailure(outcome.reason.message)
+                is AddIdentityOutcome.Failed -> {
+                    val mayHavePersisted = withContext(Dispatchers.IO) {
+                        when (val held = store.holds(expectedFingerprint)) {
+                            is SecurityResult.Failure -> true
+                            is SecurityResult.Success -> held.value
+                        }
+                    }
+                    synchronized(lock) {
+                        persisted = persisted || mayHavePersisted
                         persistenceAttempted = false
                     }
-                    is SecurityResult.Failure -> {
-                        val mayHavePersisted = when (val stored = store.readIdentity()) {
-                            is SecurityResult.Failure -> true
-                            is SecurityResult.Success -> stored.value != null
-                        }
-                        synchronized(lock) {
-                            persisted = persisted || mayHavePersisted
-                            persistenceAttempted = false
-                        }
-                        result.requiredUnit()
-                    }
+                    SecurityResult.Failure(outcome.code).requiredUnit()
                 }
             }
             step("persisted")
@@ -638,10 +646,10 @@ internal class DebugSyntheticKeyTransfer(
             }
             step("reread")
             withContext(Dispatchers.IO) {
-                val stored = store.readIdentity().required()
-                    ?: throw TransferFailure("No se encontró la clave recién guardada.")
-                if (stored.fingerprint != expectedFingerprint) throw TransferFailure("La clave guardada no coincide con la oferta.")
-                pendingRead = store.prepareUnlock(expectedFingerprint).required()
+                if (!store.holds(expectedFingerprint).required()) {
+                    throw TransferFailure("No se encontró la clave recién guardada.")
+                }
+                pendingRead = store.prepareUnlockAll().required()
             }
             step("authenticate_read")
             ensureImportCurrent(operationEpoch)
@@ -650,7 +658,13 @@ internal class DebugSyntheticKeyTransfer(
             ensureImportCurrent(operationEpoch)
             savedKeyBytes = withContext(Dispatchers.IO) {
                 ensureImportCurrent(operationEpoch)
-                checkNotNull(pendingRead).finish(secondCipher).required()
+                val blocks = checkNotNull(pendingRead).finish(secondCipher).required()
+                try {
+                    blocks.firstOrNull { it.fingerprint == expectedFingerprint }?.bytes?.copyOf()
+                        ?: throw TransferFailure("La clave guardada no coincide con la oferta.")
+                } finally {
+                    blocks.wipeAll()
+                }
             }
             step("challenge")
             withContext(Dispatchers.Default) {
@@ -721,7 +735,6 @@ internal class DebugSyntheticKeyTransfer(
             savedKeyBytes?.fill(0)
             challengePlaintext?.fill(0)
             unlocked?.close()
-            pendingWrite?.close()
             pendingRead?.close()
             synchronized(lock) {
                 if (importJob?.isActive == true) importJob = null
@@ -869,17 +882,27 @@ internal class DebugSyntheticKeyTransfer(
             vaultIdentity = vaultIdentity,
         )
 
-    private fun storeFor(vaultIdentity: Boolean) = SealedOpenPgpKeyStore(
+    private fun storeFor(vaultIdentity: Boolean) = OpenPgpKeyRing(
         appContext,
-        storageProfile = if (vaultIdentity) OpenPgpKeyStoreProfile.NORMAL else OpenPgpKeyStoreProfile.SYNTHETIC_DEBUG,
+        profile = if (vaultIdentity) OpenPgpKeyStoreProfile.NORMAL else OpenPgpKeyStoreProfile.SYNTHETIC_DEBUG,
     )
 
-    /** Refuses before any secret byte arrives when the target store already holds an identity. */
-    private fun storeRefusalLocked(): String? = when (val stored = store.readIdentity()) {
-        is SecurityResult.Success -> when {
-            stored.value == null -> null
-            stored.value?.fingerprint == fingerprint -> "Este teléfono ya tiene esta clave. No hace falta volver a enviarla."
-            else -> existingIdentityMessage()
+    /**
+     * Refuses before any secret byte arrives when the target store cannot take this key: it is
+     * already held, the limit is reached, or the isolated test store already holds its one identity.
+     * Any other fingerprint is added after the held ones.
+     */
+    private fun storeRefusalLocked(): String? = when (val stored = store.readIdentities()) {
+        is SecurityResult.Success -> {
+            val held = stored.value
+            when {
+                held.isEmpty() -> null
+                held.any { it.fingerprint == fingerprint } ->
+                    "Este teléfono ya tiene esa clave. No hace falta volver a enviarla."
+                !vaultIdentity -> existingIdentityMessage()
+                held.size >= OpenPgpKeyRing.MAX_IDENTITIES -> "Límite de claves alcanzado."
+                else -> null
+            }
         }
         is SecurityResult.Failure -> if (vaultIdentity) {
             "El almacén de claves no está disponible o contiene datos incoherentes."
@@ -889,7 +912,7 @@ internal class DebugSyntheticKeyTransfer(
     }
 
     private fun existingIdentityMessage(): String = if (vaultIdentity) {
-        "Este teléfono ya tiene otra clave OpenPGP. No se reemplazará."
+        "Este teléfono ya tiene esa clave."
     } else {
         "Ya existe una identidad en el almacén de pruebas. No se reemplazará."
     }

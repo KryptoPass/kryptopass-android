@@ -42,13 +42,21 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val vault by vaultController.state.collectAsState()
     val syncState by org.kryptopass.android.sync.SyncActivity.state.collectAsState()
     // Reopen the local ledger after a restart, even when network sync is switched off.
-    LaunchedEffect(vaultSync, vault.ready, vault.key?.fingerprint, vault.busy) {
+    // Also picks up a ledger created later, when Desktop announces the vault of a pending Sync.
+    LaunchedEffect(vaultSync, vault.ready, vault.key?.fingerprint) {
         val fingerprint = vault.key?.fingerprint
-        if (vaultSync == null || !vault.ready || vault.busy || fingerprint == null || vaultController.hasSyncedRepository()) return@LaunchedEffect
-        vaultSync.repository(fingerprint) { repository ->
-            if (repository != null && !vaultController.state.value.busy && !vaultController.hasSyncedRepository()) {
-                vaultController.attachSyncedRepository(repository)
+        if (vaultSync == null || !vault.ready || fingerprint == null) return@LaunchedEffect
+        while (true) {
+            if (!vaultController.state.value.busy) {
+                vaultSync.repository(fingerprint) { repository ->
+                    if (repository != null && !vaultController.state.value.busy &&
+                        repository.localVaultId != vaultController.syncedVaultId()
+                    ) {
+                        vaultController.attachSyncedRepository(repository)
+                    }
+                }
             }
+            delay(if (vaultController.hasSyncedRepository()) 15_000 else 3_000)
         }
     }
     // Show revisions that arrive from Desktop while the vault is open.
@@ -379,20 +387,12 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                                 openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
                                 openDevices = { actions.open(UiRoute(Page.DEVICES)) })
                             else {
-                                val info = rememberStoredKeyInfo(vaultController, realKey.fingerprint)
-                                val primaryKey = info?.subkeys?.firstOrNull { it.primary }
-                                val realKeys = listOf(
-                                    realKey.asKeyCard().copy(
-                                        algorithm = primaryKey?.algorithm.orEmpty(),
-                                        expiry = when {
-                                            info == null -> ""
-                                            info.expiresAt == null -> null
-                                            else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(info.expiresAt)
-                                        },
-                                    ),
-                                )
                                 when (route.page) {
-                                    Page.KEY_LIST -> KeyListScreen(actions, realKeys, openImport = { actions.open(UiRoute(Page.KEY_IMPORT)) })
+                                    Page.KEY_LIST -> HeldKeysScreen(
+                                        vaultController, actions.notify,
+                                        openAdvanced = { actions.open(UiRoute(Page.KEY_DETAIL, it)) },
+                                        openImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
+                                    )
                                     Page.KEY_DETAIL -> RealKeyDetailScreen(vaultController, actions.notify)
                                     else -> KeyOperationScreen(route, actions)
                                 }
@@ -442,7 +442,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (offeredTransfer.vaultIdentity) {
-                            Text("${offeredTransfer.senderLabel} ofrece la clave OpenPGP que abre tu bóveda. Acepta solo si iniciaste el envío en Desktop.")
+                            Text("${offeredTransfer.senderLabel} ofrece una clave privada OpenPGP. Acepta solo si elegiste esta clave e iniciaste el envío en Desktop.")
                             Text("Fingerprint: ${offeredTransfer.fingerprint}")
                             Text("Debe ser exactamente el mismo que muestra Desktop.", fontWeight = FontWeight.SemiBold)
                         } else {

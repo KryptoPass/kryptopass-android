@@ -166,7 +166,7 @@ fun SyntheticKeyImportScreen(
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    if (vaultIdentity) "Ya puedes desbloquear la bóveda con esta clave."
+                    if (vaultIdentity) "La clave quedó guardada y protegida en este teléfono."
                     else "La identidad se guardó en el almacén aislado de pruebas.",
                     style = MaterialTheme.typography.bodyMedium,
                 )

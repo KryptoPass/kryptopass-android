@@ -207,6 +207,47 @@ internal class AndroidAtomicOpenPgpIdentityFile(
         }
     }
 
+    /**
+     * Removes the record and its recovery artifacts. Used only by the explicit "remove from this
+     * phone" action; a missing record is success. The directory and lock files stay.
+     */
+    fun deleteRecord(): SecurityResult<Unit> {
+        if (!supportsSecureStorage()) return failure(SecurityError.BACKEND_UNAVAILABLE)
+        return guarded {
+            withRecordLock {
+                ensureDirectory()
+                for (file in listOf(File(base.path + FRESH_SUFFIX), File(base.path + BACKUP_SUFFIX), base)) {
+                    if (checkedRegularFile(file) != null) file.delete()
+                }
+                SecurityResult.Success(Unit)
+            }
+        }
+    }
+
+    /** A marker written before a removal starts, so a crash midway can be finished safely. */
+    fun markRemoval(): SecurityResult<Unit> = guarded {
+        withRecordLock {
+            val marker = File(directory, REMOVAL_MARKER_NAME)
+            if (!marker.exists() && !marker.createNewFile()) return@withRecordLock failure(SecurityError.STORAGE_FAILURE)
+            Os.chmod(marker.path, FILE_MODE)
+            SecurityResult.Success(Unit)
+        }
+    }
+
+    fun removalMarked(): Boolean = try {
+        File(directory, REMOVAL_MARKER_NAME).exists()
+    } catch (_: Exception) {
+        false
+    }
+
+    fun clearRemovalMark() {
+        try {
+            File(directory, REMOVAL_MARKER_NAME).delete()
+        } catch (_: Exception) {
+            // A stale marker only allows cleaning an alias that has no record.
+        }
+    }
+
     private fun ensureDirectory() {
         val parent = directory.parentFile ?: throw IllegalStateException()
         val parentStat = Os.lstat(parent.path)
@@ -348,6 +389,7 @@ internal class AndroidAtomicOpenPgpIdentityFile(
         const val RECORD_NAME = "identity.bin"
         const val LOCK_NAME = "identity.lock"
         const val RESERVATION_NAME = "identity.create.lock"
+        const val REMOVAL_MARKER_NAME = "identity.removing"
         const val BACKUP_SUFFIX = ".bak"
         const val FRESH_SUFFIX = ".new"
         const val MAX_RECORD_BYTES = 2 * 1024 * 1024 + 128
