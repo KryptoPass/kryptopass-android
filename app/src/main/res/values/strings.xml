@@ -470,4 +470,5 @@
   <string name="scan_qr_code">Escanear código QR</string>
   <string name="enter_invite_code">Ingresar código de invitación</string>
   <string name="pairing_lab">Laboratorio de pruebas</string>
+  <string name="sas_preview">Verificación de emojis</string>
 </resources>

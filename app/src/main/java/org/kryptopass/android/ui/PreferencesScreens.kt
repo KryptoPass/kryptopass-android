@@ -106,14 +106,16 @@ fun PreferencesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 // Section 4: Dispositivos y sincronización
                 SectionTitle("Dispositivos y sincronización")
                 ActionRow("Dispositivos vinculados", Icons.Outlined.Devices, "Equipos autorizados y estado de conexión") { actions.open(UiRoute(Page.DEVICES)) }
+                // Section 5: Estados de prueba
+                SectionTitle("Estados de prueba")
                 if (BuildConfig.DEBUG) {
+                    ActionRow("Verificación de emojis", Icons.Outlined.EmojiEmotions, "Simular la vista de los siete emojis") {
+                        actions.open(UiRoute(Page.SAS_PREVIEW))
+                    }
                     ActionRow("Laboratorio de pairing", Icons.Outlined.Science, "Prueba de Noise y siete emojis con Desktop") {
                         androidContext.startActivity(Intent().setClassName(androidContext, "org.kryptopass.android.pairing.PairingLabActivity"))
                     }
                 }
-
-                // Section 5: Estados de prueba
-                SectionTitle("Estados de prueba")
                 ActionRow("Pantalla de bloqueo", Icons.Outlined.Lock, "Demostración del estado bloqueado") { actions.open(UiRoute(Page.LOCKED)) }
                 ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión", iconTint = Color(0xFFEF4444)) { actions.open(UiRoute(Page.ERROR)) }
                 ActionRow("Bóveda vacía", Icons.Outlined.FolderOpen, "Demostración de estado inicial sin datos") { actions.open(UiRoute(Page.EMPTY)) }

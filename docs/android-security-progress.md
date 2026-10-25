@@ -1504,3 +1504,95 @@ El script terminó con reset Desktop, desinstalación/reinstalación y arranque
 Android, y lanzamiento de `just run` para Desktop; respaldo en
 `~/.local/share/KryptoPass-reset-20261024-204745`. Los logs de la ronda
 anterior quedaron en el scratchpad original, directorio `logs/204630`.
+
+## 2026-10-25 — Simulación de verificación de emojis
+
+En builds debug, `Ajustes → Estados de prueba → Verificación de emojis`
+abre una simulación local del diálogo SAS. Comparte `SasVerificationDialog`
+con el emparejamiento real; las decisiones del simulador solo actualizan
+su estado de presentación. Ofrece secuencias variadas, nombres largos y
+emojis repetidos, cambio de secuencia y reapertura tras aceptar, rechazar
+o cancelar. El laboratorio de pairing también se movió a Estados de prueba.
+
+Verificación: `just build` y `git diff --check` aprobados;
+`just install R5CW11Z9WVM` actualizó el Samsung conservando datos. Se abrió
+`SAS_PREVIEW` mediante el extra `preview.page`; actividad en primer plano,
+proceso activo y buffer de crash vacío después del arranque. No se escribieron
+ni ejecutaron tests. La revisión visual y los flujos reales quedan para el usuario.
+
+### Rediseño: cinta ondulada y entrada de carretes
+
+`SasVerificationDialog` presenta los siete emojis en una cinta ondulada, con
+posiciones numeradas y nombre al seleccionar. Se retiraron el escudo grande,
+las filas y las cajas individuales. Usa los colores Material del tema activo,
+controles de al menos 48 dp y texto escalable; si no cabe la cinta, permite
+desplazamiento horizontal y lo indica. El orden visual permanece de izquierda
+a derecha incluso en RTL y el recorrido accesible declara posiciones 1–7.
+
+La entrada dura 1.050 ms a escala normal, termina en reposo y hereda
+`MotionDurationScale` de Compose. Los carretes repiten únicamente el emoji
+auténtico de cada posición. La confirmación exige siete valores y animación
+terminada; rechazar y cancelar siguen disponibles durante la entrada.
+El simulador ofrece «Animar al abrir» para comparar con la versión estática.
+
+Verificación: `just build` y `git diff --check` aprobados. Samsung actualizado
+con `just install R5CW11Z9WVM`, conservando datos, y lanzamiento de `SAS_PREVIEW`
+realizado sin errores en el buffer de crash. No se ejecutaron tests ni se
+cambiaron ajustes de animación o tamaño de fuente del teléfono. La evaluación
+visual, TalkBack, fuentes grandes y movimiento reducido quedan para el usuario.
+
+Referencias de implementación:
+[MotionDurationScale](https://developer.android.com/reference/kotlin/androidx/compose/ui/MotionDurationScale)
+y [recorrido accesible](https://developer.android.com/develop/ui/compose/accessibility/traversal).
+
+### Ajuste de paleta, esquinas y textos
+
+El diálogo usa ahora `LocalKryptoColors`, igual que el resto de las pantallas:
+azul de KryptoPass, fondo de tarjeta y tonos de texto de la app. Se redujeron
+las esquinas del contenedor a 20 dp y de los botones a 12 dp; la selección
+del emoji usa esquinas de 10 dp. El cierre tiene un fondo discreto de 32 dp
+dentro de su área táctil de 48 dp. La cinta y su animación se conservan.
+
+Se retiró «Vista de prueba» del diálogo, se acortó la instrucción y las
+acciones son «Coinciden» y «No coinciden». El nombre y la posición solo se
+muestran al tocar un emoji. El aviso de simulación queda en la pantalla de
+controles, fuera de la vista compartida con el emparejamiento real.
+
+Verificación: `just build` y `git diff --check` aprobados; actualización con
+`just install R5CW11Z9WVM` y apertura de `SAS_PREVIEW`, con proceso activo y
+buffer de crash vacío. Datos conservados; no se ejecutaron tests.
+
+### Acciones y selección translúcida
+
+Las acciones se presentan una debajo de otra, con la misma altura mínima
+de 48 dp y texto de 16 sp, peso Medium. «No coinciden» usa un rojo discreto
+y «Coinciden» mantiene el azul, ligeramente oscurecido para el texto blanco.
+Se retiró el fondo de la X. Solo el emoji seleccionado recibe un fondo blanco
+al 12 % de opacidad; se conserva la línea ondulada y la animación existente.
+La pulsación usa `indication = null`, eliminando el rectángulo nativo. Su área
+de selección y semántica se limita al emoji, sin incluir el número; el foco
+de teclado mantiene un borde propio dentro de esos límites.
+
+Verificación: `just build` y `git diff --check` aprobados; Samsung actualizado
+con `just install R5CW11Z9WVM` y apertura de `SAS_PREVIEW`, proceso activo y
+buffer de crash vacío. Datos conservados, sin ejecución de tests.
+
+### Padding uniforme del modal
+
+El contenido comparte ahora un único padding interior de 12 dp en los cuatro
+lados. Se retiraron los márgenes propios del encabezado, el pie y la ayuda de
+desplazamiento, alineando sus cajas con la cinta. Textos y botones pasan de
+20 a 12 dp de margen horizontal; los emojis reciben ese mismo margen sin
+cambiar su tamaño ni sus áreas táctiles. En el Samsung (384 dp de ancho),
+quedan 336 dp para los siete espacios mínimos de 48 dp.
+
+Los bloques comparten una separación vertical de 12 dp: encabezado, cinta,
+detalle opcional y botones. Título e instrucción forman un grupo con 4 dp
+internos, y posición/nombre usan 8 dp horizontales. La altura de la cinta
+termina en su último elemento, eliminando 8 dp vacíos que alteraban el gap
+con las acciones. La ayuda de desplazamiento también usa la separación de
+12 dp, sin padding vertical adicional.
+
+Verificación: `just build`, `git diff --check` y actualización con
+`just install R5CW11Z9WVM` aprobados; simulador abierto, proceso activo y
+buffer de crash vacío. Datos conservados; sin ejecución de tests.

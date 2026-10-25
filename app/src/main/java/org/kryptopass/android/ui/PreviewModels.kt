@@ -34,6 +34,7 @@ enum class Page(@StringRes val title: Int) {
     TOOLS(R.string.tools), SETTINGS(R.string.settings), SHORTCUTS(R.string.shortcuts), ABOUT(R.string.about),
     LOCKED(R.string.locked), ERROR(R.string.error_title), EMPTY(R.string.empty_title),
     DEVICES(R.string.devices),
+    SAS_PREVIEW(R.string.sas_preview),
 }
 
 data class UiRoute(

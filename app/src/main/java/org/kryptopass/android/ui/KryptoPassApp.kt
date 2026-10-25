@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.kryptopass.android.R
+import org.kryptopass.android.BuildConfig
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -234,6 +235,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Page.FILE_PICKER -> "Elegir archivo"
             Page.TYPE_PICKER -> "Nuevo elemento"
             Page.DEVICES -> "Dispositivos vinculados"
+            Page.SAS_PREVIEW -> s(R.string.sas_preview)
         }
 
         Scaffold(
@@ -408,6 +410,11 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)
                         Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
                         Page.DEVICES -> DevicesScreen(route, state, actions, vaultController)
+                        Page.SAS_PREVIEW -> if (BuildConfig.DEBUG) {
+                            SasPreviewScreen()
+                        } else {
+                            PreferencesScreen(UiRoute(Page.SETTINGS), state, actions)
+                        }
                     }
                 }
             }
