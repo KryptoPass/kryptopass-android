@@ -306,9 +306,24 @@ fun RealVaultList(
                     EntryBadge(entry.badgeKind, appearance = entry.badgeAppearance(iconImages), title = entry.title)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = extended.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            entry.subtitle,
-                            fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                entry.subtitle,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (entry.folder.isNotEmpty()) {
+                                Text(
+                                    entry.folder.joinToString(" / "),
+                                    modifier = Modifier.widthIn(max = 140.dp),
+                                    fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                     if (entry.hasConflict) Icon(Icons.Outlined.Warning, "Conflicto", tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
                     if (entry.favorite) Icon(Icons.Outlined.Star, "Favorito", tint = extended.accent, modifier = Modifier.size(24.dp))
@@ -354,26 +369,6 @@ fun RealEntryDetail(
                     tint = extended.accent,
                 )
             }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (entry.kind == LocalEntryKind.LOGIN) {
-                    entry.username.ifBlank { entry.urls.firstOrNull().orEmpty() }.ifBlank { entry.subtitle }
-                } else entry.subtitle,
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = extended.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            StatusChip(
-                text = entry.folder.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
-                icon = Icons.Outlined.Folder,
-            )
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
