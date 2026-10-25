@@ -521,7 +521,7 @@ object LocalVaultEntryCodec {
         require(entry.revision >= 0 && entry.title.isNotBlank() && entry.title.toByteArray().size <= 512)
         require(entry.folder.size <= MAX_FOLDER_DEPTH &&
             entry.folder.all { it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 512 })
-        require(entry.urls.size <= 64 && entry.urls.all { it.toByteArray().size <= 4096 })
+        require(entry.urls.size <= 100 && entry.urls.all { it.toByteArray().size <= 8192 })
         require(entry.username.toByteArray().size <= 65536 && entry.password.toByteArray().size <= 65536)
         require(entry.value.toByteArray().size <= 512 * 1024 && entry.notes.toByteArray().size <= 256 * 1024)
         if (entry.kind != LocalEntryKind.UNSUPPORTED) {

@@ -239,6 +239,8 @@ fun RealEntryDetail(
     onEdit: () -> Unit,
     onSave: (LocalVaultEntry) -> Unit,
     iconImages: Map<String, android.graphics.Bitmap> = emptyMap(),
+    /** False when this phone does not hold the key the entry is sealed to. */
+    canEdit: Boolean = true,
 ) {
     val extended = LocalKryptoColors.current
     var confirmTrash by remember { mutableStateOf(false) }
@@ -298,7 +300,7 @@ fun RealEntryDetail(
         if (entry.notes.isNotBlank()) SecretValueCard("Notas", entry.notes, multiline = true)
         // The editor covers login and note only; the other kinds are shown in full but not edited yet.
         PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit,
-            enabled = !busy && entry.isEditable && (entry.kind == LocalEntryKind.LOGIN || entry.kind == LocalEntryKind.NOTE), onClick = onEdit)
+            enabled = !busy && canEdit && entry.isEditable && (entry.kind == LocalEntryKind.LOGIN || entry.kind == LocalEntryKind.NOTE), onClick = onEdit)
         if (entry.trashed) {
             PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && entry.isEditable) {
                 onSave(entry.withTrash(false))

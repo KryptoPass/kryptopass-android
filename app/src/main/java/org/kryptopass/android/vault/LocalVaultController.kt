@@ -1056,7 +1056,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
         is VaultFailure -> failure.safeMessage
         is SyncedVaultFailure -> failure.safeMessage
         is SyncException -> when (failure.code) {
-            SyncError.HEAD_CONFLICT -> "La credencial cambió. Recarga la bóveda antes de guardar."
+            SyncError.HEAD_CONFLICT -> "Este elemento cambió en otro dispositivo. Recarga y vuelve a intentarlo."
             SyncError.UNKNOWN_AUTHOR, SyncError.INVALID_SIGNATURE -> "La revisión no pertenece a un dispositivo autorizado."
             SyncError.VAULT_MISMATCH -> "La bóveda Sync configurada no corresponde a esta clave."
             SyncError.LIMIT_EXCEEDED -> "La bóveda supera un límite de esta versión."

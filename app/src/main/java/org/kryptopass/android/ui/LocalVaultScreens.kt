@@ -129,6 +129,7 @@ fun LocalVaultScreen(
         RealEntryDetail(
             openEntry, snapshot.busy, snapshot.error,
             onEdit = { editor = openEntry },
+            canEdit = openEntry.keyFingerprint == null || snapshot.keys.any { it.fingerprint == openEntry.keyFingerprint },
             onSave = { controller.save(it) },
             iconImages = snapshot.iconImages,
         )
@@ -251,7 +252,7 @@ fun LocalVaultScreen(
         }
     }
     editor?.takeIf { snapshot.unlocked }?.let { entry ->
-        LocalEntryEditor(
+        RealEntryEditor(
             entry, snapshot.busy, snapshot.error,
             iconImages = snapshot.iconImages,
             onPickImage = { uri, onError, onResult -> controller.normalizeIcon(uri, onError, onResult) },
@@ -287,112 +288,6 @@ private fun LocalVaultStatePanel(
     }
 }
 
-@Composable
-private fun LocalEntryEditor(
-    entry: LocalVaultEntry, busy: Boolean, error: String?,
-    iconImages: Map<String, android.graphics.Bitmap>,
-    onPickImage: (android.net.Uri, (String) -> Unit, (NormalizedIcon?) -> Unit) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (LocalVaultEntry, ByteArray?) -> Unit,
-) {
-    var title by remember(entry) { mutableStateOf(entry.title) }
-    var username by remember(entry) { mutableStateOf(entry.username) }
-    var password by remember(entry) { mutableStateOf(entry.password) }
-    var urls by remember(entry) { mutableStateOf(entry.urls.joinToString("\n")) }
-    var value by remember(entry) { mutableStateOf(entry.value) }
-    var notes by remember(entry) { mutableStateOf(entry.notes) }
-    var icon by remember(entry) { mutableStateOf(entry.icon) }
-    var pickedIcon by remember(entry) { mutableStateOf<NormalizedIcon?>(null) }
-    var iconError by remember(entry) { mutableStateOf<String?>(null) }
-    var chooseTheme by remember(entry) { mutableStateOf(false) }
-    // The system photo picker needs no storage permission; the image stays in memory.
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPickImage(uri, { iconError = it }) { normalized ->
-            if (normalized != null) {
-                pickedIcon = normalized
-                icon = VaultIcon.Image(normalized.sha256, LocalVaultEntryCodec.ICON_MEDIA_TYPE_PNG)
-                iconError = null
-            }
-        }
-    }
-    val badgeKind = entry.kind.toEntryKind()
-    val previewImages = pickedIcon?.let { iconImages + (it.sha256 to it.preview) } ?: iconImages
-    val preview = LocalVaultEntry(
-        entry.id, 0, title.ifBlank { "-" }, entry.kind,
-        urls = if (entry.kind == LocalEntryKind.LOGIN) urls.lines().map(String::trim).filter(String::isNotEmpty) else emptyList(),
-        icon = icon,
-    ).badgeAppearance(previewImages)
-    val iconLabel = when (val current = icon) {
-        null, is VaultIcon.Favicon -> "Automático"
-        is VaultIcon.Theme -> EntryThemeIcons.find { it.name == current.name.removeSuffix("-symbolic") }?.label ?: "Integrado"
-        is VaultIcon.Image -> "Imagen"
-        VaultIcon.Unsupported -> "No compatible"
-    }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (entry.revision == 0L) "Nuevo elemento" else "Editar elemento") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(title, { if (it.length <= 512) title = it }, label = { Text("Título") }, enabled = !busy)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    KindBadge(badgeKind, appearance = preview, size = 40.dp, radius = 12.dp)
-                    Column {
-                        Text("Icono", style = MaterialTheme.typography.labelLarge)
-                        Text(iconLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(enabled = !busy, onClick = { chooseTheme = true }) { Text("Integrado") }
-                    TextButton(enabled = !busy, onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) { Text("Foto") }
-                    TextButton(enabled = !busy && icon != null, onClick = { icon = null; pickedIcon = null }) { Text("Automático") }
-                }
-                iconError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (entry.kind == LocalEntryKind.LOGIN) {
-                    OutlinedTextField(username, { if (it.length <= 65536) username = it }, label = { Text("Usuario") }, enabled = !busy)
-                    OutlinedTextField(password, { if (it.length <= 65536) password = it }, label = { Text("Contraseña") }, visualTransformation = PasswordVisualTransformation(), enabled = !busy)
-                    OutlinedTextField(urls, { if (it.length <= 65536) urls = it }, label = { Text("Sitios web, uno por línea") }, enabled = !busy)
-                } else OutlinedTextField(value, { if (it.length <= 512 * 1024) value = it }, label = { Text("Contenido") }, minLines = 4, enabled = !busy)
-                OutlinedTextField(notes, { if (it.length <= 256 * 1024) notes = it }, label = { Text("Notas") }, enabled = !busy)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && title.isNotBlank(), onClick = {
-                onSave(LocalVaultEntry(
-                    entry.id, entry.revision, title, entry.kind, username, password,
-                    urls.lines().map(String::trim).filter(String::isNotEmpty), value, notes,
-                    entry.favorite, entry.trashed,
-                    entry.expectedSyncHeads, entry.contentSupported, entry.hasConflict, entry.isTombstone,
-                    entry.folder, icon, entry.keyFingerprint, content = entry.content,
-                ), pickedIcon?.takeIf { (icon as? VaultIcon.Image)?.sha256 == it.sha256 }?.png)
-            }) { Text("Guardar cifrado") }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") } },
-    )
-    if (chooseTheme) AlertDialog(
-        onDismissRequest = { chooseTheme = false },
-        title = { Text("Icono integrado") },
-        text = {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(56.dp),
-                modifier = Modifier.heightIn(max = 360.dp),
-            ) {
-                items(EntryThemeIcons) { option ->
-                    IconButton(onClick = {
-                        icon = VaultIcon.Theme(themeNameForPicker(option.name))
-                        pickedIcon = null
-                        chooseTheme = false
-                    }) {
-                        Icon(option.icon, contentDescription = option.label)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { chooseTheme = false }) { Text("Cerrar") } },
-    )
-}
 
 internal tailrec fun Context.fragmentActivity(): FragmentActivity? = when (this) {
     is FragmentActivity -> this
