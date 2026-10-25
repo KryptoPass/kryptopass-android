@@ -45,6 +45,11 @@ requiere versión 2 negociada por ambos.
   existente (misma contraseña, biometría y error en línea) y ejecuta la continuación una sola vez al
   abrirse. Cancelar o salir de la app la descarta; con un diálogo abierto, una segunda llamada se ignora.
   Hoy la usa «Activar sincronización» en Dispositivos → Desktop.
+- Estados mientras Sync está pendiente: sin conexión («Sin conexión con Desktop», se reintenta sola);
+  conectado con Desktop sin Sync (versión remota 0: «Desktop todavía no activó la sincronización…», sin
+  spinner); conectado con Sync en Desktop y sin SyncHello aún («Esperando la respuesta de Desktop…»). El
+  botón **Reintentar** termina la sesión como SUPERSEDED para renegociar (antirrebote de 2 s). Si pasan
+  ~20 s pendiente con Desktop en versión 1 sin SyncHello, renegocia sola una vez por Desktop.
 - Orden recomendado: activar en Desktop y luego en el teléfono. Si se hace al
   revés, **Reconectar sync** en el teléfono renegocia la sesión.
 

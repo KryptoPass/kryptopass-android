@@ -31,6 +31,8 @@ internal fun VaultSyncSettings(
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var retrying by remember { mutableStateOf(false) }
+    LaunchedEffect(retrying) { if (retrying) { delay(2_000); retrying = false } }
     LaunchedEffect(bridge, deviceId, refreshTick) {
         while (true) {
             bridge?.status(deviceId) { status = it; statusLoaded = true }
@@ -94,9 +96,15 @@ internal fun VaultSyncSettings(
                                     }
                                 })
                         }
-                        phase == VaultSyncPhases.WAITING_DESKTOP -> DeviceStateHeader(VaultSyncPhases.WAITING_DESKTOP,
-                            Icons.Outlined.CloudSync, DeviceTone.NEUTRAL, busy = true)
-                        !connected -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
+                        retrying -> DeviceStateHeader("Reintentando…", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
+                        !connected -> DeviceStateHeader("Sin conexión con Desktop",
+                            Icons.Outlined.CloudOff, DeviceTone.NEUTRAL, "Se reintenta sola al reconectar.")
+                        phase == VaultSyncPhases.DESKTOP_NOT_ENABLED -> DeviceStateHeader(
+                            "Desktop sin sincronización", Icons.Outlined.Devices, DeviceTone.ACCENT,
+                            VaultSyncPhases.DESKTOP_NOT_ENABLED + " Actívala en Desktop: Dispositivos → este teléfono → Sincronización.")
+                        phase == VaultSyncPhases.WAITING_RESPONSE || phase == VaultSyncPhases.WAITING_DESKTOP ->
+                            DeviceStateHeader(VaultSyncPhases.WAITING_RESPONSE, Icons.Outlined.CloudSync, DeviceTone.NEUTRAL, busy = true)
+                        false -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
                             "Se reanudará al conectar este equipo.")
                         phase == "Sincronizada" && vault.busy -> DeviceStateHeader("Actualizando bóveda", Icons.Outlined.CloudDownload,
                             DeviceTone.ACCENT, busy = true)
@@ -119,11 +127,11 @@ internal fun VaultSyncSettings(
                             }
                         }
                     })
-                    if (connected && phase != "Sincronizada" && phase != "Sincronizando…" &&
-                        phase != VaultSyncPhases.WAITING_DESKTOP && phase != VaultSyncPhases.PEER_CHANGED) {
-                        DeviceActionButton("Reintentar sincronización", Icons.Outlined.Refresh, enabled = !working,
+                    if (phase != "Sincronizada" && phase != "Sincronizando…" && phase != VaultSyncPhases.PEER_CHANGED) {
+                        DeviceActionButton("Reintentar", Icons.Outlined.Refresh, enabled = !working && !retrying,
                             tone = DeviceTone.ACCENT, onClick = {
-                                bridge.activate(deviceId, status?.enabledFingerprint ?: fingerprint)
+                                retrying = true
+                                bridge.retry(deviceId) { refreshTick++ }
                             })
                     }
                 }

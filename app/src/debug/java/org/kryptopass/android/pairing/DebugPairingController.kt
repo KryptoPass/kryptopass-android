@@ -297,6 +297,12 @@ class DebugPairingController(
     private val blockedDurablePeerIds = LinkedHashSet<String>()
     private val syncLedgerBindings = ConcurrentHashMap<DeviceId, DebugSyncLedgerBinding>()
     /** Vault ID a trusted Desktop announced that differs from the binding; applied only after a tap. */
+    /** Sync version the connected Desktop announced in this session; absent while not connected. */
+    private val remoteSyncVersions = ConcurrentHashMap<DeviceId, Int>()
+    /** Peers already auto-renegotiated once while pending; cleared when the wait ends or Sync is toggled. */
+    private val autoRenegotiated = ConcurrentHashMap.newKeySet<DeviceId>()
+    private val lastRetryNanos = ConcurrentHashMap<DeviceId, Long>()
+    private val loggedPhases = ConcurrentHashMap<DeviceId, String>()
     private val vaultChangeOffers = ConcurrentHashMap<DeviceId, ByteString>()
     private val syncProgressByPeer = ConcurrentHashMap<DeviceId, SyncSession.Progress>()
     private val autoTriedEndpointKeys = LinkedHashSet<String>()
@@ -1521,9 +1527,28 @@ class DebugPairingController(
             org.kryptopass.android.ui.VaultSyncStatus(
                 enabled = state != org.kryptopass.android.sync.DebugVaultSync.State.NONE,
                 enabledFingerprint = vaultSync.enabledFingerprint(deviceId),
-                phase = vaultSyncPhase(deviceId, state),
+                phase = vaultSyncPhase(deviceId, state).also { phase ->
+                    // Log each change once, not per poll.
+                    if (loggedPhases.put(deviceId, phase) != phase) {
+                        android.util.Log.i("KryptoPassSync", "state=${state.name} phase=$phase remoteSync=${remoteSyncVersions[deviceId]}")
+                    }
+                },
             )
         }
+
+    /** One-tap retry: ends the session as SUPERSEDED so both ends renegotiate; ignored for ~2 s. */
+    fun retryVaultSync(deviceId: DeviceId, callback: (Boolean?) -> Unit) = vaultSyncTask(callback) {
+        val now = System.nanoTime()
+        val previous = lastRetryNanos[deviceId]
+        if (previous != null && now - previous < TimeUnit.SECONDS.toNanos(2)) return@vaultSyncTask true
+        lastRetryNanos[deviceId] = now
+        autoRenegotiated.remove(deviceId)
+        android.util.Log.i("KryptoPassSync", "state=retry_requested")
+        val runtime = synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } }
+        if (runtime != null) runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
+        else mainHandler.post { reconnectDevice(deviceId) }
+        true
+    }
 
     /**
      * Opens the shared ledger for a Desktop the user is enabling, without recording the opt-in:
@@ -1599,7 +1624,13 @@ class DebugPairingController(
         // Without a private key Sync stays off; it resumes by itself once a key is added.
         if (heldFingerprintStrings().isEmpty()) return org.kryptopass.android.ui.VaultSyncPhases.PAUSED_NO_KEYS
         if (vaultChangeOffers.containsKey(deviceId)) return org.kryptopass.android.ui.VaultSyncPhases.PEER_CHANGED
-        if (state == org.kryptopass.android.sync.DebugVaultSync.State.PENDING) return org.kryptopass.android.ui.VaultSyncPhases.WAITING_DESKTOP
+        if (state == org.kryptopass.android.sync.DebugVaultSync.State.PENDING) {
+            return when (remoteSyncVersions[deviceId]) {
+                null -> org.kryptopass.android.ui.VaultSyncPhases.WAITING_DESKTOP
+                0 -> org.kryptopass.android.ui.VaultSyncPhases.DESKTOP_NOT_ENABLED
+                else -> org.kryptopass.android.ui.VaultSyncPhases.WAITING_RESPONSE
+            }
+        }
         return when (syncProgressByPeer[deviceId]?.state) {
             SyncSession.State.COMPLETE -> "Sincronizada"
             SyncSession.State.RUNNING -> "Sincronizando…"
@@ -3074,6 +3105,7 @@ class DebugPairingController(
                 }
                 adoptedSyncSession = null
                 adoptedSyncBinding = null
+                remoteSyncVersions.remove(peerId)
             }
         }
 
@@ -3125,6 +3157,7 @@ class DebugPairingController(
             var adoptionPending = pendingAdoption
             var negotiatedRemoteSyncVersion = 0
             var negotiatedContinuous = false
+            var pendingWaitStart = 0L
             var nextTrustCheck = deadlineAfter(System.nanoTime(), TRUST_CHECK_INTERVAL_NANOS)
             var connected = false
             var syntheticTransferNegotiated = false
@@ -3245,6 +3278,7 @@ class DebugPairingController(
                     return suspendFor(SyncSessionFailure.INVALID_BINDING.name)
                 }
                 synchronized(operationLock) { syncLedgerBindings[peerId] = binding }
+                autoRenegotiated.remove(peerId)
                 adoptedSyncSession = engine
                 adoptedSyncBinding = binding
                 syncSession = engine
@@ -3354,6 +3388,17 @@ class DebugPairingController(
                     nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
                     if (connected) sendVaultKeysIfChanged()
                     // Gaining or losing the last key changes whether Sync may run: renegotiate.
+                    // Safety net: Desktop supports Sync but no SyncHello came; renegotiate once per peer.
+                    if (connected && adoptionPending && pendingWaitStart != 0L &&
+                        now - pendingWaitStart > PENDING_HELLO_GRACE_NANOS && autoRenegotiated.add(peerId)
+                    ) {
+                        android.util.Log.i("KryptoPassSync", "state=pending_no_hello_renegotiate")
+                        return Termination(
+                            DeviceConnectionStatus.DISCONNECTED,
+                            disconnectReason(SessionCloseReason.SUPERSEDED),
+                            SessionCloseReason.SUPERSEDED,
+                        )
+                    }
                     // Never while a key import/transfer, a removal or another operation is running: it
                     // must finish its challenge and receipt first; the next check then renegotiates.
                     val keyWorkRunning = keyTransfer?.inProgress == true || keySender.active ||
@@ -3518,6 +3563,10 @@ class DebugPairingController(
                             localSyncRoundsVersion == CONTINUOUS_SYNC_ROUNDS_VERSION &&
                             hello.sync_rounds_version == CONTINUOUS_SYNC_ROUNDS_VERSION
                         negotiatedRemoteSyncVersion = hello.sync_version
+                        remoteSyncVersions[peerId] = hello.sync_version
+                        if (adoptionPending && hello.sync_version == SyncSession.SYNC_VERSION) {
+                            pendingWaitStart = System.nanoTime()
+                        }
                         negotiatedContinuous = continuousRoundsNegotiated
                         if (continuousRoundsNegotiated && syncSession?.enableContinuousRounds() == false) {
                             return protocolFailure()
@@ -4457,6 +4506,7 @@ class DebugPairingController(
         private const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
         private const val VAULT_KEYS_VERSION = 1
         private const val MAX_VAULT_KEYS = 8
+        private val PENDING_HELLO_GRACE_NANOS = TimeUnit.SECONDS.toNanos(20)
         private val STALE_MAINTENANCE_NANOS = TimeUnit.SECONDS.toNanos(30)
         private const val RECEIVE_POLL_NANOS = 250_000_000L
         private const val SYNC_OUTBOUND_POLL_NANOS = 1_000_000L
