@@ -41,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -92,6 +93,7 @@ fun LocalVaultScreen(
     val owner = LocalLifecycleOwner.current
     var unlockDialog by remember { mutableStateOf(false) }
     var chooseKind by remember { mutableStateOf(false) }
+    var handledEditorRequest by remember { mutableIntStateOf(editorRequest) }
     var editor by remember { mutableStateOf<LocalVaultEntry?>(null) }
     val importing = snapshot.importCandidate != null
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -115,7 +117,10 @@ fun LocalVaultScreen(
         else unlockDialog = false
     }
     LaunchedEffect(editorRequest) {
-        if (editorRequest > 0 && snapshot.unlocked && !snapshot.busy) chooseKind = true
+        if (editorRequest != handledEditorRequest) {
+            handledEditorRequest = editorRequest
+            if (snapshot.unlocked && !snapshot.busy) chooseKind = true
+        }
     }
 
     val showRealVault = !keyOnly && snapshot.unlocked && snapshot.key != null
@@ -206,20 +211,20 @@ fun LocalVaultScreen(
         }
     }
 
-    if (chooseKind && snapshot.unlocked) AlertDialog(
+    if (chooseKind && snapshot.unlocked) TypeChooserBottomSheet(
         onDismissRequest = { chooseKind = false },
-        title = { Text("Nuevo elemento") },
-        text = {
-            Column {
-                listOf(LocalEntryKind.LOGIN to "Acceso", LocalEntryKind.NOTE to "Nota").forEach { (kind, label) ->
-                    TextButton(onClick = {
-                        chooseKind = false
-                        editor = LocalVaultEntry(UUID.randomUUID().toString(), 0, "", kind)
-                    }) { Text(label) }
-                }
+        enabledKinds = setOf(EntryKind.LOGIN, EntryKind.NOTE),
+        onSelectKind = { kind ->
+            val localKind = when (kind) {
+                EntryKind.LOGIN -> LocalEntryKind.LOGIN
+                EntryKind.NOTE -> LocalEntryKind.NOTE
+                else -> null
+            }
+            if (localKind != null && !snapshot.busy) {
+                chooseKind = false
+                editor = LocalVaultEntry(UUID.randomUUID().toString(), 0, "", localKind)
             }
         },
-        confirmButton = { TextButton(onClick = { chooseKind = false }) { Text("Cerrar") } },
     )
     if ((importing || unlockDialog) && !snapshot.unlocked) {
         UnlockPassphraseDialog(

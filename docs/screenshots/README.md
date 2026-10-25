@@ -1,8 +1,9 @@
 # Capturas en Samsung S23 Ultra
 
-Capturas históricas de la UI Compose anterior; no muestran la nueva UI Kirigami.
-
-Android 16, 16 de octubre de 2026. Datos ficticios y operaciones simuladas.
+Capturas de referencia de la interfaz Compose en Android 16 (16 de octubre de
+2026), con datos ficticios. La app activa sigue evolucionando; la implementación
+Qt/Kirigami se conserva en `reference-qt/` como referencia histórica y no es la
+aplicación actual.
 
 - [Bóveda](s23-vault.png)
 - [Nuevo elemento: nueve tipos](s23-new-entry.png)

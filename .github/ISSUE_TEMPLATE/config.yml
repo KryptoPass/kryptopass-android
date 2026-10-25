@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: Documentación
+    url: https://github.com/KryptoPass/kryptopass-android/tree/main/docs
+    about: Plan P2P, protocolo, seguridad, Sync y guías de prueba.
+  - name: Aviso privado de seguridad
+    url: https://github.com/KryptoPass/kryptopass-android/security/advisories/new
+    about: No publiques vulnerabilidades ni secretos en un issue público.

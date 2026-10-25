@@ -124,7 +124,6 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val snackbar = remember { SnackbarHostState() }
     var discard by remember { mutableStateOf(false) }
-    var showTypeChooser by remember { mutableStateOf(false) }
     val previewMessage = s(R.string.preview_action)
     fun leaveRoute() {
         if (route.page == Page.ENTRY_EDITOR) state.drafts.remove(route.draftKey(state.editorDraft(route).kind))
@@ -428,15 +427,6 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     }
                 }
             }
-        }
-        if (showTypeChooser) {
-            TypeChooserBottomSheet(
-                onDismissRequest = { showTypeChooser = false },
-                onSelectKind = { kind ->
-                    showTypeChooser = false
-                    actions.open(UiRoute(Page.ENTRY_EDITOR, "new", kind.name))
-                }
-            )
         }
         val offeredTransfer = syntheticTransfer?.takeIf {
             it.phase == SyntheticKeyTransferPhase.OFFERED && pendingOfferDecisionId != it.transferId

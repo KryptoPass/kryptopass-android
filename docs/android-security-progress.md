@@ -1782,3 +1782,51 @@ inalámbrica existente con `just install`, conservando datos; VAULT abrió
 en primer plano, proceso activo y buffer de crash vacío. No se desarrollaron
 ni ejecutaron tests ni instrumentación. La comprobación visible del filtro
 queda para el usuario tras desbloquear la bóveda.
+
+
+## 2026-10-25 — Recuperación del selector original de creación
+
+El selector de tipos original de Compose (`TypeChooserBottomSheet`, presente
+ya en `d307bb1`) seguía en Components, pero la integración de la bóveda real
+lo había sustituido por un AlertDialog con dos acciones de texto. El botón
+«+» vuelve a abrir ese panel inferior con sus tarjetas, iconos, descripciones
+y nueve tipos, conservando su diseño original.
+
+El selector conecta con el editor y repositorio cifrado reales para Acceso
+y Nota. Los otros siete tipos se muestran deshabilitados y explican que su
+creación todavía no está disponible en Android; no abren editores de demo.
+Se retiró la ruta muerta del selector hacia el editor de demostración.
+Cada petición del FAB se consume una vez para no reabrir el panel al regresar
+a la bóveda. Se conservan el cierre al bloquear y al pasar a segundo plano.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. Samsung actualizado con `just install` mediante
+su conexión ADB inalámbrica, conservando datos. VAULT abrió en primer plano,
+proceso activo y buffer de crash vacío. No se desarrollaron ni ejecutaron
+tests ni instrumentación. La revisión visual del menú y la creación manual
+quedan para el usuario tras desbloquear la bóveda.
+
+
+## 2026-10-25 — Campo seguro compartido al importar la clave recibida
+
+La pantalla de recepción desde Desktop usaba OutlinedTextField con
+PasswordVisualTransformation: ocultaba caracteres, pero conservaba un campo
+común y no ofrecía la misma interacción que el desbloqueo. Ahora ambas vistas
+reutilizan SecurePassphraseField, extraído del desbloqueo: OutlinedSecureTextField,
+semántica Password, último carácter visible brevemente, botón accesible para
+mostrar/ocultar y los mismos colores, borde y límite de 1.024 caracteres.
+La importación manual por archivo ya usaba el diálogo de desbloqueo compartido.
+
+La recepción mantiene la contraseña en TextFieldState recordado por transferencia,
+sin estado guardable ni conversión a String al enviar; entrega CharArray al
+backend existente. Limpia el campo al enviar, cancelar, abandonar la pantalla
+o recibir ON_STOP. La acción del teclado usa las mismas condiciones que el
+botón: transferencia IMPORT_READY, backend disponible y contraseña no vacía.
+No se cambió el protocolo ni la autorización biométrica.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. Actualización con `just install` en el Samsung
+por ADB inalámbrico, conservando datos; proceso y actividad en primer plano,
+buffer de crash vacío. No se ejecutaron tests ni instrumentación ni se inició
+una transferencia nueva. La comprobación visual durante una importación real
+queda para el usuario.

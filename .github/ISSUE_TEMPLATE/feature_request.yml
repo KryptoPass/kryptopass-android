@@ -1,0 +1,56 @@
+name: Propuesta
+description: Una idea para mejorar KryptoPass Android.
+title: "[Propuesta]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de proponer una función, revisa el plan P2P y las fronteras de
+        seguridad. Las propuestas que cambian confianza, criptografía o
+        transporte deben explicar su modelo de amenazas.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qué problema resuelve
+      description: Describe la necesidad real, no solo la solución.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Cómo te gustaría que funcionara.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+      description: Otras formas de resolverlo y por qué no las prefieres.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Bóveda local / OpenPGP
+        - Pairing / dispositivos
+        - LAN / Internet / TURN
+        - Sync de bóveda
+        - Privacidad de red
+        - Interfaz / accesibilidad
+        - Documentación / desarrollo
+        - Otra
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmaciones
+      options:
+        - label: Entiendo que KryptoPass Android está en desarrollo temprano.
+          required: true
+        - label: Esta propuesta no incluye secretos ni datos privados.
+          required: true

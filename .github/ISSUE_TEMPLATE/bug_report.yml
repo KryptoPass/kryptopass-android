@@ -1,0 +1,76 @@
+name: Informe de error
+description: Algo no funciona como debería en KryptoPass Android.
+title: "[Error]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por informar. No incluyas claves privadas, contraseñas, contenido
+        de la bóveda, tokens TURN ni datos personales. Para vulnerabilidades usa
+        el aviso privado de seguridad, no un issue público.
+  - type: textarea
+    id: description
+    attributes:
+      label: Qué ocurrió
+      description: Describe el fallo y el impacto que tiene para ti.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducirlo
+      placeholder: |
+        1. Abre ...
+        2. Pulsa ...
+        3. Observa ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Qué esperabas que ocurriera
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Variante
+      options:
+        - Debug (org.kryptopass.android.preview)
+        - Release
+        - Compilación local
+        - No estoy seguro
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión, etiqueta o commit
+      placeholder: "v0.1.0, commit abc1234 o SHA-256 del APK"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Dispositivo y versión de Android
+      placeholder: "Samsung S23 Ultra, Android 16"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs redactados
+      description: Pega solo la parte relevante y elimina secretos, rutas personales y datos de la bóveda.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmaciones
+      options:
+        - label: He eliminado claves, contraseñas, tokens y datos personales de este informe.
+          required: true
+        - label: Este informe no describe una vulnerabilidad de seguridad.
+          required: true

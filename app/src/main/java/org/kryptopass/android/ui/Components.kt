@@ -623,6 +623,7 @@ fun TotpDisplayCard(
 @Composable
 fun TypeChooserBottomSheet(
     onDismissRequest: () -> Unit,
+    enabledKinds: Set<EntryKind> = EntryKind.entries.toSet(),
     onSelectKind: (EntryKind) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -676,8 +677,10 @@ fun TypeChooserBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 EntryKind.entries.forEach { kind ->
+                    val available = kind in enabledKinds
                     Surface(
                         onClick = { onSelectKind(kind) },
+                        enabled = available,
                         shape = RoundedCornerShape(16.dp),
                         color = extended.cardBackground,
                         border = BorderStroke(1.dp, extended.cardBorder),
@@ -694,13 +697,17 @@ fun TypeChooserBottomSheet(
                                     text = s(kind.title),
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = extended.textPrimary,
+                                    color = if (available) extended.textPrimary else extended.textSecondary,
                                 )
                                 Text(
                                     text = kind.description,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = extended.textSecondary,
                                 )
+                                if (!available) {
+                                    Text("Creación no disponible en Android", style = MaterialTheme.typography.labelSmall,
+                                        color = extended.textSecondary)
+                                }
                             }
                             Icon(
                                 Icons.Outlined.ChevronRight,

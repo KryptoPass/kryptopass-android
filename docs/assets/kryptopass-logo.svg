@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="KryptoPass">
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="#1b6ca8"/>
+  <path fill="#eff7ff" d="M64 22 L98 36 L98 62 C98 84 82 99 64 107 C46 99 30 84 30 62 L30 36 Z"/>
+  <path fill="#1b6ca8" d="M64 43 A13 13 0 0 0 57 67 L57 83 L71 83 L71 67 A13 13 0 0 0 64 43 Z"/>
+</svg>
