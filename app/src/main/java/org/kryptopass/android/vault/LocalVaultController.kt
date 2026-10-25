@@ -587,23 +587,24 @@ class LocalVaultController(context: Context) : AutoCloseable {
     ): VaultProjection {
         ensureCurrent(epoch)
         if (selectedSyncRepository != null) {
-            loadedSyncRevisionCount = selectedSyncRepository.revisionCount()
-            // listEntries checks twice per record; the last projection's size estimates the total.
-            val estimate = mutable.value.entries.size.takeIf { it > 0 } ?: loadedSyncRevisionCount
-            var checks = 0
-            val projection = try {
-                selectedSyncRepository.listEntries(key, mutable.value.entries) {
+            SyncActivity.reloadStarted()
+            return try {
+                loadedSyncRevisionCount = selectedSyncRepository.revisionCount()
+                // listEntries checks twice per record; the last projection's size estimates the total.
+                val estimate = mutable.value.entries.size.takeIf { it > 0 } ?: loadedSyncRevisionCount
+                var checks = 0
+                val projection = selectedSyncRepository.listEntries(key, mutable.value.entries) {
                     ensureCurrent(epoch)
                     checks++
                     if (checks % 50 == 0) SyncActivity.reloadProgress(checks / 2, estimate)
                 }
+                val icons = loadIcons(projection.entries, key, selectedSyncRepository, epoch)
+                SyncActivity.reloadFinished(projection.entries.size)
+                VaultProjection(projection.entries, projection.unsupportedContentCount, icons)
             } catch (failure: Exception) {
                 SyncActivity.reloadFinished(mutable.value.entries.size)
                 throw failure
             }
-            SyncActivity.reloadFinished(projection.entries.size)
-            val icons = loadIcons(projection.entries, key, selectedSyncRepository, epoch)
-            return VaultProjection(projection.entries, projection.unsupportedContentCount, icons)
         }
         var total = 0L
         val entries = repository.listIds().required().map { info ->

@@ -1638,6 +1638,30 @@ de crash vacío. No se escribieron ni ejecutaron tests ni instrumentación.
 La revisión visual y los flujos de vinculación, detalle, VPN y Sync quedan
 para el recorrido manual del usuario.
 
+## 2026-10-25 — Indicador de Sync tras cambios de Desktop
+
+El indicador mantenía pendientes al terminar una ronda porque restaba los
+conteos congelados del inicio. Los logs del teléfono mostraban, por ejemplo,
+`COMPLETE local=12 remote=14` después de guardar lo recibido; la UI seguía
+anunciando dos cambios para otra ronda que no era necesaria.
+
+`SyncSession.Progress` expone ahora `receivedUniqueRevisionCount`, un contador
+existente de inserciones confirmadas que excluye los duplicados del historial.
+`SyncActivity` lo suma al snapshot local para mostrar lo almacenado y fija los
+pendientes en cero cuando el motor confirma `COMPLETE`. Se conserva la prioridad
+visual de la recarga de la bóveda y no cambia el protocolo ni el inicio de rondas.
+Mientras se intercambian revisiones, la diferencia de tamaños sigue siendo una
+estimación, no una comparación exacta de historiales divergentes.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. `just install R5CW11Z9WVM` actualizó y abrió el
+Samsung conservando sus datos. Proceso activo y buffer de crash vacío; los logs
+de la app actualizada muestran reconexión automática y `COMPLETE local=16
+remote=16`. No se escribieron ni ejecutaron tests ni instrumentación. Queda
+para el usuario comprobar el cambio de azul a verde tras una edición en Desktop;
+posteriormente confirmó que ese recorrido quedó correcto.
+
+
 ### Revisión visual de dispositivos y acciones
 
 La principal reúne Vincular y Privacidad en dos tarjetas de acción superiores,
@@ -1664,6 +1688,38 @@ Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
 conservando datos, y `DEVICES` abrió en primer plano. Proceso activo y buffer
 de crash vacío. No se ejecutaron tests ni instrumentación; la valoración
 visual y las acciones reales del detalle quedan para el usuario.
+
+## 2026-10-25 — Actividad continua entre rondas de Sync
+
+Con muchas entradas, Desktop iba preparando revisiones mientras Sync ya
+intercambiaba las anteriores. Los logs mostraron rondas de tres o cuatro cambios
+casi cada segundo. El protocolo informa progreso por ronda y lote; COMPLETE
+solo cubre su snapshot y no anuncia que Desktop haya terminado de preparar
+toda una importación.
+
+`SyncActivity` agrupa rondas y recargas próximas en una actividad con contadores
+acumulados de revisiones recibidas y enviadas. Espera dos segundos sin ninguna
+de esas operaciones antes de volver a reposo; los reportes repetidos de una
+ronda ya completa no prolongan esa espera. Las transiciones y los callbacks
+del temporizador se serializan para que un cierre anterior no termine una
+actividad nueva. Desconexión y fallo cancelan la espera.
+
+La pantalla usa esa actividad para el estado azul y muestra el acumulado con
+una barra indeterminada, en lugar de un porcentaje calculado con tamaños de
+historial. El conteo corresponde a revisiones transferidas, no a entradas
+únicas. La recarga se solicita al terminar una ronda o quedar libre la bóveda,
+conservando el sondeo existente como respaldo. Se marca desde antes del primer
+elemento y abarca también los iconos, tanto en éxito como al salir por error.
+La ventana agrupa lo observado; no es una confirmación remota de que terminó
+una importación ni añade un total global al protocolo.
+
+Verificación: `just build`, `./gradlew :app:compileReleaseKotlin` y
+`git diff --check` aprobados. `just install R5CW11Z9WVM` actualizó el Samsung
+conservando datos. Proceso activo y buffer de crash vacío; la app actualizada
+reconectó con `COMPLETE local=1132 remote=1132` y luego emitió `Activity idle`.
+No se escribieron ni ejecutaron tests ni instrumentación. La observación
+visual de otra importación masiva queda para el usuario.
+
 
 ### Vincular con FAB y privacidad dentro de Conexión
 

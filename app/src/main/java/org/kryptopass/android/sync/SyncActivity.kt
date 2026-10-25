@@ -15,6 +15,7 @@ import org.kryptopass.sync.SyncSession
 object SyncActivity {
     // A round that stops reporting (closed session) must not leave the indicator spinning.
     private const val STALE_AFTER_MS = 15_000L
+    private const val QUIET_AFTER_MS = 2_000L
     private const val MAX_EVENTS = 40
 
     data class Event(val atMillis: Long, val text: String)
@@ -23,59 +24,102 @@ object SyncActivity {
         val connected: Boolean = false,
         val syncEnabled: Boolean = false,
         val running: Boolean = false,
+        val settling: Boolean = false,
         val round: Int = 0,
         val phase: String? = null,
         val localRevisions: Int = 0,
         val remoteRevisions: Int = 0,
+        /** Estimate from history sizes while exchanging; a completed round has none. */
+        val pendingToReceive: Int = 0,
         val receivedThisRound: Int = 0,
         val sentThisRound: Int = 0,
         val receivedThisSession: Int = 0,
         val sentThisSession: Int = 0,
+        val receivedThisActivity: Int = 0,
+        val sentThisActivity: Int = 0,
         val lastRoundAtMillis: Long? = null,
         val failure: String? = null,
         val reloadDone: Int? = null,
         val reloadTotal: Int? = null,
         val events: List<Event> = emptyList(),
     ) {
-        /** Revisions the other side has that this device has not stored yet. */
-        val pendingToReceive: Int get() = (remoteRevisions - localRevisions).coerceAtLeast(0)
         val reloading: Boolean get() = reloadDone != null
+        val busy: Boolean get() = running || reloading || settling
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val clearStale = Runnable { mutable.update { it.copy(running = false) }; refreshActive() }
+    private val clearStale = Runnable { clearStaleProgress() }
+    private val finishSettling = Runnable { finishActivity() }
     private val mutable = MutableStateFlow(Snapshot())
     private val mutableActive = MutableStateFlow(false)
     val state: StateFlow<Snapshot> = mutable.asStateFlow()
-    /** Spinner state: a running round or a vault reload. */
+    /** Spinner state, including the quiet interval that joins nearby rounds and reloads. */
     val active: StateFlow<Boolean> = mutableActive.asStateFlow()
 
+    @Synchronized
     fun sessionConnected(syncEnabled: Boolean) {
+        handler.removeCallbacks(clearStale)
+        handler.removeCallbacks(finishSettling)
         mutable.update {
-            it.copy(connected = true, syncEnabled = syncEnabled, failure = null, receivedThisSession = 0, sentThisSession = 0)
+            it.copy(
+                connected = true, syncEnabled = syncEnabled, failure = null, running = false, settling = false,
+                receivedThisRound = 0, sentThisRound = 0, receivedThisSession = 0, sentThisSession = 0,
+                receivedThisActivity = 0, sentThisActivity = 0,
+            )
                 .withEvent(if (syncEnabled) "Conectado con Desktop; Sync activo" else "Conectado con Desktop; Sync no activado")
         }
-    }
-
-    fun sessionEnded(reason: String) {
-        handler.removeCallbacks(clearStale)
-        mutable.update { it.copy(connected = false, running = false, phase = null).withEvent("Conexión cerrada ($reason)") }
         refreshActive()
     }
 
+    @Synchronized
+    fun sessionEnded(reason: String) {
+        handler.removeCallbacks(clearStale)
+        handler.removeCallbacks(finishSettling)
+        mutable.update {
+            it.copy(connected = false, running = false, settling = false, phase = null)
+                .withEvent("Conexión cerrada ($reason)")
+        }
+        refreshActive()
+    }
+
+    @Synchronized
     fun progress(progress: SyncSession.Progress, phase: String) {
         val running = progress.state == SyncSession.State.RUNNING
-        mutable.update { previous ->
+        val previous = mutable.value
+        val newRound = running && !previous.running
+        val completedRound = previous.running && progress.state == SyncSession.State.COMPLETE
+        val newActivity = newRound && !previous.busy
+        val received = if (newRound) {
+            progress.receivedRevisionCount
+        } else {
+            (progress.receivedRevisionCount - previous.receivedThisRound).coerceAtLeast(0)
+        }
+        val sent = if (newRound) {
+            progress.sentRevisionCount
+        } else {
+            (progress.sentRevisionCount - previous.sentThisRound).coerceAtLeast(0)
+        }
+        val localRevisions = progress.localRevisionCount + progress.receivedUniqueRevisionCount
+        val pendingToReceive = if (progress.state == SyncSession.State.COMPLETE) {
+            0
+        } else {
+            (progress.remoteRevisionCount - localRevisions).coerceAtLeast(0)
+        }
+        mutable.update {
             var next = previous.copy(
                 running = running,
+                settling = if (running) false else completedRound || previous.settling,
                 phase = phaseLabel(phase),
-                localRevisions = progress.localRevisionCount,
+                localRevisions = localRevisions,
                 remoteRevisions = progress.remoteRevisionCount,
+                pendingToReceive = pendingToReceive,
                 receivedThisRound = progress.receivedRevisionCount,
                 sentThisRound = progress.sentRevisionCount,
+                receivedThisActivity = if (newActivity) received else previous.receivedThisActivity + received,
+                sentThisActivity = if (newActivity) sent else previous.sentThisActivity + sent,
             )
-            if (running && !previous.running) next = next.copy(round = previous.round + 1, failure = null)
-            if (!running && previous.running && progress.state == SyncSession.State.COMPLETE) {
+            if (newRound) next = next.copy(round = previous.round + 1, failure = null)
+            if (completedRound) {
                 next = next.copy(
                     lastRoundAtMillis = System.currentTimeMillis(),
                     receivedThisSession = previous.receivedThisSession + progress.receivedRevisionCount,
@@ -88,33 +132,87 @@ object SyncActivity {
             next
         }
         handler.removeCallbacks(clearStale)
-        if (running) handler.postDelayed(clearStale, STALE_AFTER_MS)
+        if (running) {
+            handler.removeCallbacks(finishSettling)
+            handler.postDelayed(clearStale, STALE_AFTER_MS)
+        } else if (completedRound) {
+            scheduleSettling()
+        }
         refreshActive()
     }
 
+    @Synchronized
     fun syncStopped() {
         handler.removeCallbacks(clearStale)
-        mutable.update { it.copy(running = false, phase = null) }
+        handler.removeCallbacks(finishSettling)
+        mutable.update { it.copy(running = false, settling = false, phase = null) }
         refreshActive()
     }
 
+    @Synchronized
     fun failed(reason: String) {
         handler.removeCallbacks(clearStale)
-        mutable.update { it.copy(running = false, failure = reason).withEvent("Sync se detuvo: $reason") }
+        handler.removeCallbacks(finishSettling)
+        mutable.update { it.copy(running = false, settling = false, failure = reason).withEvent("Sync se detuvo: $reason") }
         refreshActive()
     }
 
+    @Synchronized
+    fun reloadStarted() {
+        handler.removeCallbacks(finishSettling)
+        mutable.update {
+            it.copy(
+                reloadDone = 0, reloadTotal = null, settling = false,
+                receivedThisActivity = if (it.busy) it.receivedThisActivity else 0,
+                sentThisActivity = if (it.busy) it.sentThisActivity else 0,
+            )
+        }
+        refreshActive()
+    }
+
+    @Synchronized
     fun reloadProgress(done: Int, total: Int) {
+        handler.removeCallbacks(finishSettling)
         mutable.update { it.copy(reloadDone = done, reloadTotal = total.coerceAtLeast(done)) }
         refreshActive()
     }
 
+    @Synchronized
     fun reloadFinished(entries: Int) {
+        val wasReloading = mutable.value.reloading
         mutable.update {
-            val wasReloading = it.reloading
-            it.copy(reloadDone = null, reloadTotal = null)
+            it.copy(
+                reloadDone = null, reloadTotal = null,
+                settling = !it.running && (wasReloading || it.settling),
+            )
                 .let { next -> if (wasReloading) next.withEvent("Bóveda actualizada: $entries elementos") else next }
         }
+        if (wasReloading) scheduleSettling()
+        refreshActive()
+    }
+
+    private fun scheduleSettling() {
+        handler.removeCallbacks(finishSettling)
+        if (!mutable.value.running && !mutable.value.reloading) {
+            handler.postDelayed(finishSettling, QUIET_AFTER_MS)
+        }
+    }
+
+    @Synchronized
+    private fun finishActivity() {
+        val snapshot = mutable.value
+        if (snapshot.running || snapshot.reloading || !snapshot.settling) return
+        mutable.value = snapshot.copy(settling = false)
+        android.util.Log.i(
+            "KryptoPassSync",
+            "Activity idle received=${snapshot.receivedThisActivity} sent=${snapshot.sentThisActivity} round=${snapshot.round}",
+        )
+        refreshActive()
+    }
+
+    @Synchronized
+    private fun clearStaleProgress() {
+        mutable.update { it.copy(running = false) }
         refreshActive()
     }
 
@@ -130,7 +228,7 @@ object SyncActivity {
 
     private fun refreshActive() {
         val now = mutable.value
-        mutableActive.value = now.running || now.reloading
+        mutableActive.value = now.busy
     }
 
     private fun Snapshot.withEvent(text: String) =

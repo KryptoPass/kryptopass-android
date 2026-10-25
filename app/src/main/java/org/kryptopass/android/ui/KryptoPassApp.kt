@@ -52,6 +52,9 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         }
     }
     // Show revisions that arrive from Desktop while the vault is open.
+    LaunchedEffect(vault.unlocked, vault.busy, syncState.lastRoundAtMillis) {
+        if (vault.unlocked && !vault.busy) vaultController.reloadIfLedgerChanged()
+    }
     LaunchedEffect(vault.unlocked) {
         while (vault.unlocked) {
             delay(3_000)

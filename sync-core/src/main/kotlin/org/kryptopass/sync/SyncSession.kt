@@ -71,6 +71,7 @@ class SyncSession(
     /** Count-only progress suitable for display or logs. */
     data class Progress(
         val state: State,
+        /** Frozen local snapshot size, before any revisions received in this round. */
         val localRevisionCount: Int,
         val remoteRevisionCount: Int,
         val localHeadCount: Int,
@@ -80,6 +81,8 @@ class SyncSession(
         val receivedBatchCount: Int,
         val sentBatchCount: Int,
         val acknowledgedRevisionCount: Int,
+        /** Revisions newly committed in this round, excluding objects already stored. */
+        val receivedUniqueRevisionCount: Int,
     )
 
     private enum class Phase {
@@ -391,6 +394,7 @@ class SyncSession(
         receivedBatchCount = receivedBatchCount,
         sentBatchCount = sentBatchCount,
         acknowledgedRevisionCount = acknowledgedRevisionCount,
+        receivedUniqueRevisionCount = receivedUniqueRevisionCount,
     )
 
     /** Drops volatile metadata and transfer buffers; the borrowed ledger remains open. */

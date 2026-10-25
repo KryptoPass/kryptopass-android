@@ -34,7 +34,7 @@ internal fun syncVisual(sync: SyncActivity.Snapshot): SyncVisual {
         sync.failure != null -> SyncVisual(Icons.Outlined.SyncProblem, "Sync detenido", Color(0xFFEF4444), false)
         !sync.connected -> SyncVisual(Icons.Outlined.CloudOff, "Sin conexión con Desktop", extended.textSecondary, false)
         !sync.syncEnabled -> SyncVisual(Icons.Outlined.SyncDisabled, "Sync no está activado", extended.textSecondary, false)
-        sync.running || sync.reloading -> SyncVisual(Icons.Outlined.CloudSync, "Sincronizando", extended.accent, true)
+        sync.busy -> SyncVisual(Icons.Outlined.CloudSync, "Sincronizando", extended.accent, true)
         sync.pendingToReceive > 0 -> SyncVisual(Icons.Outlined.CloudDownload, "Cambios por recibir", extended.accent, false)
         else -> SyncVisual(Icons.Outlined.CloudDone, "Todo al día", Color(0xFF10B981), false)
     }
@@ -61,13 +61,14 @@ fun SyncProgressScreen() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
 
-    val (icon, title, tint) = syncVisual(sync)
+    val (icon, title, tint, busy) = syncVisual(sync)
     val subtitle = when {
         sync.failure != null -> "Motivo: ${sync.failure}. Se reintenta en la próxima conexión."
         !sync.connected -> "Abre KryptoPass en Desktop y mantén esta app abierta para sincronizar."
         !sync.syncEnabled -> "Actívala en Dispositivos → tu equipo → Sincronización."
         sync.reloading -> "Actualizando la bóveda con lo recibido"
         sync.running -> sync.phase ?: "Sincronizando"
+        sync.settling -> "Esperando más cambios"
         sync.pendingToReceive > 0 -> "${sync.pendingToReceive} cambios de Desktop esperan la próxima ronda"
         else -> sync.lastRoundAtMillis?.let { "Última sincronización ${relative(now - it)}" } ?: "Conectado con Desktop"
     }
@@ -77,7 +78,7 @@ fun SyncProgressScreen() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Surface(Modifier.size(56.dp), shape = CircleShape, color = tint.copy(alpha = 0.14f)) {
                     Box(contentAlignment = Alignment.Center) {
-                        if (sync.running || sync.reloading) {
+                        if (busy) {
                             CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp, color = tint)
                         } else {
                             Icon(icon, null, Modifier.size(28.dp), tint = tint)
@@ -89,24 +90,21 @@ fun SyncProgressScreen() {
                     Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
                 }
             }
-            if (sync.running) {
+            if (sync.busy || sync.receivedThisActivity > 0 || sync.sentThisActivity > 0) {
                 Spacer(Modifier.height(16.dp))
-                val expected = sync.receivedThisRound + sync.pendingToReceive
-                if (expected > 0) {
-                    ProgressLine(
-                        "Recibiendo ${sync.receivedThisRound} de $expected cambios",
-                        sync.receivedThisRound.toFloat() / expected,
-                    )
+                val transferred = "${sync.receivedThisActivity} cambios recibidos · ${sync.sentThisActivity} enviados"
+                if (sync.busy) {
+                    ProgressLine(transferred, null)
                 } else {
-                    ProgressLine(sync.phase ?: "Sincronizando", null)
+                    Text(transferred, fontSize = 13.sp, color = extended.textSecondary)
                 }
             }
             sync.reloadDone?.let { done ->
-                val total = sync.reloadTotal ?: done
+                val total = sync.reloadTotal
                 Spacer(Modifier.height(16.dp))
                 ProgressLine(
-                    "Descifrando elementos: $done de $total",
-                    if (total > 0) done.toFloat() / total else null,
+                    if (total != null) "Descifrando elementos: $done de $total" else "Preparando la bóveda",
+                    if (total != null && total > 0) done.toFloat() / total else null,
                 )
             }
         }
