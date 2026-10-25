@@ -161,3 +161,36 @@ on Sync v1 and locally supplied bindings. Other values disable the extension.
 Capability tags 4–6 reject duplicate fields, non-varint encodings and values
 over uint32 before decoding. See [the round contract](sync-rounds-v1.md) for
 fresh snapshots, scheduling, resource limits and single-session ownership.
+
+## Claves de bóveda anunciadas (VaultKeys) — 2026-10-25
+
+`MESSAGE_TYPE_VAULT_KEYS = 29` (CONTROL) lleva `VaultKeys.openpgp_fingerprints`
+(campo 1, repetido): las huellas públicas (20 o 32 bytes crudos) de las claves
+de las que el emisor posee la clave PRIVADA. El orden no tiene significado para
+Sync (el teléfono pone primero la clave por defecto, sin más efecto). Máximo 8 entradas, sin duplicados
+ni huellas todo ceros; cualquier violación es error de protocolo. Se negocia con
+`SessionHello.vault_keys_version` (campo 7): 0 no soportado, 1 acepta (y puede
+enviar) VaultKeys; valores mayores son inválidos. Un VaultKeys solo es legal si
+su emisor anunció 1 en su SessionHello de esa sesión.
+
+El `vault_id` es un identificador opaco: en los vínculos nuevos lo elige Desktop
+(16 bytes aleatorios no cero) y no depende de ninguna clave. En esos vínculos Desktop
+ya no compara `SyncHello.openpgp_fingerprint` (solo exige 20/32 bytes no cero) y el
+teléfono anuncia ahí una clave que posee (su clave por defecto). Los vínculos
+**legacy** (id derivado de la clave principal) no cambian: mismo id, mismo ledger y
+comparación estricta del fingerprint. Adopción: al activar Sync para un Desktop sin
+vínculo legacy, el teléfono queda pendiente («Esperando a Desktop…»), no envía su
+SyncHello ni crea ledger; al recibir el SyncHello válido de ese Desktop autenticado
+adopta su `vault_id` (lo persiste, crea o abre el ledger y responde con el suyo). Solo
+se adopta en estado pendiente y el id queda fijo; un `vault_id` distinto después es
+`INVALID_HELLO`. Apagar y volver a activar vuelve a pendiente (el ledger anterior se
+conserva en disco sin usarse). Sin claves privadas el teléfono pausa Sync (no envía
+SyncHello ni toca el ledger, anuncia `sync_version` 0 y un VaultKeys vacío) y se
+renegocia solo al añadir una. El teléfono siempre anuncia 1. Si el Desktop también lo anuncia, envía exactamente
+un VaultKeys tras el intercambio de SessionHello y antes de cualquier SyncHello,
+con independencia de que Vault Sync esté activo (lista vacía si no guarda ninguna
+clave). Si el conjunto cambia durante la sesión (p. ej. importa una clave recibida
+del Desktop) envía un VaultKeys nuevo que sustituye al anterior; nunca más de uno
+por cambio. Con un Desktop antiguo no envía nada. El teléfono valida pero ignora
+los VaultKeys que recibe. El Desktop usa la lista para sincronizar solo los
+registros cifrados para claves que ese teléfono realmente posee.

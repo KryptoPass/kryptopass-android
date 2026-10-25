@@ -39,6 +39,7 @@ import org.kryptopass.protocol.v1.SessionClose
 import org.kryptopass.protocol.v1.SessionHello
 import org.kryptopass.protocol.v1.SessionPing
 import org.kryptopass.protocol.v1.SessionPong
+import org.kryptopass.protocol.v1.VaultKeys
 
 /** A message that passed envelope, channel, sequence, preflight, and field validation. */
 class DecodedMessage internal constructor(
@@ -242,6 +243,7 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> 2 to ProtocolLimits.MAX_MANIFEST_HEADS
             MessageType.MESSAGE_TYPE_SYNC_REQUEST -> 2 to ProtocolLimits.MAX_REQUESTED_REVISIONS
             MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> 2 to ProtocolLimits.MAX_CONFLICT_REVISIONS
+            MessageType.MESSAGE_TYPE_VAULT_KEYS -> 1 to MAX_VAULT_KEYS
             else -> null
         }
         val isChunk = type == MessageType.MESSAGE_TYPE_SYNC_CHUNK ||
@@ -254,7 +256,7 @@ class SessionCodec(sessionId: ByteArray) {
             fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
         }
         var repeatedCount = 0
-        val capabilitiesSeen = BooleanArray(3)
+        val capabilitiesSeen = BooleanArray(4)
         try {
             while (true) {
                 val tag = reader.nextTag()
@@ -265,7 +267,7 @@ class SessionCodec(sessionId: ByteArray) {
                         1 -> SESSION_HELLO_VERSION_FIELD
                         2 -> SESSION_HELLO_DEVICE_ID_FIELD
                         3 -> SESSION_HELLO_RECONNECT_PORT_FIELD
-                        in 4..6 -> SESSION_CAPABILITY_FIELD
+                        in 4..7 -> SESSION_CAPABILITY_FIELD
                         else -> null
                     }
                     MessageType.MESSAGE_TYPE_SESSION_PING,
@@ -300,7 +302,8 @@ class SessionCodec(sessionId: ByteArray) {
                                 fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
                             }
                             capabilitiesSeen[tag - 4] = true
-                            if (reader.readVarint64() !in 0L..0xffff_ffffL) {
+                            val capabilityMax = if (tag == VAULT_KEYS_VERSION_TAG) 1L else 0xffff_ffffL
+                            if (reader.readVarint64() !in 0L..capabilityMax) {
                                 fail(ProtocolErrorCode.INVALID_FIELD, "session_capability")
                             }
                         }
@@ -341,6 +344,9 @@ class SessionCodec(sessionId: ByteArray) {
                     val fieldSize = reader.nextFieldMinLengthInBytes()
                     if (type == MessageType.MESSAGE_TYPE_SYNC_CONFLICT && fieldSize != ID_SIZE.toLong()) {
                         fail(ProtocolErrorCode.INVALID_FIELD, "revision_ids")
+                    }
+                    if (type == MessageType.MESSAGE_TYPE_VAULT_KEYS && fieldSize != 20L && fieldSize != 32L) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "openpgp_fingerprints")
                     }
                 }
                 if (isChunk && tag == CHUNK_DATA_TAG && encoding == FieldEncoding.LENGTH_DELIMITED) {
@@ -398,6 +404,7 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SESSION_PING -> SessionPing.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SESSION_PONG -> SessionPong.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SESSION_CLOSE -> SessionClose.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_VAULT_KEYS -> VaultKeys.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
         }
@@ -436,6 +443,7 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SESSION_PING -> payload is SessionPing
             MessageType.MESSAGE_TYPE_SESSION_PONG -> payload is SessionPong
             MessageType.MESSAGE_TYPE_SESSION_CLOSE -> payload is SessionClose
+            MessageType.MESSAGE_TYPE_VAULT_KEYS -> payload is VaultKeys
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> false
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> false
         }
@@ -609,6 +617,18 @@ class SessionCodec(sessionId: ByteArray) {
                 if (value.reconnect_port !in 0..MAX_RECONNECT_PORT) {
                     fail(ProtocolErrorCode.INVALID_FIELD, "reconnect_port")
                 }
+                if (value.vault_keys_version !in 0..1) fail(ProtocolErrorCode.INVALID_FIELD, "vault_keys_version")
+            }
+            MessageType.MESSAGE_TYPE_VAULT_KEYS -> {
+                val fingerprints = (payload as VaultKeys).openpgp_fingerprints
+                if (fingerprints.size > MAX_VAULT_KEYS) fail(ProtocolErrorCode.LIMIT_EXCEEDED)
+                val seen = HashSet<ByteString>()
+                for (fingerprint in fingerprints) {
+                    requireFingerprint(fingerprint)
+                    if (allZero(fingerprint) || !seen.add(fingerprint)) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "openpgp_fingerprints")
+                    }
+                }
             }
             MessageType.MESSAGE_TYPE_SESSION_PING ->
                 if ((payload as SessionPing).nonce == 0L) fail(ProtocolErrorCode.INVALID_FIELD, "nonce")
@@ -694,6 +714,8 @@ class SessionCodec(sessionId: ByteArray) {
         private const val SESSION_NONCE_FIELD = 4
         private const val SESSION_CLOSE_REASON_FIELD = 5
         private const val SESSION_CAPABILITY_FIELD = 6
+        private const val VAULT_KEYS_VERSION_TAG = 7
+        private const val MAX_VAULT_KEYS = 8
         private const val ENVELOPE_MESSAGE_TYPE_TAG = 4
         private const val SYNTHETIC_MAX_SIZE = 1024L * 1024
         private const val SYNTHETIC_CHUNK_SIZE = 32 * 1024

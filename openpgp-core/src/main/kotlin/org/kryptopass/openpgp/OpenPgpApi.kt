@@ -639,7 +639,8 @@ class OpenPgpEngine {
 /** Sensitive session for the selected key. It exposes no key material and redacts toString(). */
 class UnlockedOpenPgpKey internal constructor(
     key: OpenPGPKey,
-    private val fingerprint: String,
+    /** Canonical uppercase fingerprint of the identity this session opened; public metadata. */
+    val fingerprint: String,
 ) : AutoCloseable {
     private val lock = Any()
     private var key: OpenPGPKey? = key

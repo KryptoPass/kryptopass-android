@@ -50,6 +50,11 @@ class SyncSession(
         authenticatedPeerDeviceId: ByteString,
         val expectedPeerIdentity: SyncPublicIdentity,
         expectedOpenPgpFingerprint: ByteString,
+        /**
+         * True for a legacy binding: the peer's hello must carry exactly [expectedOpenPgpFingerprint].
+         * False for an adopted one, where it is only "a held key" and any valid value is accepted.
+         */
+        val requirePeerFingerprintMatch: Boolean = true,
     ) {
         val localDeviceId: ByteString = localDeviceId
         val authenticatedPeerDeviceId: ByteString = authenticatedPeerDeviceId
@@ -496,7 +501,11 @@ class SyncSession(
     private fun isValidRemoteSyncHello(hello: SyncHello): Boolean =
         hello.vault_id == binding.ledger.vaultId &&
             hello.device_id == binding.authenticatedPeerDeviceId &&
-            hello.openpgp_fingerprint == binding.expectedOpenPgpFingerprint &&
+            (if (binding.requirePeerFingerprintMatch) {
+                hello.openpgp_fingerprint == binding.expectedOpenPgpFingerprint
+            } else {
+                hello.openpgp_fingerprint.size in setOf(20, 32) && !isAllZero(hello.openpgp_fingerprint)
+            }) &&
             hello.known_revision_count in 0L..SYNC_MAX_LEDGER_REVISIONS.toLong()
 
     private fun onManifest(manifest: SyncManifest) {
