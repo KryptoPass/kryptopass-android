@@ -75,20 +75,11 @@ val EntryContent.kindName: String
         is EntryContent.SshKey -> "ssh-key"
     }
 
-fun TotpConfig.displayRows(prefix: String = ""): List<DisplayRow> = listOfNotNull(
-    DisplayRow(prefix + "Secreto TOTP", secret, secret = true),
-    DisplayRow(prefix + "Algoritmo", algorithm.uppercase()),
-    DisplayRow(prefix + "Dígitos", digits.toString()),
-    DisplayRow(prefix + "Periodo (s)", period.toString()),
-    issuer?.takeIf { it.isNotEmpty() }?.let { DisplayRow(prefix + "Emisor", it) },
-    account?.takeIf { it.isNotEmpty() }?.let { DisplayRow(prefix + "Cuenta", it) },
-)
-
 /** Fields to show in the detail screen, in contract order. Notes are shown by the screen itself. */
 fun EntryContent.displayRows(): List<DisplayRow> = when (this) {
     is EntryContent.Login -> listOf(
         DisplayRow("Usuario", username), DisplayRow("Contraseña", password, secret = true),
-    ) + urls.map { DisplayRow("Sitio web", it) } + (totp?.displayRows().orEmpty())
+    ) + urls.map { DisplayRow("Sitio web", it) }
     is EntryContent.Note -> emptyList()
     is EntryContent.Custom -> records.map { DisplayRow(it.key, it.value, secret = it.concealed, multiline = it.multiline) }
     is EntryContent.Card -> listOfNotNull(
@@ -96,7 +87,7 @@ fun EntryContent.displayRows(): List<DisplayRow> = when (this) {
         if (expiryMonth != null || expiryYear != null) DisplayRow("Caducidad", "${expiryMonth ?: "—"}/${expiryYear ?: "—"}") else null,
         DisplayRow("CVV", cvv, secret = true), DisplayRow("PIN", pin, secret = true),
     )
-    is EntryContent.Totp -> config.displayRows()
+    is EntryContent.Totp -> emptyList()
     is EntryContent.Identity -> listOf(DisplayRow("Nombre", firstName), DisplayRow("Apellidos", lastName)) +
         documents.flatMap {
             listOf(DisplayRow("Documento: " + it.documentType, it.number, secret = true)) +

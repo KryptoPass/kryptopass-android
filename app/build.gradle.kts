@@ -101,6 +101,7 @@ dependencies {
     implementation(libs.google.android.material)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.zxcvbn)
+    implementation(libs.onetimepassword)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(project(":pairing-lab"))
     debugImplementation("io.github.webrtc-sdk:android:150.7871.01")

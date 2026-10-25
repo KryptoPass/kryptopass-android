@@ -3,6 +3,7 @@
 package org.kryptopass.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,8 +34,12 @@ import androidx.compose.ui.res.pluralStringResource as quantityStringResource
 import org.kryptopass.android.R
 import org.kryptopass.android.security.ClipboardCleanupPreferences
 import org.kryptopass.android.security.SensitiveClipboard
+import kotlinx.coroutines.delay
+import org.kryptopass.android.vault.EntryContent
 import org.kryptopass.android.vault.LocalEntryKind
 import org.kryptopass.android.vault.LocalVaultEntry
+import org.kryptopass.android.vault.TotpConfig
+import org.kryptopass.android.vault.TotpGenerator
 import org.kryptopass.android.vault.displayRows
 
 /** Badge kind for a real entry; content Android cannot read shows as a custom item. */
@@ -339,7 +344,6 @@ fun RealEntryDetail(
             )
             Column(Modifier.weight(1f)) {
                 Text(entry.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)
-                Text(entry.subtitle, color = extended.textSecondary)
             }
             IconButton(
                 onClick = { onSave(entry.withFavorite(!entry.favorite)) },
@@ -352,13 +356,25 @@ fun RealEntryDetail(
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Desktop owns folders and recipients; the phone's own key is the only access.
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (entry.kind == LocalEntryKind.LOGIN) {
+                    entry.username.ifBlank { entry.urls.firstOrNull().orEmpty() }.ifBlank { entry.subtitle }
+                } else entry.subtitle,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = extended.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             StatusChip(
                 text = entry.folder.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
                 icon = Icons.Outlined.Folder,
             )
-            StatusChip("OpenPGP", Icons.Outlined.Key)
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
@@ -373,15 +389,25 @@ fun RealEntryDetail(
             SecretValueCard("Usuario", entry.username, notify = notify)
             SecretValueCard("Contraseña", entry.password, secret = true, notify = notify)
             entry.urls.forEach { SecretValueCard("Sitio web", it, notify = notify) }
-            (entry.content as? org.kryptopass.android.vault.EntryContent.Login)?.totp?.displayRows()?.forEach {
-                SecretValueCard(it.label, it.value, it.secret, it.multiline, notify)
-            }
+            (entry.content as? EntryContent.Login)?.totp?.let { TotpCodeCard(it, notify) }
         } else if (entry.kind == LocalEntryKind.NOTE) {
-            KryptoCard { MarkdownPreview(entry.value) }
+            SectionTitle("Contenido")
+            KryptoCard {
+                if (entry.value.isBlank()) {
+                    Text("Esta nota no tiene contenido.", color = extended.textSecondary)
+                } else {
+                    MarkdownPreview(entry.value)
+                }
+            }
+        } else if (entry.kind == LocalEntryKind.TOTP) {
+            (entry.content as? EntryContent.Totp)?.let { TotpCodeCard(it.config, notify) }
         } else {
             entry.content?.displayRows()?.forEach { SecretValueCard(it.label, it.value, it.secret, it.multiline, notify) }
         }
-        if (entry.notes.isNotBlank()) SecretValueCard("Notas", entry.notes, multiline = true, notify = notify)
+        if (entry.notes.isNotBlank()) {
+            SectionTitle("Notas adicionales")
+            KryptoCard { MarkdownPreview(entry.notes) }
+        }
         // The editor covers login and note only; the other kinds are shown in full but not edited yet.
         PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit,
             enabled = !busy && canEdit && entry.isEditable && (entry.kind == LocalEntryKind.LOGIN || entry.kind == LocalEntryKind.NOTE), onClick = onEdit)
@@ -409,6 +435,80 @@ fun RealEntryDetail(
         onDismiss = { confirmTrash = false },
         onConfirm = { confirmTrash = false; onSave(entry.withTrash(true)) },
     )
+}
+
+/** Live TOTP code for a stored configuration; the secret itself is never displayed. */
+@Composable
+private fun TotpCodeCard(config: TotpConfig, notify: (String) -> Unit) {
+    val extended = LocalKryptoColors.current
+    val context = LocalContext.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(config) {
+        while (true) {
+            now = System.currentTimeMillis() / 1000
+            delay(1000)
+        }
+    }
+    val snapshot = remember(config, now) { TotpGenerator.generate(config, now) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = extended.totpCardBackground,
+        border = BorderStroke(1.dp, extended.cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                config.issuer?.takeIf { it.isNotBlank() } ?: "Código de verificación",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = extended.textSecondary,
+            )
+            config.account?.takeIf { it.isNotBlank() }?.let {
+                Text(it, fontSize = 13.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (snapshot == null) {
+                Text("No se pudo generar el código TOTP.", color = MaterialTheme.colorScheme.error)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        snapshot.current,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 34.sp,
+                        letterSpacing = 2.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = extended.textPrimary,
+                    )
+                    IconButton(
+                        onClick = {
+                            SensitiveClipboard.copy(context, snapshot.current, ClipboardCleanupPreferences.getSeconds(context))
+                            notify("Código copiado al portapapeles")
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar código de verificación", tint = extended.textPrimary)
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(extended.textPrimary.copy(alpha = 0.12f), RoundedCornerShape(2.dp)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth((snapshot.remainingSeconds.toFloat() / snapshot.period).coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(extended.accent, RoundedCornerShape(2.dp)),
+                    )
+                }
+                Text(
+                    "Se renueva en ${snapshot.remainingSeconds} s",
+                    fontSize = 12.sp,
+                    color = extended.textSecondary,
+                )
+            }
+        }
+    }
 }
 
 /** Value row with a real sensitive copy that clears after the user's cleanup delay. */
