@@ -386,8 +386,8 @@ fun RealEntryDetail(
             !entry.contentSupported -> InfoCard("Este elemento tiene campos que Android aún no puede mostrar ni editar. Se conserva intacto y puedes abrirlo en Desktop.")
         }
         if (!canEdit) InfoCard("Este teléfono no tiene la clave necesaria para guardar cambios en este elemento.")
-        else if (entry.isEditable && entry.kind != LocalEntryKind.LOGIN && entry.kind != LocalEntryKind.NOTE) {
-            InfoCard("Puedes consultar y copiar sus campos. La edición de este tipo de elemento se realiza en Desktop.")
+        else if (entry.isEditable && entry.kind == LocalEntryKind.SSH_KEY) {
+            InfoCard("La clave SSH se importa en Desktop; aquí puedes cambiar el usuario, los hosts y las notas.")
         }
         if (entry.kind == LocalEntryKind.LOGIN) {
             SecretValueCard("Usuario", entry.username, notify = notify)
@@ -412,9 +412,8 @@ fun RealEntryDetail(
             SectionTitle("Notas adicionales")
             KryptoCard { MarkdownPreview(entry.notes) }
         }
-        // The editor covers login and note only; the other kinds are shown in full but not edited yet.
         PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit,
-            enabled = !busy && canEdit && entry.isEditable && (entry.kind == LocalEntryKind.LOGIN || entry.kind == LocalEntryKind.NOTE), onClick = onEdit)
+            enabled = !busy && canEdit && entry.isEditable && entry.kind != LocalEntryKind.UNSUPPORTED, onClick = onEdit)
         if (entry.trashed) {
             PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && canEdit && entry.isEditable) {
                 onSave(entry.withTrash(false))

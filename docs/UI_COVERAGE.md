@@ -12,8 +12,8 @@ la cobertura funcional actual.
 | Lista | Búsqueda por título, usuario, sitio y carpeta; favoritos, papelera, tipo y carpeta exacta; orden original o nombre A–Z |
 | Estados de lista | Carga, error, bóveda vacía, favoritos vacíos, papelera vacía y búsqueda sin resultados con limpieza de filtros |
 | Detalle | Campos reales, ocultar/revelar secretos, copiar con aviso, favoritos y papelera/restauración según permisos |
-| Crear y editar | Accesos y notas; validación por campo, iconos, sitios repetibles, TOTP de acceso y Markdown básico |
-| Otros siete tipos | Lectura de contenido compatible; creación y edición pendientes en Android, indicadas en el selector y el detalle |
+| Crear y editar | Accesos, notas, tarjetas, TOTP, identidades, Wi-Fi, licencias y campos personalizados; validación por campo, iconos y Markdown básico |
+| SSH | Edita usuario, hosts y notas; la clave privada, la pública y la huella se derivan en Desktop |
 | Carpetas | Consulta y filtro de rutas sincronizadas; creación, renombrado y movimientos desde Desktop |
 | Claves | Varias identidades, clave por defecto, desbloqueo, importación, quitar del teléfono y envío a Desktop cuando hay backend disponible |
 | OpenPGP avanzado | Operaciones reales del llavero en el detalle de la identidad principal; la ruta antigua de demostración no se ofrece como operación real |

@@ -237,14 +237,23 @@ fun LocalVaultScreen(
 
     if (chooseKind && snapshot.unlocked) TypeChooserBottomSheet(
         onDismissRequest = { chooseKind = false },
-        enabledKinds = setOf(EntryKind.LOGIN, EntryKind.NOTE),
+        enabledKinds = setOf(
+            EntryKind.LOGIN, EntryKind.NOTE, EntryKind.CARD, EntryKind.TOTP,
+            EntryKind.IDENTITY, EntryKind.WIFI, EntryKind.LICENSE, EntryKind.CUSTOM,
+        ),
         onSelectKind = { kind ->
             val localKind = when (kind) {
                 EntryKind.LOGIN -> LocalEntryKind.LOGIN
                 EntryKind.NOTE -> LocalEntryKind.NOTE
-                else -> null
+                EntryKind.CARD -> LocalEntryKind.CARD
+                EntryKind.TOTP -> LocalEntryKind.TOTP
+                EntryKind.IDENTITY -> LocalEntryKind.IDENTITY
+                EntryKind.WIFI -> LocalEntryKind.WIFI
+                EntryKind.LICENSE -> LocalEntryKind.LICENSE
+                EntryKind.SSH -> LocalEntryKind.SSH_KEY
+                EntryKind.CUSTOM -> LocalEntryKind.CUSTOM
             }
-            if (localKind != null && !snapshot.busy) {
+            if (!snapshot.busy) {
                 chooseKind = false
                 editor = LocalVaultEntry(UUID.randomUUID().toString(), 0, "", localKind)
             }

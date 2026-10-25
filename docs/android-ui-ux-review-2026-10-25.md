@@ -50,11 +50,10 @@ ni ejecutaron tests ni instrumentación.
 
 ## Pendientes para completar el producto
 
-1. **Edición de los otros siete tipos.** Tarjetas, TOTP independiente, identidad,
-   Wi-Fi, SSH, licencias y campos personalizados necesitan borradores tipados,
-   validación compatible con Desktop y conservación de contenido no editado.
-   Actualmente se consultan cuando su contenido es compatible. No basta con
-   habilitar sus tarjetas en el selector.
+1. **Edición SSH completa.** Tarjetas, TOTP independiente, identidad, Wi-Fi,
+   licencias y campos personalizados ya tienen borradores tipados y validación
+   compatible con Desktop. SSH permite editar usuario, hosts y notas, pero la
+   importación de una clave privada nueva sigue siendo una tarea de Desktop.
 2. **Importación y recuperación de bóveda.** Conectar archivos reales, formatos,
    validación, revisión previa, progreso, cancelación y errores; después activar
    las rutas de importación, backup y restauración. No presentar Sync como un

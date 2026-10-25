@@ -274,20 +274,22 @@ la seguridad de toda la composición.
   `fixtures/content-vectors-v1.json`, verificados por `EntryContentVectorsTest` (decodificar, codificar y
   comparar árboles JSON).
 
-## Editor de accesos y notas (2026-10-25)
+## Editor de elementos (2026-10-25)
 
-- El teléfono crea y edita **accesos** (título, usuario, contraseña con generador, sitios web en orden,
-  TOTP como secreto o enlace `otpauth://`, notas) y **notas** (Markdown + notas). Los demás tipos siguen
-  en solo lectura. Un elemento nuevo lleva UUID aleatorio, revisión 0, carpeta raíz y se cifra con la
-  clave por defecto (`DefaultKeyPreference`); el sobre guarda esa huella.
+- El teléfono crea y edita **accesos, notas, tarjetas, TOTP, identidades, Wi-Fi, licencias y campos
+  personalizados**. En **SSH** puede cambiar usuario, hosts y notas; la clave privada, la pública y la
+  huella se derivan en Desktop. Un elemento nuevo lleva UUID aleatorio, revisión 0, carpeta raíz y se
+  cifra con la clave por defecto (`DefaultKeyPreference`); el sobre guarda esa huella.
 - Al editar se conservan sin tocar: carpeta, icono (salvo que se cambie), favorito, papelera, `history` del
   login y el TOTP si no se modifica. El guardado usa las cabezas Sync del elemento (compare-and-swap): si
   otro dispositivo lo cambió, aparece «Este elemento cambió en otro dispositivo. Recarga y vuelve a
   intentarlo.» y el borrador se mantiene; nunca se sobrescribe.
-- Validación espejo de Desktop (`kp-core`: content, login, note, otp, vault_object): título no vacío y
-  ≤512 bytes; usuario ≤16 KiB, contraseña ≤64 KiB, notas y texto de nota ≤256 KiB, ≤100 sitios de ≤8 KiB (las
-  filas vacías se descartan), contenido ≤1 MiB; TOTP con Base32 canónico, 6/8 dígitos, periodo > 0, etiquetas
-  y extensiones con los mismos límites. La prueba `EntryDraftTest` compara la forma con los vectores.
+- Validación espejo de Desktop (`kp-core`: content, card, totp, identity, wifi, license, custom,
+  ssh_key, vault_object): título no vacío y ≤512 bytes; notas y texto de nota ≤256 KiB, contenido ≤1 MiB;
+  usuario/contraseña y sitios de acceso con los límites anteriores; tarjeta con 12–19 dígitos y caducidad
+  válida; TOTP con Base32 canónico, 6/8 dígitos, periodo > 0, etiquetas y extensiones con los mismos
+  límites; identidades y campos personalizados con IDs UUID canónicos y ≤100 filas; Wi-Fi con las reglas
+  WEP/WPA/WPA3 de Desktop; licencias con producto y clave obligatorios.
 
 ## Logos de los sitios (2026-10-25)
 
