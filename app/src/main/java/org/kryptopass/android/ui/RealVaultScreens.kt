@@ -62,7 +62,7 @@ private val LocalVaultEntry.subtitle: String
     get() = when {
         hasConflict -> "Conflicto: ambas versiones conservadas"
         !contentSupported -> "Solo lectura en Android"
-        kind == LocalEntryKind.LOGIN -> username.ifBlank { urls.firstOrNull().orEmpty() }.ifBlank { "Acceso" }
+        kind == LocalEntryKind.LOGIN -> username
         kind == LocalEntryKind.NOTE -> "Nota"
         kind == LocalEntryKind.CARD -> "Tarjeta"
         kind == LocalEntryKind.TOTP -> "Código TOTP"
@@ -311,11 +311,15 @@ fun RealVaultList(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                entry.subtitle,
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
+                            if (entry.subtitle.isNotBlank()) {
+                                Text(
+                                    entry.subtitle,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                             if (entry.folder.isNotEmpty()) {
                                 Text(
                                     entry.folder.joinToString(" / "),
