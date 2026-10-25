@@ -37,6 +37,7 @@ fun UnlockPassphraseDialog(
     onDismiss: () -> Unit,
     title: String? = null,
     confirmLabel: String? = null,
+    message: String? = null,
     onSubmit: (CharArray) -> Unit,
 ) {
     val extended = LocalKryptoColors.current
@@ -74,6 +75,9 @@ fun UnlockPassphraseDialog(
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                     color = extended.textPrimary, textAlign = TextAlign.Center,
                 )
+                message?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary, textAlign = TextAlign.Center)
+                }
                 SecurePassphraseField(
                     state = state,
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),

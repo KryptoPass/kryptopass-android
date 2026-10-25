@@ -40,6 +40,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val deviceBackend = remember { DeviceBackendBridgeProvider.get(context.applicationContext) }
     val vaultSync = remember { VaultSyncBridgeProvider.get(context.applicationContext) }
     val vault by vaultController.state.collectAsState()
+    val unlockGate = rememberUnlockGate(vaultController)
     val syncState by org.kryptopass.android.sync.SyncActivity.state.collectAsState()
     // Reopen the local ledger after a restart, even when network sync is switched off.
     // Also picks up a ledger created later, when Desktop announces the vault of a pending Sync.
@@ -253,6 +254,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Page.SAS_PREVIEW -> s(R.string.sas_preview)
         }
 
+        CompositionLocalProvider(LocalUnlockGate provides unlockGate) {
         Scaffold(
             modifier = Modifier.testTag("screen-${route.page.name}"),
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -430,6 +432,8 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     }
                 }
             }
+        }
+        UnlockGateHost(unlockGate, vaultController)
         }
         val offeredTransfer = syntheticTransfer?.takeIf {
             it.phase == SyntheticKeyTransferPhase.OFFERED && pendingOfferDecisionId != it.transferId

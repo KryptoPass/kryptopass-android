@@ -23,6 +23,7 @@ internal fun VaultSyncSettings(
     onOpenVault: () -> Unit,
 ) {
     val context = LocalContext.current
+    val gate = LocalUnlockGate.current
     val bridge = remember(context) { VaultSyncBridgeProvider.get(context) }
     val vault by vaultController.state.collectAsState()
     var status by remember { mutableStateOf<VaultSyncStatus?>(null) }
@@ -126,11 +127,6 @@ internal fun VaultSyncSettings(
                             })
                     }
                 }
-                !vault.unlocked -> {
-                    DeviceStateHeader("Pendiente de activar", Icons.Outlined.SyncDisabled, DeviceTone.NEUTRAL,
-                        "Desbloquea la bóveda para continuar.")
-                    DeviceActionButton("Desbloquear bóveda", Icons.Outlined.LockOpen, onClick = onOpenVault)
-                }
                 else -> {
                     DeviceStateHeader(if (working) "Activando sincronización" else "Desactivada",
                         if (working) Icons.Outlined.CloudSync else Icons.Outlined.SyncDisabled,
@@ -138,6 +134,8 @@ internal fun VaultSyncSettings(
                         if (working) null else "Mantén tus cambios actualizados entre ambos equipos.", busy = working)
                     DeviceActionButton("Activar sincronización", Icons.Outlined.Sync,
                         enabled = !working && !vault.busy, primary = true, onClick = {
+                          // Locked: ask for the passphrase here, then run the same action once.
+                          gate.requestUnlock("Desbloquea la bóveda para activar la sincronización") {
                             working = true
                             error = null
                             bridge.prepare(deviceId, fingerprint) { prepared ->
@@ -158,6 +156,7 @@ internal fun VaultSyncSettings(
                                     refreshTick++
                                 }
                             }
+                          }
                         })
                 }
             }

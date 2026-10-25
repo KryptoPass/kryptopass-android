@@ -39,6 +39,12 @@ requiere versión 2 negociada por ambos.
   El estado (legacy v1 / pendiente / adoptado v2) persiste por Desktop (`noBackupFilesDir/
   kryptopass-vault-sync-v1/`) y se borra al olvidar el dispositivo o resetear. Sin
   claves privadas: «En pausa: este teléfono no tiene claves», sin tocar vínculo ni ledger.
+- Puerta de desbloqueo: `UnlockGate.requestUnlock(razón, continuación)` (`ui/UnlockGate.kt`,
+  alojada por `UnlockGateHost` en `KryptoPassApp` y disponible con `LocalUnlockGate`). Con la bóveda
+  abierta ejecuta la continuación al instante; si está bloqueada muestra el diálogo de desbloqueo
+  existente (misma contraseña, biometría y error en línea) y ejecuta la continuación una sola vez al
+  abrirse. Cancelar o salir de la app la descarta; con un diálogo abierto, una segunda llamada se ignora.
+  Hoy la usa «Activar sincronización» en Dispositivos → Desktop.
 - Orden recomendado: activar en Desktop y luego en el teléfono. Si se hace al
   revés, **Reconectar sync** en el teléfono renegocia la sesión.
 
