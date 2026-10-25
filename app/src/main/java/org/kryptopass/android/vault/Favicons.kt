@@ -74,6 +74,9 @@ object FaviconPreferences {
  */
 object Favicons {
     private const val MAX_SIDE = 128
+    // A multi-size /favicon.ico is usually at least 48 px. Rank it with the declared icons so a
+    // good ICO is not ignored just because the page lists three tiny PNGs.
+    private const val FAVICON_ICO_DECLARED = 64
     private const val MAX_ICON_BYTES = 1024 * 1024
     private const val MAX_PAGE_BYTES = 256 * 1024
     private const val TIMEOUT_MS = 5_000
@@ -126,7 +129,7 @@ object Favicons {
     fun clear(context: Context) {
         synchronized(memory) { memory.evictAll() }
         failures.clear()
-        directory(context).listFiles()?.filter { it.name != ".v2" }?.forEach { it.delete() }
+        directory(context).listFiles()?.filter { it.name != ".v3" }?.forEach { it.delete() }
         revision++
     }
 
@@ -140,7 +143,7 @@ object Favicons {
         // The page declares the real icons (with sizes); /favicon.ico is only one more candidate.
         val page = download("https://$host/", MAX_PAGE_BYTES, deadline)
         val declared = page?.let { candidates(String(it.first, Charsets.UTF_8), it.second) }.orEmpty()
-        val fallback = runCatching { Candidate(URL("https://$host/favicon.ico"), 0, false) }.getOrNull()
+        val fallback = runCatching { Candidate(URL("https://$host/favicon.ico"), FAVICON_ICO_DECLARED, false) }.getOrNull()
         val ranked = (declared + listOfNotNull(fallback)).distinctBy { it.url.toString() }
             .sortedWith(compareByDescending<Candidate> { it.declared }.thenBy { it.touch })
         val chosen = ranked.take(3).toMutableList()
@@ -158,14 +161,16 @@ object Favicons {
         publish(host, best)
     }
 
-    /** Largest decoded regular icon; an opaque touch icon only replaces a clearly small one. */
+    /** Largest decoded regular icon; an opaque touch icon only replaces a genuinely tiny one. */
     private fun pick(all: List<Decoded>): Bitmap? {
         val regular = all.filter { !it.touch }.maxByOrNull { it.side }
         val touch = all.filter { it.touch }.maxByOrNull { it.side }
         val winner = when {
             regular == null -> touch
             touch == null -> regular
-            regular.side < 64 && touch.side >= 2 * regular.side -> touch
+            // A 32 px regular icon is already usable and keeps its transparency; only 16 px or
+            // smaller regular icons lose to a much larger (usually opaque) touch icon.
+            regular.side < 32 && touch.side >= 2 * regular.side -> touch
             else -> regular
         }
         return winner?.bitmap
@@ -328,11 +333,11 @@ object Favicons {
 
     private val versionChecked = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** The cache folder; files from older versions (64 px squares) are deleted once. */
+    /** The cache folder; files from older versions (64 px or pre-quality-selection) are deleted once. */
     private fun directory(context: Context): File {
         val dir = File(context.noBackupFilesDir, "favicons")
         if (versionChecked.compareAndSet(false, true)) {
-            val marker = File(dir, ".v2")
+            val marker = File(dir, ".v3")
             if (!marker.exists()) {
                 dir.listFiles()?.forEach { it.delete() }
                 if (dir.isDirectory || dir.mkdirs()) runCatching { marker.createNewFile() }
@@ -342,7 +347,7 @@ object Favicons {
     }
 
     private fun file(context: Context, host: String): File {
-        val name = MessageDigest.getInstance("SHA-256").digest(("kp-favicon-v2\u0000" + host).toByteArray())
+        val name = MessageDigest.getInstance("SHA-256").digest(("kp-favicon-v3\u0000" + host).toByteArray())
             .joinToString("") { "%02x".format(it) }
         return File(directory(context), "$name.png")
     }

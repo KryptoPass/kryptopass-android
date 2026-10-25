@@ -294,5 +294,6 @@ la seguridad de toda la composición.
 - El teléfono descarga el favicon del primer sitio de cada acceso (ajuste «Mostrar logos de los sitios», activado
   por defecto) y lo muestra como icono automático; los iconos elegidos por el usuario no cambian. Nada de esto viaja
   por Sync. Se elige el icono de mayor tamaño real entre los declarados y `favicon.ico` (hasta 128 px, sin ampliar
-  los pequeños), y se pinta en `SiteLogo`, sin fondo ni borde; los glifos de tipo conservan `KindBadge`.
+  los pequeños), y se pinta en `SiteLogo`: sin tinte ni borde, con baldosa neutra y algo más pequeño si el bitmap
+  es opaco o diminuto; los glifos de tipo conservan `KindBadge`.
   Detalle en `docs/entry-icons-sync-design.md` §5.
