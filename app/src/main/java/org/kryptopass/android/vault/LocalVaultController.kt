@@ -771,6 +771,17 @@ class LocalVaultController(context: Context) : AutoCloseable {
         return wanted.mapNotNull { sha -> iconCache.get(sha)?.let { sha to it } }.toMap()
     }
 
+    /** Names and key IDs of every held identity (public data), for precise "why closed" reasons. */
+    private fun heldKeyInfos(): List<HeldKeyInfo> = identities.map { stored ->
+        val certificate = stored.publicCertificate
+        try {
+            val name = mutable.value.keys.firstOrNull { it.fingerprint == stored.fingerprint }
+                ?.userIds?.firstOrNull()?.substringBefore('<')?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "…" + stored.fingerprint.takeLast(8)
+            HeldKeyInfo(stored.fingerprint, name, engine.certificateKeyIds(certificate))
+        } finally { certificate.fill(0) }
+    }
+
     private fun loadEntries(
         keys: List<UnlockedOpenPgpKey>,
         fingerprint: String,
@@ -785,7 +796,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 // listEntries checks twice per record; the last projection's size estimates the total.
                 val estimate = mutable.value.entries.size.takeIf { it > 0 } ?: loadedSyncRevisionCount
                 var checks = 0
-                val projection = selectedSyncRepository.listEntries(keys, mutable.value.entries) {
+                val projection = selectedSyncRepository.listEntries(keys, mutable.value.entries, heldKeys = heldKeyInfos()) {
                     ensureCurrent(epoch)
                     checks++
                     if (checks % 50 == 0) SyncActivity.reloadProgress(checks / 2, estimate)

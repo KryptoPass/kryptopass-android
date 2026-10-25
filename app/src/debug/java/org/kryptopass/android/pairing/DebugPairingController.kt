@@ -1586,8 +1586,9 @@ class DebugPairingController(
      * The user accepted Desktop's new vault link: the binding returns to pending (the old ledger
      * file stays on disk) and the next session adopts the ID Desktop announces.
      */
-    fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit) = vaultSyncTask(callback) {
-        check(vaultChangeOffers.containsKey(deviceId)) { "vault_sync_no_change_offered" }
+    fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit, requireOffer: Boolean = true) = vaultSyncTask(callback) {
+        check(!requireOffer || vaultChangeOffers.containsKey(deviceId)) { "vault_sync_no_change_offered" }
+        autoRenegotiated.remove(deviceId)
         vaultSync.resetToPending(deviceId)
         val runtime = synchronized(operationLock) {
             syncLedgerBindings.remove(deviceId)

@@ -44,6 +44,9 @@ interface VaultSyncBridge {
     /** Renegotiates the session now, without toggling Sync. */
     fun retry(deviceId: DeviceId, callback: (Boolean?) -> Unit)
 
+    /** Re-adopts Desktop's vault link from scratch; the old ledger stays on disk. */
+    fun resync(deviceId: DeviceId, callback: (Boolean?) -> Unit)
+
     /** Accepts the new vault link Desktop announced; the next session adopts it. */
     fun acceptVaultChange(deviceId: DeviceId, callback: (Boolean?) -> Unit)
 

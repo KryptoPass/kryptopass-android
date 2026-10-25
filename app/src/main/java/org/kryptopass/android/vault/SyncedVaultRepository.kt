@@ -37,6 +37,9 @@ class SyncedVaultProjection internal constructor(
         "SyncedVaultProjection(entryCount=${entries.size}, unsupportedContentCount=$unsupportedContentCount)"
 }
 
+/** Public facts about one held identity, used only to explain unreadable records. */
+class HeldKeyInfo(val fingerprint: String, val name: String, val keyIds: Set<Long>)
+
 data class LegacyVaultMigrationResult(val migratedRecordCount: Int)
 
 /**
@@ -80,7 +83,7 @@ class SyncedVaultRepository(
         unlockedKey: UnlockedOpenPgpKey,
         previous: List<LocalVaultEntry> = emptyList(),
         ensureActive: () -> Unit = {},
-    ): SyncedVaultProjection = listEntries(listOf(unlockedKey), previous, ensureActive)
+    ): SyncedVaultProjection = listEntries(listOf(unlockedKey), previous, ensureActive = ensureActive)
 
     /** Single-key convenience for [readAsset]. */
     fun readAsset(sha256: String, unlockedKey: UnlockedOpenPgpKey): ByteArray? =
@@ -94,8 +97,11 @@ class SyncedVaultRepository(
     fun listEntries(
         unlockedKeys: List<UnlockedOpenPgpKey>,
         previous: List<LocalVaultEntry> = emptyList(),
+        /** Every held identity, locked or not, to explain why a record stays closed. */
+        heldKeys: List<HeldKeyInfo> = emptyList(),
         ensureActive: () -> Unit = {},
     ): SyncedVaultProjection {
+        val lockedKeys = heldKeys.filter { held -> unlockedKeys.none { it.fingerprint == held.fingerprint } }
         ensureActive()
         val heads = ledger.manifest()
         val headsByRecord = heads.groupBy { it.recordId }
@@ -151,6 +157,8 @@ class SyncedVaultRepository(
             }
 
             val ciphertext = revision.ciphertext.toByteArray()
+            // Public recipient key IDs, read before decrypting; only needed to explain a closed record.
+            val recipients = if (lockedKeys.isNotEmpty()) engine.messageRecipientKeyIds(ciphertext) else null
             val plaintext = try {
                 decryptWithAny(ciphertext, unlockedKeys)
             } catch (failure: OpenPgpException) {
@@ -163,7 +171,18 @@ class SyncedVaultRepository(
                 ciphertext.fill(0)
             }
             if (plaintext == null) {
-                entries += placeholder(recordId, allHeadIds, FOREIGN_KEY_TITLE, FOREIGN_KEY_REASON)
+                val blocked = if (recipients != null) lockedKeys.filter { held -> held.keyIds.any { it in recipients } }
+                    else emptyList()
+                entries += when {
+                    blocked.isNotEmpty() -> placeholder(
+                        recordId, allHeadIds, LOCKED_KEY_TITLE,
+                        LOCKED_REASON_PREFIX + " desbloquea la clave de " + blocked.joinToString(", ") { it.name } + ".",
+                    )
+                    // Recipients unknown but a held key is still locked: do not claim the key is missing.
+                    recipients == null && lockedKeys.isNotEmpty() ->
+                        placeholder(recordId, allHeadIds, LOCKED_KEY_TITLE, MAYBE_LOCKED_REASON)
+                    else -> placeholder(recordId, allHeadIds, FOREIGN_KEY_TITLE, FOREIGN_KEY_REASON)
+                }
                 unsupportedCount++
                 continue
             }
@@ -511,6 +530,10 @@ class SyncedVaultRepository(
 
     companion object {
         private const val SYNC_ID_BYTES = 16
+        private const val LOCKED_KEY_TITLE = "Clave bloqueada"
+        const val LOCKED_REASON_PREFIX = "Bloqueada:"
+        const val MAYBE_LOCKED_REASON = "Puede que necesite desbloquear una clave."
+        const val FOREIGN_KEY_REASON_TEXT = "Cifrado con una clave que este teléfono no tiene."
         private const val FOREIGN_KEY_TITLE = "Cifrado con otra clave"
         private const val FOREIGN_KEY_REASON = "Cifrado con una clave que este teléfono no tiene."
         private const val UNREADABLE_TITLE = "Registro ilegible"

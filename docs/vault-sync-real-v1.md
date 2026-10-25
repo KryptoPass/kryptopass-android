@@ -50,6 +50,14 @@ requiere versión 2 negociada por ambos.
   spinner); conectado con Sync en Desktop y sin SyncHello aún («Esperando la respuesta de Desktop…»). El
   botón **Reintentar** termina la sesión como SUPERSEDED para renegociar (antirrebote de 2 s). Si pasan
   ~20 s pendiente con Desktop en versión 1 sin SyncHello, renegocia sola una vez por Desktop.
+- Razón de un registro cerrado: se leen los key IDs de destinatario del mensaje OpenPGP (paquetes
+  PKESK, dato público) y se comparan con los IDs de las claves guardadas. Destinatario = clave guardada
+  bloqueada → «Bloqueada: desbloquea la clave de …»; destinatarios desconocidos y alguna clave bloqueada →
+  «Puede que necesite desbloquear una clave»; solo claves ajenas → «Cifrado con una clave que este teléfono
+  no tiene». Un `WRONG_RECIPIENT` siempre significa «probar la siguiente clave».
+- La vista Sync lista las claves (Desbloqueada/Bloqueada, Desbloquear) con un resumen de elementos
+  abiertos/bloqueados/ajenos, y ofrece **Resincronizar** (confirmación y puerta de desbloqueo): marca el
+  vínculo como pendiente, conserva el ledger anterior y reconecta.
 - Orden recomendado: activar en Desktop y luego en el teléfono. Si se hace al
   revés, **Reconectar sync** en el teléfono renegocia la sesión.
 

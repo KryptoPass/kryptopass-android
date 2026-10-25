@@ -10,7 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.LocalVaultController
+import org.kryptopass.android.vault.SyncedVaultRepository
 import org.kryptopass.devicecore.DeviceConnectionStatus
 import org.kryptopass.devicecore.DeviceId
 
@@ -32,6 +34,13 @@ internal fun VaultSyncSettings(
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var retrying by remember { mutableStateOf(false) }
+    var confirmResync by remember { mutableStateOf(false) }
+    var unlockingKey by remember { mutableStateOf<String?>(null) }
+    val activity = remember(context) { context.fragmentActivity() }
+    val authenticate: AuthenticateVault = { crypto -> authenticateVault(activity, crypto) }
+    LaunchedEffect(vault.openFingerprints, unlockingKey) {
+        if (unlockingKey != null && unlockingKey in vault.openFingerprints) unlockingKey = null
+    }
     LaunchedEffect(retrying) { if (retrying) { delay(2_000); retrying = false } }
     LaunchedEffect(bridge, deviceId, refreshTick) {
         while (true) {
@@ -134,6 +143,13 @@ internal fun VaultSyncSettings(
                                 bridge.retry(deviceId) { refreshTick++ }
                             })
                     }
+                    if (phase != VaultSyncPhases.PEER_CHANGED) {
+                        DeviceActionButton("Resincronizar", Icons.Outlined.Sync, enabled = !working,
+                            onClick = { confirmResync = true })
+                        Text("Vuelve a adoptar el vínculo de Desktop y descarga todo de nuevo. Los elementos creados " +
+                            "solo en este teléfono se conservan en el ledger anterior, sin borrarse.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 else -> {
                     DeviceStateHeader(if (working) "Activando sincronización" else "Desactivada",
@@ -168,6 +184,38 @@ internal fun VaultSyncSettings(
                         })
                 }
             }
+            if (bridge != null && vault.keys.isNotEmpty()) {
+                Text("Claves", style = MaterialTheme.typography.titleSmall)
+                vault.keys.forEach { summary ->
+                    val card = summary.asKeyCard()
+                    val open = summary.fingerprint in vault.openFingerprints
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(card.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                (if (card.email.isNotEmpty()) card.email + " · " else "") + "…" + summary.fingerprint.takeLast(16),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        AssistChip(onClick = {}, label = { Text(if (open) "Desbloqueada" else "Bloqueada") })
+                        if (!open) TextButton(onClick = { unlockingKey = summary.fingerprint }, enabled = !vault.busy) {
+                            Text("Desbloquear")
+                        }
+                    }
+                }
+                if (vault.unlocked) {
+                    val opened = vault.entries.count { it.unavailableReason == null && !it.isTombstone }
+                    val locked = vault.entries.count {
+                        it.unavailableReason?.let { reason ->
+                            reason.startsWith(SyncedVaultRepository.LOCKED_REASON_PREFIX) ||
+                                reason == SyncedVaultRepository.MAYBE_LOCKED_REASON
+                        } == true
+                    }
+                    val foreign = vault.entries.count { it.unavailableReason == SyncedVaultRepository.FOREIGN_KEY_REASON_TEXT }
+                    Text("$opened elementos abiertos · $locked bloqueados por una clave · " +
+                        "$foreign con claves que este teléfono no tiene", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             error?.let { message ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.ErrorOutline, contentDescription = null, modifier = Modifier.size(20.dp),
@@ -176,6 +224,36 @@ internal fun VaultSyncSettings(
                 }
             }
         }
+    }
+    if (confirmResync) {
+        ConfirmDialog(
+            "¿Resincronizar con Desktop?",
+            "Se vuelve a adoptar el vínculo de Desktop y se descarga todo de nuevo. Los elementos creados solo en " +
+                "este teléfono se conservan en el ledger anterior, sin borrarse.",
+            "Resincronizar",
+            onDismiss = { confirmResync = false },
+            onConfirm = {
+                confirmResync = false
+                gate.requestUnlock("Desbloquea la bóveda para volver a sincronizar") {
+                    working = true
+                    bridge?.resync(deviceId) { done ->
+                        working = false
+                        if (done == null) error = "No se pudo resincronizar. Inténtalo de nuevo."
+                        refreshTick++
+                    }
+                }
+            },
+        )
+    }
+    unlockingKey?.let { fingerprint ->
+        UnlockPassphraseDialog(
+            importing = false,
+            busy = vault.busy,
+            error = vault.error,
+            title = "Desbloquear esta clave",
+            confirmLabel = "Desbloquear",
+            onDismiss = { unlockingKey = null },
+        ) { passphrase -> vaultController.unlockKey(fingerprint, passphrase, authenticate) }
     }
     LaunchedEffect(vault.error, vault.busy) {
         if (working && !vault.busy && vault.error != null) {

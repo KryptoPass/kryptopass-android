@@ -106,6 +106,49 @@ class OpenPgpEngine {
         return createSummary(certificate, info, isProtected = false)
     }
 
+    /**
+     * Key IDs (primary and subkeys) of one public certificate. Public data; empty when unparsable.
+     */
+    fun certificateKeyIds(encodedCertificate: ByteArray): Set<Long> = try {
+        val ring = org.bouncycastle.openpgp.PGPPublicKeyRing(
+            ByteArrayInputStream(encodedCertificate),
+            org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator(),
+        )
+        ring.publicKeys.asSequence().map { it.keyID }.toSet()
+    } catch (_: Throwable) {
+        emptySet()
+    }
+
+    /**
+     * Key IDs the message is addressed to, read from its public-key encrypted session key packets
+     * without any secret. Null when they cannot be known (hidden recipient, malformed, not encrypted).
+     */
+    fun messageRecipientKeyIds(ciphertext: ByteArray): Set<Long>? = try {
+        val factory = org.bouncycastle.openpgp.PGPObjectFactory(
+            org.bouncycastle.openpgp.PGPUtil.getDecoderStream(ByteArrayInputStream(ciphertext)),
+            org.bouncycastle.openpgp.operator.bc.BcKeyFingerprintCalculator(),
+        )
+        var list: org.bouncycastle.openpgp.PGPEncryptedDataList? = null
+        var guard = 0
+        while (list == null && guard++ < 4) {
+            when (val obj = factory.nextObject()) {
+                null -> break
+                is org.bouncycastle.openpgp.PGPEncryptedDataList -> list = obj
+            }
+        }
+        val ids = HashSet<Long>()
+        var known = list != null
+        list?.encryptedDataObjects?.forEach { data ->
+            if (data is org.bouncycastle.openpgp.PGPPublicKeyEncryptedData) {
+                val id = data.keyIdentifier
+                if (id.isWildcard) known = false else ids += id.keyId
+            }
+        }
+        if (known && ids.isNotEmpty()) ids else null
+    } catch (_: Throwable) {
+        null
+    }
+
     /** Derive the public certificate bytes from exactly one supported protected private key. */
     fun derivePublicCertificate(encodedKey: ByteArray): ByteArray {
         val privateKey = parsePrivateKey(encodedKey)
