@@ -38,7 +38,7 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
     fun open(page: Page, context: String = "") = actions.open(UiRoute(page, route.reference, context, editorKey = editorKey))
     PageBody {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            KindBadge(kind, appearance = draft.appearance, title = draft.title)
+            EntryBadge(kind, appearance = draft.appearance, title = draft.title)
             Column(Modifier.weight(1f)) {
                 Text(s(kind.title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = extended.textPrimary)
                 Text(s(R.string.editor_hint), style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)

@@ -669,7 +669,7 @@ fun OrganizationScreen(route: UiRoute, state: PreviewUiState, actions: UiActions
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                KindBadge(
+                                EntryBadge(
                                     kind = e.kind,
                                     appearance = e.presentation?.appearance ?: EntryAppearance(),
                                     title = e.title,

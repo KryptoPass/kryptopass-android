@@ -188,7 +188,7 @@ fun VaultScreen(state: PreviewUiState, actions: UiActions, route: UiRoute = UiRo
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    KindBadge(entry.kind, appearance = entry.presentation?.appearance ?: EntryAppearance(), title = entry.title)
+                    EntryBadge(entry.kind, appearance = entry.presentation?.appearance ?: EntryAppearance(), title = entry.title)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             entry.title,
@@ -253,7 +253,7 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
     var deleting by remember { mutableStateOf(false) }
     PageBody {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            KindBadge(entry.kind, Modifier.size(56.dp), presentation.appearance, title = entry.title)
+            EntryBadge(entry.kind, appearance = presentation.appearance, title = entry.title, size = 56.dp)
             Column(Modifier.weight(1f)) {
                 Text(entry.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)
                 Text(s(entry.kind.title), color = extended.textSecondary)

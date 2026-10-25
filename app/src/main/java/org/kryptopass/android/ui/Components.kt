@@ -19,7 +19,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -176,21 +175,17 @@ fun KindBadge(
 ) {
     val extended = LocalKryptoColors.current
     val isDark = extended.isDark
-    val picture = appearance.picture.takeIf { !isFolder }
-    val isGoogle = !isFolder && picture == null && appearance.themeIcon == null && (
+    val isGoogle = !isFolder && appearance.themeIcon == null && (
         appearance.image == "kp-google" ||
         appearance.icon == "kp-google" ||
         appearance.favicon.contains("google", ignoreCase = true) ||
         (title != null && (title.contains("correo", ignoreCase = true) || title.contains("google", ignoreCase = true)))
     )
-    val hasFavicon = !isFolder && picture == null && (isGoogle || appearance.favicon.isNotEmpty())
+    val hasFavicon = !isFolder && (isGoogle || appearance.favicon.isNotEmpty())
 
     val palette = if (isFolder) FolderPalette else KindPalettes[kind] ?: KindPalettes.getValue(EntryKind.LOGIN)
     val customCol = appearance.color?.let { Color(it.toInt()) }
     val badgeBg = when {
-        // A real picture (a site logo or a chosen image) sits on the badge's own tint, like on
-        // Desktop where it has no backdrop: a forced white square clashes with transparent logos.
-        // Only the preview-only demo favicon keeps its white tile.
         hasFavicon -> Color.White
         customCol != null -> if (isDark) customCol.copy(alpha = 0.25f) else customCol.copy(alpha = 0.16f)
         isDark -> palette.bgDark
@@ -221,14 +216,7 @@ fun KindBadge(
         border = if (hasFavicon && !isDark) BorderStroke(1.dp, Color(0xFFE2E8F0)) else null,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (picture != null) {
-                Image(
-                    bitmap = picture,
-                    contentDescription = null,
-                    // Opaque touch icons are clipped to a soft square instead of showing hard corners.
-                    modifier = Modifier.size(size * 0.66f).clip(RoundedCornerShape(radius * 0.4f)),
-                )
-            } else if (isGoogle) {
+            if (isGoogle) {
                 Image(
                     painter = painterResource(R.drawable.ic_google_logo),
                     contentDescription = "Google",

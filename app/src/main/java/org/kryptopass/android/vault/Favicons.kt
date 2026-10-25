@@ -3,7 +3,6 @@ package org.kryptopass.android.vault
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,12 +66,14 @@ object FaviconPreferences {
 }
 
 /**
- * Site logos fetched by the phone itself, like Desktop's favicon service. Nothing travels through
- * Sync. Memory LRU + private on-disk PNGs named by a SHA-256 of the host; failures are retried after
- * 60 s with backoff up to 4 h; at most 4 downloads run at once and each host is fetched once at a time.
+ * Site logos fetched by the phone itself, like Desktop's favicon service. The page's declared icons
+ * and /favicon.ico compete by decoded size, so the best one wins instead of the first hit. Nothing
+ * travels through Sync. Memory LRU + private on-disk PNGs named by a SHA-256 of the host; failures
+ * are retried after 60 s with backoff up to 4 h; at most 4 downloads run at once and each host is
+ * fetched once at a time.
  */
 object Favicons {
-    private const val SIZE = 64
+    private const val MAX_SIDE = 128
     private const val MAX_ICON_BYTES = 1024 * 1024
     private const val MAX_PAGE_BYTES = 256 * 1024
     private const val TIMEOUT_MS = 5_000
@@ -82,7 +83,7 @@ object Favicons {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    private val memory = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
+    private val memory = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private class Failure(val count: Int, val retryAtMillis: Long)
@@ -125,24 +126,49 @@ object Favicons {
     fun clear(context: Context) {
         synchronized(memory) { memory.evictAll() }
         failures.clear()
-        File(context.applicationContext.noBackupFilesDir, "favicons").listFiles()?.forEach { it.delete() }
+        directory(context).listFiles()?.filter { it.name != ".v2" }?.forEach { it.delete() }
         revision++
     }
+
+    private class Candidate(val url: URL, val declared: Int, val touch: Boolean)
+    private class Decoded(val bitmap: Bitmap, val side: Int, val touch: Boolean)
 
     private fun load(context: Context, host: String) {
         readDisk(context, host)?.let { publish(host, it); return }
         if (!networkAllowed()) return
-        val deadline = System.currentTimeMillis() + 2L * TIMEOUT_MS
-        var bitmap = download("https://$host/favicon.ico", MAX_ICON_BYTES, deadline)?.let { decode(it.first) }
-        if (bitmap == null) {
-            val page = download("https://$host/", MAX_PAGE_BYTES, deadline)
-            val icon = page?.let { siteIcon(String(it.first, Charsets.UTF_8), it.second) }
-            bitmap = icon?.let { download(it.toString(), MAX_ICON_BYTES, deadline) }?.let { decode(it.first) }
+        val deadline = System.currentTimeMillis() + 4L * TIMEOUT_MS
+        // The page declares the real icons (with sizes); /favicon.ico is only one more candidate.
+        val page = download("https://$host/", MAX_PAGE_BYTES, deadline)
+        val declared = page?.let { candidates(String(it.first, Charsets.UTF_8), it.second) }.orEmpty()
+        val fallback = runCatching { Candidate(URL("https://$host/favicon.ico"), 0, false) }.getOrNull()
+        val ranked = (declared + listOfNotNull(fallback)).distinctBy { it.url.toString() }
+            .sortedWith(compareByDescending<Candidate> { it.declared }.thenBy { it.touch })
+        val chosen = ranked.take(3).toMutableList()
+        // Always keep one regular (transparent) candidate in the set when any exists.
+        if (chosen.none { !it.touch }) ranked.firstOrNull { !it.touch }?.let { chosen[chosen.lastIndex] = it }
+        val decoded = ArrayList<Decoded>()
+        for (candidate in chosen) {
+            val body = download(candidate.url.toString(), MAX_ICON_BYTES, deadline) ?: continue
+            decode(body.first)?.let { decoded += Decoded(it.first, it.second, candidate.touch) }
         }
-        if (bitmap == null) { recordFailure(host); return }
-        writeDisk(context, host, bitmap)
+        val best = pick(decoded)
+        if (best == null) { recordFailure(host); return }
+        writeDisk(context, host, best)
         failures.remove(host)
-        publish(host, bitmap)
+        publish(host, best)
+    }
+
+    /** Largest decoded regular icon; an opaque touch icon only replaces a clearly small one. */
+    private fun pick(all: List<Decoded>): Bitmap? {
+        val regular = all.filter { !it.touch }.maxByOrNull { it.side }
+        val touch = all.filter { it.touch }.maxByOrNull { it.side }
+        val winner = when {
+            regular == null -> touch
+            touch == null -> regular
+            regular.side < 64 && touch.side >= 2 * regular.side -> touch
+            else -> regular
+        }
+        return winner?.bitmap
     }
 
     private fun publish(host: String, bitmap: Bitmap) {
@@ -201,10 +227,10 @@ object Favicons {
     private val TAG = Regex("<link\\b[^>]*>|<base\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val ATTRIBUTE = Regex("(\\w[\\w:.-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")
 
-    /** The page's icon link like Desktop: regular icons win, touch icons only stand in. */
-    private fun siteIcon(html: String, page: URL): URL? {
+    /** Every icon link of the page with its declared size; SVG and invalid URLs are skipped. */
+    private fun candidates(html: String, page: URL): List<Candidate> {
         var base = page
-        var touch: URL? = null
+        val found = ArrayList<Candidate>()
         for (match in TAG.findAll(html)) {
             val element = match.value
             val attributes = HashMap<String, String>()
@@ -219,42 +245,104 @@ object Favicons {
                 continue
             }
             val rel = attributes["rel"].orEmpty().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            val apple = "apple-touch-icon" in rel || "apple-touch-icon-precomposed" in rel
-            if (!apple && "icon" !in rel) continue
+            val touch = "apple-touch-icon" in rel || "apple-touch-icon-precomposed" in rel
+            if (!touch && "icon" !in rel) continue
+            if (attributes["type"].orEmpty().contains("svg", ignoreCase = true)) continue
             val resolved = runCatching { URL(base, href) }.getOrNull() ?: continue
             if (!validUrl(resolved) || resolved.path.endsWith(".svg", ignoreCase = true)) continue
-            if (!apple) return resolved
-            if (touch == null) touch = resolved
+            found += Candidate(resolved, declaredSide(attributes["sizes"].orEmpty(), touch), touch)
         }
-        return touch
+        return found
     }
 
-    /** Decodes within sane bounds and fits the image into a transparent 64 px square. */
-    private fun decode(bytes: ByteArray): Bitmap? {
+    /** Largest side in a `sizes` attribute ("32x32 64x64", "any"); touch icons default to 180, others unknown. */
+    private fun declaredSide(sizes: String, touch: Boolean): Int {
+        var best = 0
+        for (token in sizes.lowercase().split(Regex("\\s+"))) {
+            if (token == "any") best = maxOf(best, 256)
+            else Regex("(\\d{1,4})x(\\d{1,4})").matchEntire(token)?.let {
+                best = maxOf(best, it.groupValues[1].toInt(), it.groupValues[2].toInt())
+            }
+        }
+        return if (best == 0 && touch) 180 else best
+    }
+
+    /** Decoded bitmap at its own size (only reduced above 128 px, never enlarged) and its original largest side. */
+    private fun decode(bytes: ByteArray): Pair<Bitmap, Int>? {
+        // Prefer the largest PNG frame explicitly; if it is not decodable, let the platform ICO
+        // decoder choose (it already selects the largest embedded frame, including BMP entries).
+        largestIcoFrame(bytes)?.let { frame -> decodeImage(frame)?.let { return it } }
+        return decodeImage(bytes)
+    }
+
+    private fun decodeImage(bytes: ByteArray): Pair<Bitmap, Int>? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val w = bounds.outWidth
         val h = bounds.outHeight
         if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return null
         var sample = 1
-        while (w / (sample * 2) >= SIZE && h / (sample * 2) >= SIZE) sample *= 2
+        while (w / (sample * 2) >= MAX_SIDE && h / (sample * 2) >= MAX_SIDE) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return null
-        val scale = SIZE.toFloat() / maxOf(decoded.width, decoded.height)
-        val tw = maxOf(1, (decoded.width * scale).toInt())
-        val th = maxOf(1, (decoded.height * scale).toInt())
-        val scaled = Bitmap.createScaledBitmap(decoded, tw, th, true)
-        val result = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        Canvas(result).drawBitmap(scaled, ((SIZE - tw) / 2).toFloat(), ((SIZE - th) / 2).toFloat(), null)
+        val side = maxOf(w, h)
+        val longest = maxOf(decoded.width, decoded.height)
+        if (longest <= MAX_SIDE) return decoded to side
+        val scale = MAX_SIDE.toFloat() / longest
+        val scaled = Bitmap.createScaledBitmap(
+            decoded, maxOf(1, (decoded.width * scale).toInt()), maxOf(1, (decoded.height * scale).toInt()), true,
+        )
         if (scaled !== decoded) decoded.recycle()
-        if (scaled !== result) scaled.recycle()
-        return result
+        return scaled to side
     }
 
-    private fun directory(context: Context) = File(context.noBackupFilesDir, "favicons")
+    /**
+     * For an ICO file, the bytes of its largest embedded PNG frame so the decoder cannot pick a small
+     * one; null for other formats or when the largest frame is a BMP. The platform ICO decoder
+     * already selects the largest frame, so the whole file remains a valid fallback for BMP entries.
+     */
+    private fun largestIcoFrame(b: ByteArray): ByteArray? {
+        if (b.size < 22 || b[0].toInt() != 0 || b[1].toInt() != 0 || b[2].toInt() != 1 || b[3].toInt() != 0) return null
+        fun u8(i: Int) = b[i].toInt() and 0xFF
+        fun u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        fun u32(i: Int) = u16(i).toLong() or (u16(i + 2).toLong() shl 16)
+        val count = u16(4)
+        var bestSide = -1
+        var bestOffset = 0
+        var bestSize = 0
+        for (i in 0 until minOf(count, 64)) {
+            val entry = 6 + i * 16
+            if (entry + 16 > b.size) break
+            val side = maxOf(u8(entry).let { if (it == 0) 256 else it }, u8(entry + 1).let { if (it == 0) 256 else it })
+            val size = u32(entry + 8)
+            val offset = u32(entry + 12)
+            if (side > bestSide && offset + size <= b.size && size > 0) {
+                bestSide = side; bestOffset = offset.toInt(); bestSize = size.toInt()
+            }
+        }
+        if (bestSide < 0) return null
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        if (bestSize < 4 || !png.indices.all { b[bestOffset + it] == png[it] }) return null
+        return b.copyOfRange(bestOffset, bestOffset + bestSize)
+    }
+
+    private val versionChecked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** The cache folder; files from older versions (64 px squares) are deleted once. */
+    private fun directory(context: Context): File {
+        val dir = File(context.noBackupFilesDir, "favicons")
+        if (versionChecked.compareAndSet(false, true)) {
+            val marker = File(dir, ".v2")
+            if (!marker.exists()) {
+                dir.listFiles()?.forEach { it.delete() }
+                if (dir.isDirectory || dir.mkdirs()) runCatching { marker.createNewFile() }
+            }
+        }
+        return dir
+    }
 
     private fun file(context: Context, host: String): File {
-        val name = MessageDigest.getInstance("SHA-256").digest(("kp-favicon\u0000" + host).toByteArray())
+        val name = MessageDigest.getInstance("SHA-256").digest(("kp-favicon-v2\u0000" + host).toByteArray())
             .joinToString("") { "%02x".format(it) }
         return File(directory(context), "$name.png")
     }
@@ -269,7 +357,7 @@ object Favicons {
     private fun writeDisk(context: Context, host: String, bitmap: Bitmap) {
         val dir = directory(context)
         if (!dir.isDirectory && !dir.mkdirs()) return
-        dir.listFiles()?.takeIf { it.size >= MAX_FILES }?.let { files ->
+        dir.listFiles()?.filter { !it.name.startsWith(".") }?.takeIf { it.size >= MAX_FILES }?.let { files ->
             files.sortedBy { it.lastModified() }.take(files.size - MAX_FILES + 50).forEach { it.delete() }
         }
         val target = file(context, host)

@@ -215,7 +215,7 @@ fun RealVaultList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    KindBadge(entry.badgeKind, appearance = entry.badgeAppearance(iconImages), title = entry.title)
+                    EntryBadge(entry.badgeKind, appearance = entry.badgeAppearance(iconImages), title = entry.title)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = extended.textPrimary, maxLines = 1)
                         Text(
@@ -246,11 +246,11 @@ fun RealEntryDetail(
     var confirmTrash by remember { mutableStateOf(false) }
     PageBody {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            KindBadge(
+            EntryBadge(
                 entry.badgeKind,
-                Modifier.size(56.dp),
                 appearance = entry.badgeAppearance(iconImages),
                 title = entry.title,
+                size = 56.dp,
             )
             Column(Modifier.weight(1f)) {
                 Text(entry.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)

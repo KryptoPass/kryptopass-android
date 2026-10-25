@@ -135,7 +135,7 @@ internal fun RealEntryEditor(
                 Box(Modifier.weight(1f)) {
                     PageBody {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            KindBadge(entry.kind.toEntryKind(), appearance = appearance, title = draft.title)
+                            EntryBadge(entry.kind.toEntryKind(), appearance = appearance, title = draft.title)
                             Column(Modifier.weight(1f)) {
                                 Text(if (isLogin) "Acceso" else "Nota", style = MaterialTheme.typography.titleMedium, color = extended.textPrimary)
                                 Text(iconLabel, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
