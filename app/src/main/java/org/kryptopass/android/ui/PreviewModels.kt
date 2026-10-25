@@ -22,6 +22,9 @@ enum class Page(@StringRes val title: Int) {
     MOVE_ENTRY(R.string.move_entry), MOVE_FOLDER(R.string.move_folder), RECIPIENTS(R.string.recipients),
     APPEARANCE(R.string.appearance), PASSWORD_GENERATOR(R.string.password_generator),
     KEY_LIST(R.string.keys), KEY_DETAIL(R.string.key_detail), KEY_OPERATION(R.string.key_operation),
+    KEY_IMPORT(R.string.import_key),
+    SYNC_PROGRESS(R.string.sync_progress),
+    SYNTHETIC_KEY_IMPORT(R.string.import_key),
     CONTACTS(R.string.contacts), CONTACT_EDITOR(R.string.edit_contact), CONTACT_LINK(R.string.link_contact),
     IMPORT(R.string.import_proton), IMPORT_REVIEW(R.string.review_import), BACKUP(R.string.create_backup),
     RESTORE(R.string.restore_backup), RESTORE_REVIEW(R.string.review_restore),
@@ -93,7 +96,7 @@ data class PreviewDevice(
 )
 
 // Presentation fixtures only. No repository, native bridge, device data or persistence is used.
-class PreviewUiState {
+class PreviewUiState(includeFixtures: Boolean = true) {
     val drafts = mutableStateMapOf<String, EntryDraftUi>()
     val appearancePicks = mutableStateMapOf<Int, AppearancePickerUi>()
     var nextRouteId = 1
@@ -155,9 +158,30 @@ class PreviewUiState {
     var dirty by mutableStateOf(false)
     var theme by mutableIntStateOf(0)
     var dynamicColors by mutableStateOf(true)
+
+    init {
+        if (!includeFixtures) {
+            entries.clear()
+            folders.clear()
+            devices.clear()
+            selectedKeys.clear()
+            selectedFolder = ""
+        }
+    }
 }
 
-data class EntryAppearance(val icon: String = "", val color: Long? = null, val image: String = "", val favicon: String = "")
+/**
+ * Badge look. The string fields drive the demo; real entries set [themeIcon] from a synced theme
+ * name and [picture] from a synced image, both resolved without network access.
+ */
+data class EntryAppearance(
+    val icon: String = "",
+    val color: Long? = null,
+    val image: String = "",
+    val favicon: String = "",
+    val themeIcon: ImageVector? = null,
+    val picture: androidx.compose.ui.graphics.ImageBitmap? = null,
+)
 data class ExtraFieldUi(val id: Int, val values: List<String>)
 data class TextRowUi(val id: Int, val value: String)
 data class EntryPresentation(

@@ -29,11 +29,11 @@ import org.kryptopass.android.R
 private enum class KeyFilter { ALL, PRIVATE, PUBLIC }
 
 @Composable
-fun KeyListScreen(actions: UiActions) {
+fun KeyListScreen(actions: UiActions, allKeys: List<PreviewKey> = previewKeys, openImport: (() -> Unit)? = null) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(KeyFilter.ALL) }
 
-    val keys = previewKeys.filter { key ->
+    val keys = allKeys.filter { key ->
         val matchesFilter = when (filter) {
             KeyFilter.ALL -> true
             KeyFilter.PRIVATE -> key.privateKey
@@ -95,11 +95,11 @@ fun KeyListScreen(actions: UiActions) {
         }
         if (ownKeys.isNotEmpty()) {
             item { SectionTitle(s(R.string.my_keys)) }
-            items(ownKeys, key = { it.id }) { key -> KeyCard(key, actions) }
+            items(ownKeys, key = { it.id }) { key -> KeyCard(key, onOpen = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }, notify = actions.notify) }
         }
         if (contactKeys.isNotEmpty()) {
             item { SectionTitle(s(R.string.contacts)) }
-            items(contactKeys, key = { it.id }) { key -> KeyCard(key, actions) }
+            items(contactKeys, key = { it.id }) { key -> KeyCard(key, onOpen = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }, notify = actions.notify) }
         }
         item { SectionTitle(s(R.string.manage)) }
         item {
@@ -107,7 +107,7 @@ fun KeyListScreen(actions: UiActions) {
                 s(R.string.import_key),
                 Icons.Outlined.FileDownload,
                 "Importa claves desde un archivo o portapapeles",
-            ) { actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.IMPORT.name)) }
+            ) { openImport?.invoke() ?: actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.IMPORT.name)) }
         }
         item {
             ActionRow(
@@ -127,7 +127,7 @@ fun KeyListScreen(actions: UiActions) {
 }
 
 @Composable
-private fun KeyCard(key: PreviewKey, actions: UiActions) {
+internal fun KeyCard(key: PreviewKey, onOpen: () -> Unit, notify: (String) -> Unit) {
     val extended = LocalKryptoColors.current
     val isDark = extended.isDark
     val context = LocalContext.current
@@ -138,7 +138,7 @@ private fun KeyCard(key: PreviewKey, actions: UiActions) {
     val expiry = key.expiry ?: s(R.string.no_expiry)
     val keyId = shortKeyId(key.fingerprint)
 
-    KryptoCard(onClick = { actions.open(UiRoute(Page.KEY_DETAIL, key.id)) }) {
+    KryptoCard(onClick = onOpen) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -185,7 +185,7 @@ private fun KeyCard(key: PreviewKey, actions: UiActions) {
             }
 
             Text(
-                text = "${key.algorithm} · $expiry · ${s(R.string.key_id)} $keyId",
+                text = listOf(key.algorithm, expiry, "${s(R.string.key_id)} $keyId").filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
                 color = extended.textSecondary,
                 maxLines = 1,
@@ -255,7 +255,7 @@ private fun KeyCard(key: PreviewKey, actions: UiActions) {
                 IconButton(
                     onClick = {
                         clipboard?.setPrimaryClip(ClipData.newPlainText(fingerprintLabel, key.fingerprint))
-                        actions.notify(copiedMessage)
+                        notify(copiedMessage)
                     },
                     modifier = Modifier.size(36.dp),
                 ) {
@@ -271,12 +271,12 @@ private fun KeyCard(key: PreviewKey, actions: UiActions) {
     }
 }
 
-private fun shortKeyId(fingerprint: String): String =
+internal fun shortKeyId(fingerprint: String): String =
     fingerprint.filterNot { it.isWhitespace() }.takeLast(8).chunked(4).joinToString(" ")
 
 @Composable
-fun KeyDetailScreen(route: UiRoute, actions: UiActions) {
-    val key = previewKeys.find { it.id == route.reference } ?: previewKeys.first()
+fun KeyDetailScreen(route: UiRoute, actions: UiActions, allKeys: List<PreviewKey> = previewKeys) {
+    val key = allKeys.find { it.id == route.reference } ?: allKeys.first()
     var tab by remember { mutableIntStateOf(0) }
     val tabs = listOf(R.string.summary, R.string.identities, R.string.subkeys, R.string.certifications, R.string.contacts, R.string.recovery)
     PageBody {

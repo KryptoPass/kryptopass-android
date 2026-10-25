@@ -198,7 +198,10 @@ class DebugLanDiscovery(
         val key = serviceKey(serviceInfo)
         val tracked = trackedRequests.remove(key)
         if (tracked != null) resolveQueue.remove(tracked)
-        if (endpoints.remove(key) != null) notifyEndpointsChanged()
+        if (endpoints.remove(key) != null) {
+            Log.i(LOG_TAG, "NSD LOST known=${endpoints.size}")
+            notifyEndpointsChanged()
+        }
         resolveNextOnMain()
     }
 
@@ -276,6 +279,8 @@ class DebugLanDiscovery(
                     if (endpoints.size < MAX_ENDPOINTS || request.key in endpoints) {
                         val previous = endpoints.put(request.key, endpoint)
                         diagnostic(Stage.RESOLVED)
+                        Log.i(LOG_TAG, "NSD endpoint mode=${attributes.mode ?: "pairing"} port=$port" +
+                            " known=${endpoints.size} replaced=${previous != null}")
                         if (previous != endpoint) notifyEndpointsChanged()
                     }
                 } else {

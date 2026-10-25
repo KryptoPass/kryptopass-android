@@ -103,6 +103,7 @@ object DebugPairingBootstrapParser {
     private val outerBase64Pattern = Regex("[A-Za-z0-9_-]+")
     private val jsonFieldNames = setOf("v", "host", "port", "session", "kind", "data")
     private val internetJsonFieldNames = setOf("v", "relay", "room", "session", "kind", "data")
+    private val autoJsonFieldNames = setOf("v", "host", "port", "relay", "room", "session", "kind", "data")
 
     /** The caller should immediately clear the EditText after parsing this token-bearing input. */
     fun parse(
@@ -113,6 +114,7 @@ object DebugPairingBootstrapParser {
         if (input.length !in 1..MAX_BOOTSTRAP_CHARS) return malformed()
         if (input.startsWith("kplan1:")) return parseLan(input, nowUnixMs)
         if (input.startsWith("kpnet1:")) return parseInternet(input, nowUnixMs, allowLocalWsForTests)
+        if (input.startsWith("kpauto1:")) return parseAuto(input, nowUnixMs, allowLocalWsForTests)
         if (input.length > MAX_LEGACY_BOOTSTRAP_CHARS) return malformed()
         val fields = input.split(':')
         if (fields.size != 4) return malformed()
@@ -195,6 +197,99 @@ object DebugPairingBootstrapParser {
             roomToClear?.fill(0)
             jsonBytes.fill(0)
         }
+    }
+
+    /**
+     * Both routes in one code: a LAN carrier whose relay room is the fallback when the LAN
+     * address cannot be reached. Every field is validated as strictly as in its own format.
+     */
+    private fun parseAuto(
+        input: String,
+        nowUnixMs: Long,
+        allowLocalWsForTests: Boolean,
+    ): BootstrapParseResult {
+        val encodedJson = input.substring("kpauto1:".length)
+        if (!outerBase64Pattern.matches(encodedJson)) return malformed()
+        val jsonBytes = try {
+            Base64.decode(encodedJson, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            return malformed()
+        }
+        var sessionToClear: ByteArray? = null
+        var roomToClear: ByteArray? = null
+        try {
+            if (jsonBytes.size > MAX_LAN_JSON_BYTES || Base64.encodeToString(
+                    jsonBytes,
+                    Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+                ) != encodedJson
+            ) return malformed()
+            val json = decodeUtf8Strict(jsonBytes) ?: return malformed()
+            val fields = parseFlatJson(json, autoJsonFieldNames, numberFields = setOf("v", "port")) ?: return malformed()
+            if (fields["v"] != "1") return malformed()
+            val port = parsePort(fields.getValue("port")) ?: return malformed()
+            val host = fields.getValue("host")
+            if (!DebugLanAddress.isAllowed(host)) return malformed()
+            val relay = fields.getValue("relay")
+            if (!isValidRelayOrigin(relay, allowLocalWsForTests)) return malformed()
+            val sessionId = decodeHex(fields.getValue("session"), sessionPattern) ?: return malformed()
+            sessionToClear = sessionId
+            if (sessionId.all { it == 0.toByte() }) return malformed()
+            val roomId = decodeHex(fields.getValue("room"), roomPattern) ?: return malformed()
+            roomToClear = roomId
+            if (roomId.all { it == 0.toByte() }) return malformed()
+            val result = when (fields.getValue("kind")) {
+                "pair" -> parseInvitation(
+                    port = port,
+                    sessionId = sessionId,
+                    encodedInvite = fields.getValue("data"),
+                    nowUnixMs = nowUnixMs,
+                    host = host,
+                    carrier = DebugPairingCarrier.LAN_WEBRTC,
+                    relayOrigin = relay,
+                    roomId = roomId,
+                )
+                "reconnect" -> parseReconnect(
+                    port = port,
+                    sessionId = sessionId,
+                    encodedDeviceId = fields.getValue("data"),
+                    host = host,
+                    carrier = DebugPairingCarrier.LAN_WEBRTC,
+                    relayOrigin = relay,
+                    roomId = roomId,
+                )
+                else -> malformed()
+            }
+            // Both parsers take ownership of the session id, success or not.
+            sessionToClear = null
+            return result
+        } catch (_: Exception) {
+            return malformed()
+        } finally {
+            sessionToClear?.fill(0)
+            roomToClear?.fill(0)
+            jsonBytes.fill(0)
+        }
+    }
+
+    /** Strict flat object of exactly [names]; [numberFields] must be JSON numbers, the rest strings. */
+    private fun parseFlatJson(json: String, names: Set<String>, numberFields: Set<String>): Map<String, String>? = try {
+        val values = HashMap<String, String>(names.size)
+        JsonReader(StringReader(json)).use { reader ->
+            reader.isLenient = false
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val name = reader.nextName()
+                if (name !in names || name in values) return null
+                val expected = if (name in numberFields) JsonToken.NUMBER else JsonToken.STRING
+                if (reader.peek() != expected) return null
+                values[name] = reader.nextString()
+            }
+            reader.endObject()
+            if (reader.peek() != JsonToken.END_DOCUMENT) return null
+        }
+        values.takeIf { it.keys == names }
+    } catch (_: Exception) {
+        null
     }
 
     private fun parseInternetJson(json: String): InternetJsonFields? = try {

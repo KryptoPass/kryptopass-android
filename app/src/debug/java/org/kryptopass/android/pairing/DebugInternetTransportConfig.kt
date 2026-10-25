@@ -58,7 +58,10 @@ internal object DebugInternetTransportConfig {
     }
 
     /** A product bundle, when present, overrides the legacy per-process manual test setting. */
-    fun iceServers(productBundle: DebugInternetIceBundle? = null): List<PeerConnection.IceServer> {
+    fun iceServers(
+        productBundle: DebugInternetIceBundle? = null,
+        forceRelayOnly: Boolean = productBundle?.relayOnly == true,
+    ): List<PeerConnection.IceServer> {
         val configured: List<TurnCredentialSnapshot> = if (productBundle == null) {
             synchronized(lock) { turnCredentials?.let { listOf(it.toSnapshot()) } ?: emptyList() }
         } else {
@@ -66,8 +69,11 @@ internal object DebugInternetTransportConfig {
                 TurnCredentialSnapshot(server.urls, server.username, server.credential)
             }
         }
+        if (forceRelayOnly && configured.isEmpty()) {
+            throw IllegalStateException("TURN credentials required for relay-only mode")
+        }
         return buildList {
-            add(PeerConnection.IceServer.builder(DEFAULT_STUN_URL).createIceServer())
+            if (!forceRelayOnly) add(PeerConnection.IceServer.builder(DEFAULT_STUN_URL).createIceServer())
             configured.forEach { credentials ->
                 credentials.urls.forEach { url ->
                     add(

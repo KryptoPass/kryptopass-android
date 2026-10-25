@@ -90,10 +90,13 @@ class PairingLabAdversarialTest {
     fun localRejectAndLocalCancellationDoNotPersistTrust() {
         run {
             val fixture = PairingFixture()
+            val rejection = CompletableFuture<LocalDecision>()
             try {
                 fixture.start(
-                    approval = LocalApproval { CompletableFuture.completedFuture(LocalDecision.REJECT) },
+                    approval = LocalApproval { rejection },
                 )
+                assertTrue(fixture.responder.remoteConfirmationSent.await(WAIT_SECONDS, TimeUnit.SECONDS))
+                rejection.complete(LocalDecision.REJECT)
                 expectCode(fixture.clientFuture, PairingLabErrorCode.REJECTED)
                 assertTrue(fixture.clientTrust.allPeers().isEmpty())
                 assertTrue(fixture.responder.clientConfirmationSeen.await(WAIT_SECONDS, TimeUnit.SECONDS))

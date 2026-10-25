@@ -22,15 +22,100 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.kryptopass.android.R
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import org.kryptopass.android.vault.LocalVaultController
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
-    val state = remember { PreviewUiState() }
+    val context = LocalContext.current
+    val state = remember { PreviewUiState(includeFixtures = false) }
+    val vaultController = remember { LocalVaultController(context.applicationContext) }
+    val deviceBackend = remember { DeviceBackendBridgeProvider.get(context.applicationContext) }
+    val vaultSync = remember { VaultSyncBridgeProvider.get(context.applicationContext) }
+    val vault by vaultController.state.collectAsState()
+    val syncState by org.kryptopass.android.sync.SyncActivity.state.collectAsState()
+    // Reopen the local ledger after a restart, even when network sync is switched off.
+    LaunchedEffect(vaultSync, vault.ready, vault.key?.fingerprint, vault.busy) {
+        val fingerprint = vault.key?.fingerprint
+        if (vaultSync == null || !vault.ready || vault.busy || fingerprint == null || vaultController.hasSyncedRepository()) return@LaunchedEffect
+        vaultSync.repository(fingerprint) { repository ->
+            if (repository != null && !vaultController.state.value.busy && !vaultController.hasSyncedRepository()) {
+                vaultController.attachSyncedRepository(repository)
+            }
+        }
+    }
+    // Show revisions that arrive from Desktop while the vault is open.
+    LaunchedEffect(vault.unlocked) {
+        while (vault.unlocked) {
+            delay(3_000)
+            vaultController.reloadIfLedgerChanged()
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var syntheticTransfer by remember { mutableStateOf<SyntheticKeyTransferSnapshot?>(null) }
+    var pendingOfferDecisionId by remember { mutableStateOf<String?>(null) }
+    var realEditorRequest by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner, vaultController, deviceBackend) {
+        deviceBackend?.setSyntheticKeyTransferForeground(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                android.util.Log.i("KryptoPassVault", "Vault locked: app left the foreground")
+                vaultController.lock()
+                deviceBackend?.setSyntheticKeyTransferForeground(false)
+            }
+            if (event == Lifecycle.Event.ON_START) {
+                deviceBackend?.setSyntheticKeyTransferForeground(true)
+                if (!vaultController.state.value.ready) vaultController.refresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            deviceBackend?.setSyntheticKeyTransferForeground(false)
+            vaultController.close()
+        }
+    }
+    DisposableEffect(deviceBackend) {
+        val subscription = deviceBackend?.observeSyntheticKeyTransfer { syntheticTransfer = it }
+        onDispose { subscription?.close() }
+    }
     val stack = remember { mutableStateListOf(initialRoute) }
     val route = stack.last()
+    // The key store is reread once per received identity, not on every navigation.
+    var refreshedTransferId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(syntheticTransfer?.transferId, syntheticTransfer?.phase, route.page, route.reference) {
+        val transfer = syntheticTransfer
+        if (transfer == null || transfer.phase != SyntheticKeyTransferPhase.OFFERED) {
+            pendingOfferDecisionId = null
+        }
+        if (transfer?.vaultIdentity == true &&
+            transfer.phase in setOf(SyntheticKeyTransferPhase.COMPLETE, SyntheticKeyTransferPhase.UNCERTAIN) &&
+            refreshedTransferId != transfer.transferId
+        ) {
+            // The receiver wrote the normal key store; reread it so the vault can unlock.
+            refreshedTransferId = transfer.transferId
+            vaultController.refresh()
+        }
+        if (transfer?.phase == SyntheticKeyTransferPhase.IMPORT_READY &&
+            (route.page != Page.SYNTHETIC_KEY_IMPORT || route.reference != transfer.transferId)
+        ) {
+            stack.add(UiRoute(Page.SYNTHETIC_KEY_IMPORT, reference = transfer.transferId, token = state.nextRouteId++))
+        }
+    }
+    LaunchedEffect(vault.unlocked, route.page) {
+        if (vault.unlocked && route.page == Page.LOCKED) {
+            stack.clear()
+            stack.add(UiRoute(Page.VAULT))
+        }
+    }
     val scope = rememberCoroutineScope()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val snackbar = remember { SnackbarHostState() }
@@ -53,6 +138,9 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     }
     val actions = UiActions(
         open = {
+            val requested = if (it.page == Page.KEY_OPERATION && it.context == KeyAction.IMPORT.name) {
+                it.copy(page = Page.KEY_IMPORT)
+            } else it
             if (it.page == Page.FOLDER_EDITOR) {
                 val folder = state.folders.find { folder -> folder.id == it.reference }
                 state.selectedFolder = folder?.parent ?: it.context.takeIf { id -> state.folders.any { folder -> folder.id == id } }.orEmpty()
@@ -60,7 +148,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 state.dirty = false
             }
             val token = state.nextRouteId++
-            val target = if (it.page == Page.ENTRY_EDITOR) it.copy(editorKey = "editor-$token", token = token) else it.copy(token = token)
+            val target = if (requested.page == Page.ENTRY_EDITOR) requested.copy(editorKey = "editor-$token", token = token) else requested.copy(token = token)
             stack.add(target)
         },
         back = ::goBack,
@@ -103,11 +191,14 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 state.folders.find { it.id == route.reference }?.name ?: s(R.string.folder)
             } else "Bóveda"
             Page.KEY_LIST -> "Claves OpenPGP"
-            Page.KEY_DETAIL -> previewKeys.find { it.id == route.reference }?.name ?: "Detalle de clave"
+            Page.KEY_DETAIL -> "Identidad OpenPGP"
             Page.KEY_OPERATION -> {
                 val act = KeyAction.entries.firstOrNull { it.name == route.context }
                 if (act != null) s(act.title) else "Gestionar clave"
             }
+            Page.KEY_IMPORT -> "Importar clave desde archivo"
+            Page.SYNC_PROGRESS -> "Progreso de Sync"
+            Page.SYNTHETIC_KEY_IMPORT -> if (syntheticTransfer?.vaultIdentity == true) "Recibir tu clave" else "Importar clave sintética"
             Page.CONTACTS -> "Contactos OpenPGP"
             Page.CONTACT_EDITOR -> if (route.reference == "new") "Nuevo contacto" else "Editar contacto"
             Page.CONTACT_LINK -> "Vincular contacto"
@@ -178,17 +269,14 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         }
                     },
                     actions = {
-                        if (route.page == Page.KEY_LIST) {
-                            HintIconButton(
-                                label = s(R.string.create_key),
-                                icon = Icons.Outlined.Add,
-                            ) {
-                                actions.open(UiRoute(Page.KEY_OPERATION, context = KeyAction.CREATE.name))
+                        if (isRoot) {
+                            IconButton(onClick = { actions.open(UiRoute(Page.SYNC_PROGRESS)) }, modifier = Modifier.size(48.dp)) {
+                                SyncStatusIcon(syncState, vault.busy)
                             }
                         }
                         if (isRoot) {
-                            IconButton(onClick = { actions.open(UiRoute(Page.LOCKED)) }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Outlined.Lock, contentDescription = s(R.string.lock_preview))
+                            IconButton(onClick = { android.util.Log.i("KryptoPassVault", "Vault locked: lock button"); vaultController.lock(); actions.open(UiRoute(Page.LOCKED)) }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Outlined.Lock, contentDescription = "Bloquear bóveda")
                             }
                         }
                     }
@@ -258,8 +346,8 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 }
             },
             floatingActionButton = {
-                if (route.page == Page.VAULT) {
-                    KryptoFab(onClick = { showTypeChooser = true })
+                if (route.page == Page.VAULT && vault.unlocked && !vault.busy) {
+                    KryptoFab(onClick = { realEditorRequest++ })
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -267,23 +355,59 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Box(Modifier.padding(padding)) {
                 key(route) {
                     when (route.page) {
-                        Page.VAULT -> VaultScreen(state, actions, route)
-                        Page.TYPE_PICKER -> TypePickerScreen(route, actions)
-                        Page.ENTRY_DETAIL, Page.VERSION_DETAIL -> EntryDetailScreen(route, state, actions)
-                        Page.ENTRY_EDITOR -> EntryEditorScreen(route, state, actions)
+                        Page.VAULT, Page.LOCKED -> LocalVaultScreen(vaultController, editorRequest = realEditorRequest,
+                            openDetail = { actions.open(UiRoute(Page.ENTRY_DETAIL, it)) },
+                            openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
+                            openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
+                            openDevices = { actions.open(UiRoute(Page.DEVICES)) })
+                        Page.TYPE_PICKER, Page.ENTRY_DETAIL, Page.VERSION_DETAIL, Page.ENTRY_EDITOR -> LocalVaultScreen(vaultController,
+                            detailEntryId = route.reference.takeIf { route.page == Page.ENTRY_DETAIL },
+                            openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
+                            openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
+                            openDevices = { actions.open(UiRoute(Page.DEVICES)) })
                         Page.FOLDERS, Page.FOLDER_EDITOR, Page.MOVE_ENTRY, Page.MOVE_FOLDER, Page.APPEARANCE, Page.RECIPIENTS -> OrganizationScreen(route, state, actions)
                         Page.HISTORY, Page.ACTIVITY, Page.QR -> EntryExtrasScreen(route, actions)
-                        Page.KEY_LIST -> KeyListScreen(actions)
-                        Page.KEY_DETAIL -> KeyDetailScreen(route, actions)
-                        Page.KEY_OPERATION -> KeyOperationScreen(route, actions)
+                        Page.KEY_LIST, Page.KEY_DETAIL, Page.KEY_OPERATION -> {
+                            val realKey = vault.key
+                            if (realKey == null) LocalVaultScreen(vaultController, keyOnly = true, notify = actions.notify,
+                                openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
+                                openDevices = { actions.open(UiRoute(Page.DEVICES)) })
+                            else {
+                                val info = rememberStoredKeyInfo(vaultController, realKey.fingerprint)
+                                val primaryKey = info?.subkeys?.firstOrNull { it.primary }
+                                val realKeys = listOf(
+                                    realKey.asKeyCard().copy(
+                                        algorithm = primaryKey?.algorithm.orEmpty(),
+                                        expiry = when {
+                                            info == null -> ""
+                                            info.expiresAt == null -> null
+                                            else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(info.expiresAt)
+                                        },
+                                    ),
+                                )
+                                when (route.page) {
+                                    Page.KEY_LIST -> KeyListScreen(actions, realKeys, openImport = { actions.open(UiRoute(Page.KEY_IMPORT)) })
+                                    Page.KEY_DETAIL -> RealKeyDetailScreen(vaultController, actions.notify)
+                                    else -> KeyOperationScreen(route, actions)
+                                }
+                            }
+                        }
+                        Page.KEY_IMPORT -> LocalVaultScreen(vaultController, keyOnly = true, manualImport = true)
+                        Page.SYNC_PROGRESS -> SyncProgressScreen()
+                        Page.SYNTHETIC_KEY_IMPORT -> SyntheticKeyImportScreen(
+                            transferId = route.reference,
+                            snapshot = syntheticTransfer,
+                            backend = deviceBackend,
+                            onDone = ::leaveRoute,
+                        )
                         Page.CONTACTS, Page.CONTACT_EDITOR, Page.CONTACT_LINK -> ContactsScreen(route, state, actions)
                         Page.TOOLS -> ToolsScreen(actions)
                         Page.IMPORT, Page.IMPORT_REVIEW, Page.BACKUP, Page.RESTORE, Page.RESTORE_REVIEW -> TransferScreen(route, state, actions)
                         Page.BROWSER, Page.BROWSER_PAIRING, Page.BROWSER_ACCESS -> BrowserScreen(route, state, actions)
                         Page.FILE_PICKER -> FilePickerScreen(route, state, actions)
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)
-                        Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.LOCKED, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
-                        Page.DEVICES -> DevicesScreen(route, state, actions)
+                        Page.ONLINE, Page.SETTINGS, Page.SHORTCUTS, Page.ABOUT, Page.ERROR, Page.EMPTY -> PreferencesScreen(route, state, actions)
+                        Page.DEVICES -> DevicesScreen(route, state, actions, vaultController)
                     }
                 }
             }
@@ -295,6 +419,63 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     showTypeChooser = false
                     actions.open(UiRoute(Page.ENTRY_EDITOR, "new", kind.name))
                 }
+            )
+        }
+        val offeredTransfer = syntheticTransfer?.takeIf {
+            it.phase == SyntheticKeyTransferPhase.OFFERED && pendingOfferDecisionId != it.transferId
+        }
+        if (offeredTransfer != null) {
+            AlertDialog(
+                onDismissRequest = {
+                    if (deviceBackend?.decideSyntheticKeyTransfer(offeredTransfer.transferId, false) == true) {
+                        pendingOfferDecisionId = offeredTransfer.transferId
+                    }
+                },
+                title = { Text(if (offeredTransfer.vaultIdentity) "Desktop quiere enviarte tu clave" else "Solicitud de clave de prueba") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (offeredTransfer.vaultIdentity) {
+                            Text("${offeredTransfer.senderLabel} ofrece la clave OpenPGP que abre tu bóveda. Acepta solo si iniciaste el envío en Desktop.")
+                            Text("Fingerprint: ${offeredTransfer.fingerprint}")
+                            Text("Debe ser exactamente el mismo que muestra Desktop.", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text("${offeredTransfer.senderLabel} ofrece una clave OpenPGP sintética para guardarla en el almacén aislado de pruebas.")
+                            Text("Fingerprint: ${offeredTransfer.fingerprint}")
+                            Text("Tamaño: ${offeredTransfer.totalSize} bytes")
+                            Text("Es material secreto de laboratorio. Nunca lo uses con secretos reales.", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (deviceBackend?.decideSyntheticKeyTransfer(offeredTransfer.transferId, true) == true) {
+                            pendingOfferDecisionId = offeredTransfer.transferId
+                            if (stack.lastOrNull()?.let {
+                                    it.page == Page.SYNTHETIC_KEY_IMPORT && it.reference == offeredTransfer.transferId
+                                } != true
+                            ) {
+                                stack.add(UiRoute(
+                                    Page.SYNTHETIC_KEY_IMPORT,
+                                    reference = offeredTransfer.transferId,
+                                    token = state.nextRouteId++,
+                                ))
+                            }
+                            scope.launch {
+                                snackbar.showSnackbar(
+                                    if (offeredTransfer.vaultIdentity) "Oferta aceptada; esperando tu clave."
+                                    else "Oferta aceptada; esperando la clave sintética.",
+                                )
+                            }
+                        }
+                    }) { Text("Aceptar oferta") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        if (deviceBackend?.decideSyntheticKeyTransfer(offeredTransfer.transferId, false) == true) {
+                            pendingOfferDecisionId = offeredTransfer.transferId
+                        }
+                    }) { Text("Rechazar") }
+                },
             )
         }
         if (discard) ConfirmDialog(s(R.string.discard_title), s(R.string.discard_message), s(R.string.discard),

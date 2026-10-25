@@ -29,6 +29,12 @@ import org.kryptopass.protocol.v1.SyncConflict
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyntheticKeyOffer
+import org.kryptopass.protocol.v1.SyntheticKeyDecision
+import org.kryptopass.protocol.v1.SyntheticKeyChunk
+import org.kryptopass.protocol.v1.SyntheticKeyComplete
+import org.kryptopass.protocol.v1.SyntheticKeyReceipt
+import org.kryptopass.protocol.v1.SyntheticKeyAbort
 import org.kryptopass.protocol.v1.SessionClose
 import org.kryptopass.protocol.v1.SessionHello
 import org.kryptopass.protocol.v1.SessionPing
@@ -239,7 +245,8 @@ class SessionCodec(sessionId: ByteArray) {
             else -> null
         }
         val isChunk = type == MessageType.MESSAGE_TYPE_SYNC_CHUNK ||
-            type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK
+            type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK ||
+            type == MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK
         val reader = ProtoReader(Buffer().write(payload))
         val token = try {
             reader.beginMessage()
@@ -247,6 +254,7 @@ class SessionCodec(sessionId: ByteArray) {
             fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
         }
         var repeatedCount = 0
+        val capabilitiesSeen = BooleanArray(3)
         try {
             while (true) {
                 val tag = reader.nextTag()
@@ -257,6 +265,7 @@ class SessionCodec(sessionId: ByteArray) {
                         1 -> SESSION_HELLO_VERSION_FIELD
                         2 -> SESSION_HELLO_DEVICE_ID_FIELD
                         3 -> SESSION_HELLO_RECONNECT_PORT_FIELD
+                        in 4..6 -> SESSION_CAPABILITY_FIELD
                         else -> null
                     }
                     MessageType.MESSAGE_TYPE_SESSION_PING,
@@ -286,6 +295,15 @@ class SessionCodec(sessionId: ByteArray) {
                                 fail(ProtocolErrorCode.INVALID_FIELD, "reconnect_port")
                             }
                         }
+                        SESSION_CAPABILITY_FIELD -> {
+                            if (encoding != FieldEncoding.VARINT || capabilitiesSeen[tag - 4]) {
+                                fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
+                            }
+                            capabilitiesSeen[tag - 4] = true
+                            if (reader.readVarint64() !in 0L..0xffff_ffffL) {
+                                fail(ProtocolErrorCode.INVALID_FIELD, "session_capability")
+                            }
+                        }
                         SESSION_NONCE_FIELD -> {
                             if (encoding != FieldEncoding.VARINT) fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
                             if (reader.readVarint64() == 0L) fail(ProtocolErrorCode.INVALID_FIELD, "nonce")
@@ -301,7 +319,8 @@ class SessionCodec(sessionId: ByteArray) {
                     continue
                 }
                 if (type == MessageType.MESSAGE_TYPE_PAIRING_ABORT && tag == 1 ||
-                    type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT && tag == 2
+                    (type == MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT ||
+                        type == MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT) && tag == 2
                 ) {
                     validateEnumField(reader, encoding, AbortCode::class.java) { raw ->
                         AbortCode.fromValue(raw)?.takeIf { it != AbortCode.ABORT_CODE_UNSPECIFIED } != null
@@ -369,6 +388,12 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> KeyTransferChunk.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> KeyTransferComplete.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> KeyTransferAbort.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_OFFER -> SyntheticKeyOffer.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_DECISION -> SyntheticKeyDecision.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK -> SyntheticKeyChunk.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_COMPLETE -> SyntheticKeyComplete.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_RECEIPT -> SyntheticKeyReceipt.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT -> SyntheticKeyAbort.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SESSION_HELLO -> SessionHello.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SESSION_PING -> SessionPing.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SESSION_PONG -> SessionPong.ADAPTER.decode(payload)
@@ -401,6 +426,12 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> payload is KeyTransferChunk
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> payload is KeyTransferComplete
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> payload is KeyTransferAbort
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_OFFER -> payload is SyntheticKeyOffer
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_DECISION -> payload is SyntheticKeyDecision
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK -> payload is SyntheticKeyChunk
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_COMPLETE -> payload is SyntheticKeyComplete
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_RECEIPT -> payload is SyntheticKeyReceipt
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT -> payload is SyntheticKeyAbort
             MessageType.MESSAGE_TYPE_SESSION_HELLO -> payload is SessionHello
             MessageType.MESSAGE_TYPE_SESSION_PING -> payload is SessionPing
             MessageType.MESSAGE_TYPE_SESSION_PONG -> payload is SessionPong
@@ -443,6 +474,9 @@ class SessionCodec(sessionId: ByteArray) {
                 val value = payload as SyncHello
                 requireId(value.vault_id, ID_SIZE, "vault_id")
                 requireId(value.device_id, 32, "device_id")
+                if (value.openpgp_fingerprint.size !in listOf(0, 20, 32)) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "openpgp_fingerprint")
+                }
                 if (unsignedGreaterThan(value.known_revision_count, MAX_REVISION_COUNT)) {
                     fail(ProtocolErrorCode.INVALID_FIELD, "known_revision_count")
                 }
@@ -536,6 +570,38 @@ class SessionCodec(sessionId: ByteArray) {
                 requireId(value.transfer_id, ID_SIZE, "transfer_id")
                 if (value.code == AbortCode.ABORT_CODE_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "code")
             }
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_OFFER -> {
+                val value = payload as SyntheticKeyOffer
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                requireLength(value.openpgp_fingerprint, 20, "openpgp_fingerprint")
+                requireLength(value.sha256_digest, 32, "sha256_digest")
+                if (value.total_size !in 1L..SYNTHETIC_MAX_SIZE) fail(ProtocolErrorCode.INVALID_FIELD, "total_size")
+                if (value.encrypted_challenge.size !in 1..16 * 1024) fail(ProtocolErrorCode.INVALID_FIELD, "encrypted_challenge")
+            }
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_DECISION ->
+                requireId((payload as SyntheticKeyDecision).transfer_id, ID_SIZE, "transfer_id")
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK -> {
+                val value = payload as SyntheticKeyChunk
+                validateChunk(value.transfer_id, value.chunk_index, value.chunk_count, value.total_size,
+                    value.sha256_digest, value.data_)
+                if (value.total_size > SYNTHETIC_MAX_SIZE || value.data_.size > SYNTHETIC_CHUNK_SIZE ||
+                    value.total_size > value.chunk_count.toLong() * SYNTHETIC_CHUNK_SIZE) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "total_size")
+                }
+            }
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_COMPLETE ->
+                requireId((payload as SyntheticKeyComplete).transfer_id, ID_SIZE, "transfer_id")
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_RECEIPT -> {
+                val value = payload as SyntheticKeyReceipt
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                requireLength(value.openpgp_fingerprint, 20, "openpgp_fingerprint")
+                requireLength(value.challenge_sha256, 32, "challenge_sha256")
+            }
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT -> {
+                val value = payload as SyntheticKeyAbort
+                requireId(value.transfer_id, ID_SIZE, "transfer_id")
+                if (value.code == AbortCode.ABORT_CODE_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "code")
+            }
             MessageType.MESSAGE_TYPE_SESSION_HELLO -> {
                 val value = payload as SessionHello
                 if (value.session_version != SESSION_VERSION) fail(ProtocolErrorCode.INVALID_FIELD, "session_version")
@@ -621,12 +687,16 @@ class SessionCodec(sessionId: ByteArray) {
         private const val MAX_RECONNECT_PORT = 65_535
         private const val SESSION_CLOSE_REASON_USER = 1L
         private const val SESSION_CLOSE_REASON_PROTOCOL_ERROR = 5L
+        // Internal validation selectors, not protobuf tags: every value must be distinct.
         private const val SESSION_HELLO_VERSION_FIELD = 1
         private const val SESSION_HELLO_DEVICE_ID_FIELD = 2
         private const val SESSION_HELLO_RECONNECT_PORT_FIELD = 3
-        private const val SESSION_NONCE_FIELD = 3
-        private const val SESSION_CLOSE_REASON_FIELD = 4
+        private const val SESSION_NONCE_FIELD = 4
+        private const val SESSION_CLOSE_REASON_FIELD = 5
+        private const val SESSION_CAPABILITY_FIELD = 6
         private const val ENVELOPE_MESSAGE_TYPE_TAG = 4
+        private const val SYNTHETIC_MAX_SIZE = 1024L * 1024
+        private const val SYNTHETIC_CHUNK_SIZE = 32 * 1024
         private const val CHUNK_DATA_TAG = 6
         private const val MAX_REVISION_COUNT = 1_000_000L
 
@@ -635,6 +705,7 @@ class SessionCodec(sessionId: ByteArray) {
         fun channelForType(type: MessageType): Channel = when (type) {
             MessageType.MESSAGE_TYPE_SYNC_CHUNK,
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK,
+            MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK,
             -> Channel.DATA
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> throw ProtocolException(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
             else -> Channel.CONTROL

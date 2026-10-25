@@ -1,9 +1,32 @@
 # Progreso del backend de seguridad Android
 
-Actualizado: 2026-10-19. Implementación por agentes `gpt-6-luna`, esfuerzo `max`;
-coordinación por el agente principal. El usuario reactivó las pruebas funcionales
-de conexión y limpieza; la revisión de seguridad independiente continúa pausada.
-Los resultados anteriores conservan su alcance.
+Actualizado: 2026-10-24. El usuario reactivó tests y seguridad independiente con
+`gpt-6-luna`, esfuerzo `max`; coordinación e implementación por el agente
+principal. Los registros anteriores conservan su fecha y alcance.
+
+## Revisión y regresiones del 2026-10-24
+
+La revisión detectó que olvidar un peer conservaba su autorización durable de
+Sync sintético. Se revocan sus markers antes de quitar trust; reset limpia los
+del perfil e invalida el binding cacheado, conservando el ledger. El cierre
+impide enables tardíos y espera el drenaje antes de liberar el store. La pantalla
+de laboratorio comparte el owner del proceso; no mantiene otro controller.
+Los perfiles instrumentados tienen namespaces de markers separados.
+
+Verificación: 37 tests JVM de `:app:testDebugUnitTest`, lint debug y ambos APKs
+compilaron. En `emulator-5554` pasaron 27 tests de almacenamiento local,
+adaptador de bóveda, sesión Sync, opt-ins sintéticos, reconexión sin confianza y
+arranque de la actividad. `SyntheticSyncOptInTest` recorre el `forgetDevice`
+real, conserva datos al reactivar, rechaza enables tras cierre y comprueba que
+un perfil no limpie los markers de otro. La fixture generada ya existente se
+validó con el lector del generador; se excluyó su tarea de preparación de esta
+build porque otra preparación había cambiado los assets durante el trabajo.
+No se sustituyeron fixtures ni se instaló en el teléfono físico.
+
+Seguridad revisó los bloques modificados sin encontrar repoblación de markers
+ni borrado del ledger en esas rutas. No certifica WebRTC, la transferencia
+completa entre plataformas ni la política biométrica de producción. Si el
+drenaje falla, el owner queda cerrado hasta reiniciar el proceso.
 
 El usuario autorizó adelantar Android y pidió lógica **100% Kotlin, sin Rust**.
 El 2026-10-18 permitió el SDK WebRTC nativo C++/JNI como dependencia.
@@ -27,8 +50,9 @@ esta petición. El protocolo y sus vectores siguen siendo el contrato común.
 | Primitivas de dispositivos / sesión activa | Integradas en UI Android y Desktop | `device-core`, snapshots, actor de sesión y acciones de conexión/limpieza; prueba sostenida pendiente |
 | Recuperación tras Wi-Fi / reinicio / nueva IP | Implementada; pruebas automáticas satisfactorias, LAN real pendiente | Routing público persistente, NSD de recuperación y nuevo Noise contra claves autorizadas; ver connection-recovery-v1.md |
 | Internet / fase 6 adelantada por el usuario | WAN directa y TURN verificados con Samsung | WSS, broker firmado, relay/relay forzado, datos móviles y vuelta a Wi-Fi; quedan sesiones largas y selección automática |
-| Sincronización y bóveda real | Pendiente | No se transfieren credenciales en este laboratorio |
-| OpenPGP y transferencia privada | Pendiente | Operaciones independientes con autorización y revisión de seguridad |
+| Bóveda local Android real | Base implementada, pruebas funcionales satisfactorias | PGPainless, accesos/notas cifrados, Keystore/biometría por validar manualmente; ver openpgp-local-vault-v1.md |
+| Sincronización de credenciales | Pendiente | Sin ledger firmado ni intercambio de objetos todavía |
+| OpenPGP y transferencia privada | Cifrado local interoperable; envío por red pendiente | Seis tests GnuPG/PGPainless y prueba ART; autorización por operación y revisión independiente antes de producción |
 
 ## Integración posterior: Desktop ↔ emulador
 
@@ -897,3 +921,586 @@ La sincronización real de bóveda/OpenPGP aún no está implementada. WorkManag
 se evaluará después del motor idempotente de revisiones cifradas; no se agregó
 worker ni servicio Android en este hito. El diseño futuro está en
 `docs/background-sync-evaluation.md` del repositorio Android.
+
+
+## Bóveda local Android y PGPainless — 2026-10-21
+
+Petición posterior: conectar la bóveda real Android con OpenPGP y preparar el
+recorrido que reutilizará la sincronización. Implementación Kotlin/JVM con
+PGPainless 2.0.4 y Bouncy Castle 1.86, almacén Keystore/biometría existente,
+SQLite de ciphertext y primeras operaciones reales de accesos/notas.
+Las pantallas de Bóveda/Claves dejan de presentar fixtures como datos guardados.
+No se incorpora transferencia privada por red ni se sustituye GnuPG Desktop.
+
+La interoperabilidad criptográfica con GnuPG 2.4.9 pasó seis tests JVM,
+incluyendo RSA y Ed25519/cv25519 en ambos sentidos. La primera ejecución
+instrumentada Samsung detectó fallos SQLite y un error de normalización
+de excepciones de parsing; la puerta del almacenamiento aún no está cerrada.
+Se registrarán abajo las correcciones y la ejecución final.
+El ledger firmado de revisiones, conflictos y sincronización sigue pendiente;
+compilar mensajes Sync no equivale a implementar ese motor.
+
+Cierre posterior de esta base local: 62 tests JVM satisfactorios y diez
+pruebas instrumentadas satisfactorias en Samsung, incluido cifrado y descifrado
+PGPainless real sobre ART, SQLite/CAS y reapertura. Se corrigieron
+android_metadata, los permisos 0660 que impone SQLiteOpenHelper y las
+excepciones de parsing. El trust store normal conserva su hash.
+Las pruebas del almacén usan proveedor AEAD aislado y no validan biometría
+o hardware Keystore de producción.
+
+Ajuste del usuario: recibir la clave desde Desktop con autorización es el
+flujo principal; importar desde archivo queda en una pantalla Android dedicada.
+Contrato del siguiente hito: [provisionamiento](key-provisioning-flow.md).
+Aún no hay envío de claves por red. Tras reconectar USB, la APK final con
+pantalla dedicada se instaló conservando datos; las diez pruebas instrumentadas
+volvieron a pasar (2,554 s) y el trust store normal conservó su hash.
+`am start -W` abrió `KEY_IMPORT` en frío (697 ms), con título y selector de
+archivo visibles. `just verify-local-vault` finalizó correctamente tras el
+ajuste (1 min 27 s): 62 tests JVM, lint/build debug y compilación Kotlin release.
+No se automatizaron importaciones reales ni biometría. El ledger firmado y el
+intercambio Sync siguen pendientes.
+
+## Prioridad del transporte — 2026-10-21
+
+El usuario pidió analizar ICE/mDNS/VPN antes de continuar el provisionamiento
+sintético. Esa implementación está parcial y sus agentes detenidos; no se ha
+habilitado ni instalado envío de claves. El log acredita una espera de gathering
+de unos 11 s y una caída `PingTimeout` posterior a autenticar. LAN pura ya usa
+cero servidores STUN/TURN; no se aceptan como hechos todas las conclusiones de
+los análisis externos. Se recomienda cerrar fiabilidad/latencia y retomar después
+la transferencia sintética. [Evidencia y orden recomendado](transport-priority-review-2026-10-21.md).
+No se cambió el transporte durante esta revisión; seguridad independiente pausada.
+
+Correlación posterior con log completo y ADB: los dos primeros Answer llegaron
+4,075 s y 2,857 s después del timeout Android. El PingTimeout siguió a la muerte
+del proceso Android por `remove task`, y luego hay al menos 6 min 53 s conectados.
+La prioridad comprobada es la demora de negociación y sus plazos; esta caída no
+demuestra un fallo espontáneo de VPN/Noise. Ver el agregado del mismo análisis.
+
+El usuario aclaró que usar VPN expresa una preferencia de privacidad. La revisión
+local detecta que Internet agrega otras interfaces a ICE y puede anunciar IP
+física en SDP aunque la ruta final use VPN. No se ha medido un bypass de tráfico;
+el transporte actual no debe presentarse como protección contra fugas de IP.
+Se prioriza [política de privacidad de red](network-privacy-policy-v1.md), aún
+propuesta, antes de optimizar Trickle ICE o reanudar provisionamiento.
+
+
+## Recuperación y política de rutas — 2026-10-21
+
+Se revisó el árbol después de los ajustes externos de compilación. Los fallos
+funcionales abordados son la preferencia pegada a una ruta WAN guardada, el
+intento que seguía esperando tras cambiar de red y la invalidación por datos
+transitorios del Wi-Fi. La recuperación debe elegir una LAN disponible y
+permitida, mantener la ruta WAN autenticada como respaldo y crear Noise nuevo.
+Un cambio real de red/política invalida operaciones previas; variar RSSI/ancho de
+banda no cambia por sí solo la generación. La carga local de identidad y las
+operaciones de mantenimiento no se cancelan por notificaciones de red.
+
+Desktop ya restringe ICE de Internet a la dirección seleccionada por el sistema;
+Android captura el Network y enlaza DNS/señalización/broker, con restricción del
+tipo de adaptador nativo. Los controles de privacidad son persistentes y se
+validan en backend. Solo TURN bloquea LAN y restringe únicamente nuestro extremo
+ICE; no exige candidatos relay al remoto. Los avisos de paquetes conocidos se
+resumen en Desktop sin sus direcciones, preservando fallos de autenticación.
+
+Límites: Exigir VPN no está disponible sin cobertura verificable y permanece
+bloqueado; Android también bloquea Internet con VPN efectiva no verificable.
+NSD con excepción LAN no prueba confinamiento a una interfaz. No se implementó
+Trickle ICE ni se certificó ausencia de fugas. No se habilitó sincronización ni
+transferencia OpenPGP. Ver `network-privacy-policy-v1.md` para el contrato y sus
+límites. La revisión de seguridad independiente sigue pendiente.
+
+Verificación reproducible: Desktop `just verify`, `just smoke`; Android
+`just verify-network-privacy` y `just test-network-privacy <serial>`. Este último
+instala sin limpiar datos y usa contextos/perfiles de prueba aislados. Los
+resultados de la ejecución se registran debajo una vez terminada la puerta.
+
+
+### Evidencia Android de esta ejecución
+
+`just verify-network-privacy` terminó correctamente: 33 tests JVM de app,
+22 de core-protocol y 15 de pairing-lab, lint y builds debug/instrumentación,
+además de compilación Kotlin release. `just test-network-privacy R5CW11Z9WVM`
+instaló ambas APK sin limpiar datos y terminó con **19 tests, cero fallos** en el
+Samsung. Los tests de política usan preferencias con un namespace UUID y rutas
+sintéticas; no cambian VPN, Wi-Fi, confianza ni la bóveda del perfil normal.
+El test que construye IpPrefix se limita a API33+, los demás conservan API28.
+El hash del archivo normal de confianza se mantuvo idéntico tras las pruebas.
+
+La recuperación real encontró una marca persistente de desconexión manual y la
+respetó. Se pulsó Reconectar desde la UI para iniciar el ensayo autorizado.
+El primer intento esperó RESUME_READY mientras Desktop no se ejecutaba. Tras
+abrir Desktop, Android completó la reconexión con la confianza existente:
+20:19:45 hora local (2026-10-22 00:19:45 UTC), ruta Internet con candidato local
+relay, seguida de latidos continuos por más de 45 segundos. No hubo QR ni SAS.
+Este ensayo no demuestra todavía el cambio real VPN→LAN: no se modificó la VPN
+del sistema. La comprobación final después de recompilar Desktop sigue abajo.
+
+
+### Puertas finales y reinicio Android
+
+Desktop: **`just verify smoke` terminó con exit 0** antes del último ajuste de preservación de política LAN.
+Formato Rust/C++/QML, check, Clippy con `-D warnings`, lint QML, tests nativos,
+259 pruebas QML, 347 tests Rust (cero fallos, un smoke TURN opt-in ignorado),
+13 pruebas de empaquetado, metadatos, traducciones y licencias pasaron.
+El arranque offscreen del ejecutable final fue limpio. Se actualizó el catálogo
+por las nuevas cadenas y se anotó la licencia de los fixtures sintéticos.
+
+Android: el gate final combinado de verificación e instalación volvió a
+terminar con exit0 y **19/19 tests instrumentados**. Después se cerró el proceso
+Android y se abrió de nuevo sin tocar la vinculación: retomó automáticamente
+la sesión por Internet en ~14.5s (intento ~13.9s), sin QR/SAS ni regenerar claves.
+La negociación ICE consumió ~10.8s de ese intento; Trickle ICE y esa latencia
+siguen pendientes de optimización. Se mantuvo conectado hasta el reinicio
+controlado de Desktop del siguiente ensayo.
+
+Corrección final Desktop: crear una invitación WAN o cambiar privacidad ya no
+fija como LAN la dirección temporal del sistema. Una dirección LAN configurada
+que deja de estar asignada da paso únicamente a la fuente actual elegida por el
+SO, nunca a la primera interfaz disponible. Abrir una operación con un archivo
+de política corrupto bloquea, sin sobrescribirlo con una política de UI obsoleta.
+
+
+### Recuperación real con Desktop definitivo y corte Wi-Fi
+
+El Desktop recompilado se reinició a 2026-10-22 00:24:36 UTC. Android detectó
+la pérdida a 00:24:43 y volvió a RECONNECTED a 00:24:50.896: ~15s desde el
+cierre, con intento de transporte/Noise de ~5.4s. Desktop confirmó Hello
+mutuamente autenticado y `connected_devices=1`, ruta TURN e IPv4.
+
+Se cortó únicamente la Wi-Fi del Samsung durante ocho segundos y se restauró
+su estado anterior. No se modificaron la VPN ni el firewall del PC, el modo
+avión ni los datos móviles del teléfono. Restauración solicitada 00:26:11.543,
+red disponible 00:26:15.491, RECONNECTED 00:26:23.681: ~12.1s desde activar
+Wi-Fi y ~8.2s desde disponibilidad de red. El primer intento corto se canceló
+al cambiar de nuevo la generación durante la configuración de IP/DNS; el
+siguiente usó una captura nueva y se autenticó correctamente. Ambas apps
+permanecieron conectadas más de 50s, con latidos y UI Android «Conectado».
+Los hashes de los archivos normales de confianza de ambas apps permanecieron
+idénticos. No hubo QR, SAS, borrado de perfiles ni transferencia OpenPGP.
+
+Queda pendiente comprobar físicamente VPN apagada→LAN en esta instalación:
+la VPN del sistema se ha dejado intacta. Las pruebas sintéticas sí cubren el
+cambio de generación, elección de IP nueva y rechazo de IP ausente/no asignada.
+La restricción VPN verificable, la captura de tráfico para fugas y la revisión
+independiente siguen pendientes; no se presenta como garantía de producción.
+
+## Contrato de sincronización preparado — 2026-10-22
+
+Se retoma el plan original con el ledger Rust aislado de fase 4. Android recibe
+los mismos mensajes `SyncRevision`/`SyncRevisionBatch`, el hash del esquema,
+el contrato [sync-model.md](sync-model.md) y dos vectores sintéticos de firma
+y orden de padres en `fixtures/sync/`. `just check-protocol` pasa: generación
+Kotlin y **22 tests, cero fallos** con el esquema final compartido.
+
+Esto no implementa todavía el ledger Kotlin ni activa mensajes Sync en las
+sesiones de la app. Tampoco migra SQLite, añade WorkManager ni transfiere claves.
+El siguiente recorrido está en [sync-kotlin-next-step.md](sync-kotlin-next-step.md).
+La revisión independiente continúa pausada.
+
+
+## Fase 4 — ledger Kotlin y SQLite comprobados — 2026-10-22
+
+`sync-core` ya reproduce el modelo firmado de Rust y sus vectores canónicos.
+Incluye conflictos/tombstones, CAS, lotes atómicos, reconciliación idempotente,
+store en memoria y adaptador SQLite Android en una carpeta privada separada.
+Reutiliza identidades/trust mediante puertos y adaptadores debug sin exportar
+claves. No migra la bóveda actual ni activa handlers de Sync en la sesión.
+
+Puertas finales: `just verify-sync` **BUILD SUCCESSFUL**, con **101 tests JVM
+aprobados**, lint, APK debug/test y compilación Kotlin release. El núcleo aporta
+21 tests activos; `just verify-sync-interop` ejecutó aparte **3/3 tests reales
+Rust ↔ Kotlin**, sin omitir. `just test-sync-storage emulator-5580` pasó **7/7
+instrumentados**, incluidos 2 MiB/CursorWindow, reopen, rollback y CAS concurrente.
+El emulador fue temporal/read-only y se cerró; no se instaló en el Samsung.
+
+Faltan negociación de vault/autores, dispatcher Noise y adaptación de las
+bóvedas reales. No hay sincronización de credenciales de usuario, Worker ni
+transferencia de claves privadas. Revisión independiente aún pausada.
+[API](sync-kotlin-api-v1.md), [evidencia y límites](sync-kotlin-evidence-2026-10-22.md),
+[siguiente integración](sync-kotlin-next-step.md).
+
+## Suite completa en emulador y regresión de latidos — 2026-10-22
+
+`just test-emulator emulator-5580` pasó **57/57 instrumentados** en API36/x86_64,
+incluyendo el nuevo recorrido Noise/SAS, aprobaciones independientes, trust
+SQLite reabierto, reconexión sin SAS y ping/pong/cierre cifrados. Otro recorrido
+nuevo usa dos ledgers SQLite Android y ciphertext PGPainless sintético para
+probar conflictos offline, resolución, tombstones, replay, reintento y reapertura.
+La instancia fue temporal/read-only; no se instaló en el Samsung. La app abrió
+tras force-stop y el buffer de crashes quedó vacío.
+
+Se encontró y corrigió un defecto real del codec: los selectores internos de
+puerto y nonce compartían valor y rechazaban nonces mayores que 65535. Ahora son
+únicos, con cuatro tests de regresión para uint64, puertos y motivos de cierre.
+No se modificó el formato público. La receta antigua de interoperabilidad de
+pairing tenía una clase ausente y podía pasar como NO-SOURCE: ahora exige casos
+y ejecuta un test Kotlin ↔ host Rust real con SAS, pinning y reconexión.
+
+Resultado final: **105 tests JVM normales aprobados**, **3/3 interop Sync** y
+**1/1 interop pairing**, cero fallos. `just verify-sync` pasó compilación debug,
+instrumentación, Kotlin release y lint (0 errores, 130 advertencias del proyecto).
+`test-backend` y las tareas opt-in fuerzan reejecución de los tests.
+
+Los recorridos Sync siguen aislados del transporte y de las bóvedas de usuario.
+No se prueba aquí una sesión Sync Desktop ↔ Android por WebRTC, cambios físicos
+de red, cámara QR ni biometría hardware. Dispatcher Noise, negociación de vault
+y adaptación de bóvedas siguen pendientes; revisión independiente pausada.
+[Evidencia y comandos](emulator-validation-2026-10-22.md).
+
+## Fase 4 — Sync negociado en el owner Noise — 2026-10-22
+
+`SyncSession` ya ejecuta una ronda sobre la secuencia autenticada existente:
+capacidad bilateral, binding vault/device/huella, snapshots, ancestros, lotes,
+fragmentación, commit y ACK tras SQLite. El owner debug admite un binding local
+explícito por dispositivo autorizado; lo normal sigue anunciando sync_version=0.
+No configura la bóveda del usuario ni importa confianza desde mensajes.
+
+Puertas: **119 JVM normales aprobados**, más **5 opt-in de interop** (3 revisión,
+1 ronda Sync Kotlin ↔ Rust y 1 pairing Kotlin ↔ Snow). Build/lint/release Kotlin
+pasan con 0 errores y 130 advertencias de lint del proyecto. En el emulador
+API36 temporal/read-only pasó la suite completa **58/58**, incluido el nuevo
+ensayo de corte tras fragmentos, reapertura, reintento idempotente, conflicto
+offline y tombstone persistente. Arranque sin crash; no se tocó el Samsung.
+Desktop pasó formato, Clippy y 100 tests de los crates P2P afectados, incluido
+Sync por Noise real manteniendo latidos durante una transferencia de 2 MiB.
+
+Queda adaptar/migrar las bóvedas reales con escritura atómica, configurar el
+vault ID/autores, guardar recibos por peer y programar nuevas rondas. No se
+acredita Sync completo entre las apps por WebRTC ni segundo plano/Worker.
+Las claves privadas reales y revisión independiente siguen pausadas.
+[API y estados](sync-session-v1.md), [evidencia](sync-session-evidence-2026-10-22.md).
+
+## Estado visible después de vincular — 2026-10-22
+
+En el emulador del usuario `emulator-5554`, los logs de la app mostraron Noise,
+SAS aprobado, guardado de confianza, reconexión y latidos posteriores. Esto
+confirma la conexión de ese intento, no la sincronización de la bóveda.
+
+La pantalla sin clave OpenPGP enviaba al usuario a Dispositivos «para continuar»,
+aunque allí no existe todavía una operación disponible para provisionar su
+bóveda. Se eliminó esa indicación: muestra conexión y configuración de bóveda
+como estados distintos, ofrece la importación local existente como acción
+principal y conserva Dispositivos como navegación secundaria. Ambas pantallas
+aclaran que la sincronización de bóveda aún no está disponible en la app.
+No se habilitó transferencia privada ni se cambió confianza, claves o política
+de red. La captura del emulador permanece protegida por FLAG_SECURE.
+
+Comprobación: `just build` aprobado; `just install emulator-5554` instaló con
+`-r -d`, conservando los datos. MainActivity abrió sin crash registrado del
+nuevo proceso y la jerarquía de UI muestra los nuevos textos y acciones.
+No se repitieron las suites del motor por este ajuste de presentación.
+
+## Falso aviso de corrupción con el directorio Android estándar — 2026-10-22
+
+El emulador habitual mostró «La clave o el almacenamiento no corresponden o
+están dañados». `VaultCiphertextRepository` exigía 0700 incluso en la raíz
+`Context.noBackupFilesDir`, que Android había creado legítimamente con 0771 y
+UID/GID de la app. Fallaba antes de crear la base; los tests previos utilizaban
+un directorio aislado 0700 y no reproducían esa condición de plataforma.
+
+El preflight de directorio ahora exige dueño del UID de la app, acceso
+completo del dueño y ausencia de lectura/escritura para otros; si concede
+permisos al grupo, este debe ser el del UID de la app. Conserva el modo
+del directorio gestionado por Android. Las bases y sidecars siguen requiriendo
+archivos regulares del UID, 0600, límites y validación de esquema; no se rebajan
+los controles de su contenido ni se borra/repara una base existente. La UI no
+presenta la configuración de bóveda como lista si falló su carga inicial.
+
+`just build` e instalación con conservación de datos pasaron. En
+`emulator-5554` desapareció el aviso y se creó la base de bóveda con 0600.
+No se regeneró la identidad de vinculación ni se leyó material privado.
+
+Regresión separada de implementación: dos tests nuevos cubren 0771 con
+persistencia/reapertura y BD 0600, y rechazo de 0777 sin modificar la BD previa.
+`just test-local-vault emulator-5554` pasó **12/12**. Se conserva también la
+compatibilidad con directorios 0700 sin acceso de grupo aunque Android les
+asigne un GID de caché distinto; el fixture 0771 fija el grupo real de la app.
+Los tests usan directorios y material sintéticos, no la bóveda del usuario.
+
+
+## Bóveda Sync conectada y prueba Desktop/emulador — 2026-10-22
+
+Se añadió `SyncedVaultRepository` sobre el ledger firmado: wrapper cifrado
+compartido con Rust, CAS de heads, firmas Ed25519, ramas conservadas y tombstones.
+`LocalVaultController` admite un binding explícito mientras está listo,
+bloqueado e inactivo; no hace doble escritura ni retorna silenciosamente a la
+SQLite heredada después de activar la nueva autoridad. La migración preflight
+es atómica sobre destino vacío y conserva el origen. Tipos/historial/TOTP que
+esta UI no puede editar se mantienen en lectura sin sobrescribir su contenido.
+El wrapper exterior sigue siendo estricto aunque el contenido sea desconocido.
+
+El recorrido DEBUG añade una bóveda aislada con clave sintética preinstalada y
+valores fijos. Se activa para un Desktop ya autorizado y persiste el binding;
+las sesiones sin opt-in siguen con Sync desactivado. «Sincronizar» reemplaza la
+sesión por otra Noise sin revocar confianza, QR ni aprobación humana simulada.
+El refresco pasivo no inactiva los botones ni pisa resultados posteriores.
+
+Linux y `emulator-5554` intercambiaron dos credenciales y descifraron ciphertext
+GnuPG/PGPainless en ambas direcciones. Con Desktop cerrado se editó una de ellas;
+Android reinició/actualizó y siguió descifrando la revisión local. Al reabrir
+Desktop llegó esa edición. Un borrado posterior se conservó en ambos y repetir
+la ronda dejó 4 revisiones/2 heads, sin duplicados ni resurrección. No se
+modificó la bóveda habitual, se automatizó aprobación SAS ni se usaron claves
+privadas reales. La edición simultánea entre las dos apps no formó parte de
+este recorrido; conflictos y CAS están cubiertos por pruebas aisladas.
+
+`just verify-sync` pasó con 119 tests JVM normales y compilación/lint debug y
+Kotlin release. Los tres casos interop de la tarea normal siguen opt-in; la
+suite interop independiente no se volvió a correr en este bloque. Lint:
+0 errores, 131 advertencias y una sugerencia. `just test-vault-sync emulator-5554`
+pasó 20/20 y `just test-emulator emulator-5554` pasó 67/67, con contextos aislados
+y actualización con `-r`. El último ajuste sólo de polling de UI volvió a pasar
+`verify-sync`; se instaló y usó en la prueba offline y las rondas posteriores.
+No se atribuye hardware biométrico a pruebas con proveedores falsos.
+
+Faltan selección durable/migración de la bóveda habitual, rondas automáticas,
+recibos por peer, resolución de conflictos y política de autores históricos
+revocados. WorkManager, revisión independiente y transferencia de claves
+privadas reales siguen pendientes. Ver [evidencia completa](vault-sync-evidence-2026-10-22.md),
+[API de adaptadores](vault-sync-adapter-v1.md) y [cómo probar](synthetic-vault-sync-v1.md).
+
+
+## Sync automático sobre la misma sesión — 2026-10-23
+
+El owner Kotlin anuncia `sync_rounds_version=1` sólo con binding de ledger y
+habilita rondas continuas tras negociación bilateral de esa capacidad y Sync v1.
+El core sigue single-round por defecto. Un Hello tras COMPLETE inicia otro
+snapshot; durante RUNNING sigue siendo un duplicado inválido. Se conserva la
+misma Noise, DataChannel, secuencia y receptor. Solicitudes manuales se agrupan
+sin reconectar; versiones anteriores conservan el fallback probado con Noise
+nuevo. El panel muestra «Modo: automático» sólo en la sesión negociada.
+
+La vigilancia acotada de COUNT distingue snapshot+inserciones únicas recibidas
+de cambios locales, sin cargar el grafo completo dos veces por segundo sólo
+para vigilarlo. Los cambios disparan nuevas rondas al terminar la actual, sin
+eco de lo recibido; los objetos conservan firmas, trust, grafo y ACK posterior
+al commit. Presupuesto 128 inicios/60 s, debounce local 1 s. No se crean trust,
+ledgers ni claves por mensajes de red ni se desbloquea la bóveda automáticamente.
+
+`just verify-sync` pasó con 125 JVM normales, debug/Kotlin release y lint sin
+errores; el motor focalizado pasó 19 y `verify-sync-interop` pasó cuatro casos
+Rust/Kotlin. La tarea normal omite sus tres casos opt-in de revisiones que la
+receta dedicada sí ejecuta. `just test-emulator emulator-5554` pasó 67/67 con
+instalación en el sitio y datos conservados. Desktop pasó la puerta completa:
+406 Rust, 233 QML y formato/Clippy/nativo/meta.
+
+En la prueba entre apps se propagaron automáticamente creación de Desktop,
+edición/borrado desde Android y creación Android. Durante ese tramo no hubo
+CONNECTING/RECONNECTED nuevos. Se detuvo Desktop, Android guardó otra edición
+(11 frente a 10 revisiones), y reabrir Desktop bastó para entregar la pendiente
+sin QR/SAS ni botón. Ambos terminaron en 12 revisiones/5 heads. Se conservó la
+bóveda sintética existente y la bóveda habitual quedó sin cambios.
+
+No es WorkManager ni ejecución garantizada con el proceso cerrado. Faltan
+selección/migración de la bóveda habitual, recibos durables, UI de conflictos
+y política de autores históricos revocados. Revisión independiente y claves
+privadas reales siguen pendientes. Ver [contrato y APIs](sync-rounds-v1.md) y
+[evidencia](sync-rounds-evidence-2026-10-23.md).
+
+## Fixture OpenPGP local, sin material privado en Git — 2026-10-23
+
+Por petición del usuario se retiraron el bloque privado sintético versionado en
+Desktop y sus copias de assets y constantes Base64 en Android. La retirada del
+archivo en el índice no limpia commits históricos: el bloque estuvo publicado
+en Desktop (`8e261c0`). No se reescribieron ramas ni se realizó force-push.
+El incidente de GitGuardian puede seguir señalando ese commit anterior.
+
+Las builds debug preparan una fixture aleatoria GnuPG ed25519/cv25519 fuera del
+repositorio, en `~/.cache/kryptopass/synthetic-sync-v1/` (override
+`KP_SYNTHETIC_FIXTURE_DIR`). El manifiesto local fija fingerprint, SHA-256,
+tamaño y contraseña de laboratorio; ambos extremos consumen esos metadatos en
+vez de constantes privadas. Las herramientas idénticas de ambos repos permiten
+compilar Android por separado. Caché 0700, archivos 0600, sin fallback ni
+regeneración de una fixture corrupta. La fixture anterior fue migrada a ese
+caché antes de retirarla, para conservar las revisiones del emulador.
+
+`just prepare-synthetic-sync-fixture` prepara explícitamente la prueba. Android
+empaqueta sus assets generados sólo en debug; se comprobó el resultado de
+`mergeReleaseAssets`, sin clave ni manifiesto de la fixture. Los tests ahora
+leen los assets generados o el manifiesto local. El escaneo de fuentes
+versionables no encontró el bloque anterior ni su codificación Base64, y las
+rutas antiguas quedan ignoradas en Git. No se alteraron claves reales,
+identidades de pairing ni la bóveda habitual.
+
+Verificación: `just verify-sync` Android aprobado (125 JVM normales, 3 opt-in
+omitidos, compilación debug/release Kotlin y lint). `just test-emulator
+emulator-5554` pasó 67/67, instalando con `-r` sin borrar datos. El emulador
+se cerró durante el primer intento; se reabrió el mismo AVD sin wipe y el
+segundo completó la suite. El generador pasó en `just test-packaging` (14
+pruebas): generación independiente, staging idéntico, permisos, reutilización
+y rechazo de corrupción sin sobrescritura. Desktop: formato/Clippy aprobados,
+406 tests Rust y 233 QML aprobados, dos opt-in omitidos, puertas nativas aprobadas.
+`just verify` terminó con error en translations-check por catálogo desactualizado;
+se ejecutó `just translations` y la rama de metadatos repetida pasó. REUSE detectó
+un bytecode Python local generado durante el desarrollo; se retiró ese artefacto
+ignorado y `just licenses handbook` pasó. Ninguno de esos fallos afectó al
+resultado de las suites Rust/QML. Las comprobaciones finales y registros están
+en `/tmp/kryptopass-local-fixture-{desktop-gate,meta-gate,android-gate,emulator}.log`.
+
+El intercambio de claves por red sigue pendiente de implementación: esta
+limpieza no es una transferencia. Claves privadas reales y revisión
+independiente mantienen sus puertas anteriores. Ver [preparación y prueba de
+Sync](synthetic-vault-sync-v1.md) y [contrato de transferencia](synthetic-key-transfer-v1.md).
+
+
+## 2026-10-23 — Separación visual de Bóveda y Claves
+
+Bóveda deja de mostrar el panel provisional de preparación/conexión. Sin clave
+presenta un estado vacío con acceso a Claves; con clave bloqueada solicita
+desbloquear y con la bóveda abierta muestra elementos o papelera con estados
+vacíos propios. Claves muestra su identidad local o la entrada a importación
+desde archivo, que conserva su pantalla dedicada. Los errores de carga no se
+presentan como una bóveda vacía. No se modificaron los componentes originales
+de `VaultScreens.kt`, `KeyScreens.kt` ni `Components.kt`, ni el almacenamiento.
+
+Validación: `just build` y `just check` aprobados. APK instalada con
+`adb install --user 0 -r` en el Samsung USB, conservando datos; apertura
+correcta y estado «Tu bóveda está vacía» visible mediante jerarquía UI.
+No se probaron importación ni desbloqueo biométrico en esta modificación visual.
+
+
+## 2026-10-23 — Diagnóstico de pairing por Internet y configuración TURN
+
+El aviso inicial de «Sync» correspondía al emparejamiento por Internet, antes
+de intercambiar revisiones. Android tenía `relay_only=true` en su política
+local, pero faltaba `no_backup/turn-broker-v1.json`: `iceServers` lanzaba una
+excepción antes de abrir el transporte. Se añadió el estado UI
+`turn_unavailable`, se valida esta condición antes de crear WebRTC y se aplica
+la unión de las restricciones TURN de política y configuración local al fetch.
+Nunca se relaja «solo TURN» como recuperación automática. Los diagnósticos
+registran categorías y ubicaciones de código, sin mensajes de excepción, SDP,
+credenciales ni direcciones. Los cierres Android registran su motivo tipado.
+
+El usuario eligió explícitamente directa cifrada con TURN de respaldo. Se
+aplicó esa preferencia y se preparó la configuración pública del broker en
+Android. La identidad Desktop actual no figuraba en el acceso TURN: se añadió
+su clave pública exportada del perfil local existente, conservando entradas
+anteriores, y se reinició únicamente el broker. El lanzador Desktop perdió el
+prefijo `KP_TURN_BROKER_ORIGIN`: se restauró y el instalador de desarrollo
+conserva ese prefijo conocido cuando reinstala una entrada propia existente.
+No hay registro TURN público automático ni cambios al trust por el broker.
+
+Comprobaciones: Android `just build` y `just check` aprobados, instalación
+`-r --user 0` sin borrar datos; Desktop `just test-packaging` 14/14 y
+`just install-dev-desktop` conservó la configuración. El primer intento
+posterior llegó a SAS, confirmación, persistencia y TRUSTED (18:12 local).
+Después aparecieron CLOSED y un reset explícito Android; se está repitiendo
+el recorrido sin reset para verificar estabilidad y distinguir su cierre.
+Esta observación no valida todavía Sync, una ruta ICE concreta ni una
+transferencia de claves; la revisión independiente continúa pendiente.
+
+
+Repetición posterior sin reset: a las 18:16:00 se registraron confirmación,
+persistencia y TRUSTED; continuaron latidos hasta al menos las 18:16:38,
+superando la comprobación solicitada de 30 segundos sin un cierre nuevo.
+El usuario observó TURN aun con «solo TURN» apagado: es válido, porque esa
+opción permite selección directa más respaldo y no fuerza conexión directa.
+Se añadió también al acceso TURN la identidad pública del teléfono, obtenida
+del trust Desktop después de la nueva confirmación SAS. No se habilitó
+autorregistro ni se cambiaron claves. Esta repetición comprueba pairing y
+sesión, no una ronda de sincronización ni recuperación entre redes.
+
+
+## 2026-10-23 — Investigación de conformidad ICE
+
+Se contrastó el código Android/Desktop/relay con RFC 8445, 8838, 8828,
+8656 y la documentación TURN oficial del proveedor. Se confirmaron snapshots
+tempranos en ambos extremos y ausencia de señalización Trickle; no se atribuye
+todavía la selección TURN a esos hallazgos ni se certifica conformidad completa.
+Informe, evidencias y pruebas pendientes en
+[revisión ICE](ice-standards-review-2026-10-23.md). Investigación sin cambios
+de producto ni interrupción de la sesión activa.
+
+
+## 2026-10-24 — Gathering ICE acotado y telemetría por fase
+
+Diagnóstico previo con el Samsung por USB: PC y teléfono usan Proton VPN y
+ambos reciben `10.2.0.2` como dirección del túnel. Desde el PC, STUN por la
+ruta VPN responde (88 ms) y el mapeo cambia de puerto según el destino (NAT
+dependiente del endpoint); por `wlan0` STUN no responde. Con ese perfil la
+ruta Internet viable es TURN. Es una observación de esta red, no una
+propiedad del producto, y no se modificó VPN ni firewall.
+
+Cambios, sin alterar Noise, SAS, trust, filtros de privacidad ni el contrato
+del relay:
+
+- Desktop (`kp-lan/src/host.rs`): sin TURN pero con STUN, el Answer ya no
+  espera COMPLETE; sale 300 ms después del primer srflx permitido o a los 3 s.
+  El plazo con TURN baja de 10 s a 5 s. LAN sin servidores conserva COMPLETE.
+  Se registran tipos de candidato del Offer y del Answer (solo conteos),
+  motivo del snapshot y milisegundos desde el Offer hasta Answer y DataChannel.
+- Android (`DebugWebRtcTransport.kt`): crea y aplica el Offer antes del
+  WebSocket, de modo que el gathering se solapa con la cita en el relay; el
+  Offer se envía igual tras READY/RESUME. Con TURN espera hasta 5 s un relay
+  permitido y con STUN 3 s un srflx, en lugar de cortar tras 250 ms de quietud.
+  Se registra cada etapa con milisegundos desde `connect`, conteos por tipo del
+  Offer/Answer y el tiempo transcurrido en los fallos.
+
+Sin cambios: heartbeat 3 s/6 s (Desktop no sustituye una sesión previa, así
+que alargarlo ralentizaría la recuperación ya medida), Trickle ICE y
+selección de interfaces. La telemetría nueva debe medir antes de decidirlos.
+
+Comprobaciones: Desktop `cargo fmt --all --check`, `cargo clippy -p kp-lan
+--all-targets -- -D warnings` y `cargo test -p kp-lan` (37 aprobados, incluida
+la regresión de TURN silencioso). Android `:app:testDebugUnitTest`,
+`:app:lintDebug` y `:app:compileDebugAndroidTestKotlin` aprobados con
+`-x prepareSyntheticSyncDebugAssets`: en este entorno sin
+`KP_SYNTHETIC_FIXTURE_DIR`, el asset generado no coincide con la caché y el
+script se niega a reemplazarlo; no se regeneró. No se instaló en el teléfono
+ni se ejecutaron pruebas instrumentadas o de red real con estos cambios.
+
+## 2026-10-24 — Desbloqueo OpenPGP sin repetir S2K por entrada
+
+El Samsung registraba 166,682 s entre aceptar la huella y terminar la carga
+de la bóveda. `unlockPrivateKey` comprobaba la contraseña descifrando las
+subclaves y descartaba el resultado; cada `decrypt` repetía S2K con la frase
+retenida. Además, cada descifrado reservaba 1 MiB aunque el registro fuera
+pequeño (2 MiB al cifrar).
+
+`openpgp-core` abre una vez los componentes de `decryptionSubkeys` con las
+APIs de Bouncy Castle y conserva un llavero exclusivamente en memoria durante
+la sesión. Las claves de cifrado actuales siguen exigiendo la misma frase;
+los componentes históricos y primarias capaces de descifrar se incluyen si
+abren con ella. No se retiene la contraseña ni se escribe ese llavero abierto.
+Se conserva el consumidor normal de PGPainless para destinatarios visibles
+y ocultos, con las mismas comprobaciones de integridad e identidad. Los
+búferes empiezan en 8 KiB y crecen dentro de los límites anteriores, borrando
+cada reserva sustituida.
+
+El controlador registra también las claves provisionales durante importación
+y carga para cerrarlas al bloquear. Ambas rutas de proyección comprueban la
+vigencia de la sesión antes y después de cada descifrado; la frase de la
+operación se limpia al abrir la clave. `close` descarta referencias, sin
+garantizar borrado físico de objetos BC/JVM. El KDF síncrono inicial no puede
+interrumpirse dentro de la biblioteca; su resultado se descarta si el epoch
+ya cambió. El cierre puede esperar al descifrado acotado del registro activo.
+
+Evidencia:
+
+- Agente de tests separado: `:openpgp-core:test --rerun --console=plain --info`,
+  10 pruebas aprobadas, ninguna omitida. Llaveros GnuPG sintéticos aislados;
+  64 mensajes distintos, destinatario oculto, primaria RSA forzada, subclave
+  expirada junto a una activa, corrupción, cierre de sesión y búferes de
+  8 KiB + 1 y 1 MiB exacto. Benchmark JVM: 64 descifrados de 14,23 s antes
+  a 0,089 s en la ejecución final; no hay aserciones temporales.
+- Compilación debug/release, APK y `:app:lintDebug` aprobados. Revisión
+  independiente de solo lectura completada para estos cambios.
+- Samsung actualizado en el mismo paquete, conservando datos: huella a las
+  20:45:13.734 y carga terminada a las 20:45:20.970, 7,236 s. Fases:
+  Keystore 6 ms, clave OpenPGP 1.020 ms, proyección de 1.024 entradas 6.210 ms.
+  Son tiempos del dispositivo real; no una validación con biometría simulada.
+- Android aún descifra la lista completa antes de publicarla; Desktop verifica
+  acceso y abre el contenido al seleccionarlo. La proyección sigue siendo el
+  coste restante de esta carga.
+
+La puerta `just verify-local-vault` encontró un hash de esquema de protocolo
+incoherente en los cambios de Sync previos. La suite app tuvo 36/37 pruebas
+aprobadas: falla `DebugRecoveryEndpointSelectionTest` por el orden de anuncios
+modificado previamente. No se cambiaron protocolo ni descubrimiento en esta
+corrección. Tras la medición, el usuario pidió ejecutar el `fresh.sh`
+existente para repetir el recorrido desde cero.
+El script terminó con reset Desktop, desinstalación/reinstalación y arranque
+Android, y lanzamiento de `just run` para Desktop; respaldo en
+`~/.local/share/KryptoPass-reset-20261024-204745`. Los logs de la ronda
+anterior quedaron en el scratchpad original, directorio `logs/204630`.

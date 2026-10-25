@@ -27,16 +27,32 @@ es una referencia histórica, no el destino del backend actual.
 
 ## Verificación
 
-Petición vigente para la integración Desktop/emulador: mantener detenidos los
-agentes de tests y seguridad hasta que el usuario indique reactivarlos. Solo
-implementación y comprobaciones básicas de compilación/apertura; no presentar
-este laboratorio como validado. Ver `docs/desktop-emulator-pairing.md`.
+Petición posterior vigente del usuario (2026-10-24): no desarrollar ni ejecutar
+tests. Compilar, actualizar las apps conservando datos, dejar que el usuario
+pruebe los flujos reales, leer sus logs y corregir. Sustituye la reactivación
+del agente de tests indicada abajo; no iniciar suites ni instrumentación.
+
+Petición vigente del usuario (2026-10-24): reactivar los agentes de tests y
+seguridad con `gpt-6-luna`, esfuerzo `max`. Sustituye las pausas de ambos roles
+citadas aquí y en documentos anteriores. El agente de tests debe revisar los
+flujos reales, entradas hostiles y soporte aislado de
+`../kryptopass-desktop/crates/kp-keyring/tests/` como referencia de pruebas
+realistas y útiles. Seguridad revisa y reporta sin editar producto. La
+reactivación no valida el laboratorio ni habilita transferencia de claves
+OpenPGP de producción. Ver `docs/desktop-emulator-pairing.md`.
 
 Usar las recetas de `justfile`. Las pruebas nuevas cubren el backend, no
 restauran la antigua automatización de pantallas. No declarar validado el
 Keystore o la biometría de un dispositivo por pasar tests con un fake JVM.
 Registrar en el progreso los comandos, resultados y limitaciones reales.
 No crear commits, publicar ni instalar en teléfonos sin solicitud del usuario.
+
+El flujo pedido por el usuario para empezar una ronda desde cero está guardado
+en `scripts/fresh.sh`: ejecutar `just fresh SERIAL_ADB` desde este repositorio
+cuando pida ese reset. Compila ambas apps antes de apartar datos Desktop,
+desinstala/reinstala Android y abre ambas; conserva el respaldo de `dev-reset`
+y el llavero GnuPG. Guarda logs en `${XDG_STATE_HOME:-~/.local/state}/kryptopass-dev`.
+Ver `docs/fresh-development-round.md`. No depender de la copia original en `/tmp`.
 
 Petición del usuario (2026-10-18): preparar primitivas observables de dispositivos
 y mantener la sesión autenticada, sin implementar UI nueva. Las futuras pantallas
@@ -83,3 +99,45 @@ independiente del trust P2P y se provisiona por el operador, sin alta pública.
 No regenerar identidades para habilitar TURN. El modo relay-only es una prueba
 explícita y no admite fallback directo. Ver docs/turn-credentials-v1.md.
 Pruebas funcionales autorizadas; revisión independiente sigue pausada.
+
+
+Petición vigente posterior (2026-10-21): integrar la bóveda local Android real
+con PGPainless en Kotlin/JVM y reutilizar GnuPG Desktop. Pruebas funcionales con
+claves sintéticas autorizadas, revisión independiente todavía pausada.
+La recepción de la clave desde Desktop tras pairing, autorización local del
+emisor y aceptación del teléfono será el flujo principal; importación manual
+en pantalla dedicada como alternativa. El envío privado por red aún está
+pendiente y mantiene su puerta de revisión/autorización por operación. Ver
+docs/key-provisioning-flow.md y documentación local OpenPGP de Android.
+
+Petición vigente posterior (2026-10-21): priorizar privacidad de red antes de
+Sync/provisionamiento. Respetar rutas del sistema y la VPN del usuario; no añadir
+interfaces físicas arbitrarias a ICE. La política «Exigir VPN» debe bloquear si
+no se puede verificar su cumplimiento, con excepción LAN explícita y persistente.
+Probar con perfiles aislados y conservar datos al actualizar las apps. El usuario
+dejó el Samsung por USB para estas comprobaciones. No modificar VPN/firewall del
+sistema ni prometer protección contra fugas por observar solo el par ICE final.
+Ver docs/network-privacy-policy-v1.md. Pruebas funcionales autorizadas;
+revisión independiente y transferencia de claves reales continúan pausadas.
+
+Petición del usuario (2026-10-23): retirar de Git el material privado OpenPGP
+sintético y continuar las pruebas con claves generadas localmente. No versionar
+claves privadas OpenPGP de prueba en binarios, assets ni constantes Base64. Compartir la
+fixture local entre builds debug mediante `KP_SYNTHETIC_FIXTURE_DIR`; release
+no incorpora las claves de laboratorio. No regenerar silenciosamente una
+fixture existente ni borrar ledgers para cambiarla. La revisión independiente
+y la habilitación de claves privadas reales siguen pendientes.
+
+Petición vigente posterior (2026-10-24): habilitar en las builds debug el envío
+de la identidad OpenPGP real de la bóveda Desktop → teléfono (extensión v2,
+`key_purpose = 1`) y la sincronización de la bóveda real con Desktop. Sustituye
+la prohibición de transferencia privada real para este flujo: sigue exigiendo
+confirmación local en Desktop (y la contraseña de GnuPG al exportar), aceptación
+en el teléfono, contraseña y biometría al guardar, almacén create-only y recibo
+con desafío. El usuario pidió una revisión de seguridad independiente de solo
+lectura al terminar. Ver docs/key-provisioning-flow.md y docs/vault-sync-real-v1.md.
+
+Petición del usuario (2026-10-24), pendiente: la transferencia de la identidad
+OpenPGP debe ser bidireccional (también teléfono → Desktop). Se implementará
+después de validar Sync de la bóveda real. Lo que falta está en
+docs/key-provisioning-flow.md, sección «Pendiente: transferencia bidireccional».

@@ -42,7 +42,13 @@ internal class DebugRecoveryMetadataStore(context: Context, profileName: String)
         if (!preferences.contains(key) && preferences.all.keys.count { it.startsWith(KEY_PREFIX) } >= MAX_PERSISTED_PEERS) {
             return@synchronized false
         }
-        preferences.edit().putString(key, encode(route)).commit()
+        val edit = preferences.edit().putString(key, encode(route))
+        val previous = decode(preferences.all[key] as? String)
+        val internet = route.takeIf { it.relayOrigin != null } ?: previous?.takeIf {
+            it.relayOrigin != null && it.localDeviceIdHex == route.localDeviceIdHex
+        }
+        if (internet != null) edit.putString(INTERNET_PREFIX + route.remoteDeviceIdHex, encode(internet))
+        edit.commit()
     }
 
     fun find(deviceId: DeviceId, localDeviceId: ByteArray): DebugRecoveryRoute? = synchronized(STORE_LOCK) {
@@ -50,6 +56,17 @@ internal class DebugRecoveryMetadataStore(context: Context, profileName: String)
         val localHex = localDeviceId.copyOf().useBytes { it.toHex() }
         decode(preferences.all[KEY_PREFIX + remoteHex] as? String)
             ?.takeIf { it.remoteDeviceIdHex == remoteHex && it.localDeviceIdHex == localHex }
+    }
+
+    /** A LAN session must not erase a previously authenticated Internet fallback. */
+    fun findInternet(deviceId: DeviceId, localDeviceId: ByteArray): DebugRecoveryRoute? = synchronized(STORE_LOCK) {
+        val current = find(deviceId, localDeviceId) ?: return@synchronized null
+        if (current.relayOrigin != null) return@synchronized current
+        val remoteHex = deviceId.copyBytes().useBytes { it.toHex() }
+        val localHex = localDeviceId.copyOf().useBytes { it.toHex() }
+        decode(preferences.all[INTERNET_PREFIX + remoteHex] as? String)?.takeIf {
+            it.remoteDeviceIdHex == remoteHex && it.localDeviceIdHex == localHex && it.relayOrigin != null
+        }?.copy(enabled = current.enabled)
     }
 
     /** Missing records preserve migration for previously trusted peers; present invalid records fail closed. */
@@ -83,7 +100,7 @@ internal class DebugRecoveryMetadataStore(context: Context, profileName: String)
 
     fun remove(deviceId: DeviceId): Boolean = synchronized(STORE_LOCK) {
         val key = KEY_PREFIX + deviceId.copyBytes().useBytes { it.toHex() }
-        preferences.edit().remove(key).commit()
+        preferences.edit().remove(key).remove(INTERNET_PREFIX + key.removePrefix(KEY_PREFIX)).commit()
     }
 
     /** Persists a local human disconnect even when no route was recorded by an older app. */
@@ -205,6 +222,7 @@ internal class DebugRecoveryMetadataStore(context: Context, profileName: String)
         const val CURRENT_VERSION = 2
         const val DEVICE_ID_BYTES = 32
         const val KEY_PREFIX = "peer_"
+        const val INTERNET_PREFIX = "internet_"
         const val MAX_RECORD_CHARS = 1024
         const val MAX_PERSISTED_PEERS = 1024
         const val HEX = "0123456789abcdef"

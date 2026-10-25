@@ -1,5 +1,8 @@
 package org.kryptopass.android.pairing
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.net.Network
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -48,6 +51,65 @@ class WebRtcSdpPolicyTest {
                 "an offer with only a reserved-address candidate is rejected",
                 sanitize(transport, localOffer(listOf(reserved))),
             )
+        }
+
+    @Test
+    fun relayOnlyOfferRedactsInterfaceAndRelatedAddressesAndDropsDirectCandidates() =
+        withInternetTransport { transport ->
+            val network = syntheticNetwork(0x6b700101)
+            val capture = DebugInternetNetworkCapture(
+                generation = 7,
+                network = network,
+                networkIgnoreMask = 0,
+                relayOnly = true,
+            )
+            transport.configureNetworkPolicy(capture) { it == capture }
+
+            val host = candidate("privatehost", "udp", "192.168.1.23", 50_100, "host")
+            val srflx = candidate(
+                "publicsrflx",
+                "udp",
+                "1.1.1.1",
+                50_101,
+                "srflx",
+                "raddr 10.0.0.8 rport 50100",
+            )
+            val relay = candidate(
+                "relay",
+                "udp",
+                "8.8.4.4",
+                50_102,
+                "relay",
+                "raddr 10.0.0.9 rport 50101",
+            )
+
+            val sanitized = checkNotNull(sanitize(transport, localOffer(listOf(host, srflx, relay))))
+            val candidates = sanitized.lineSequence().filter { it.startsWith("a=candidate:") }.toList()
+            assertEquals(1, candidates.size)
+            assertTrue(candidates.single().contains("typ relay"))
+            assertTrue(candidates.single().contains("raddr 0.0.0.0 rport 0"))
+            for (address in listOf("192.168.1.23", "1.1.1.1", "10.0.0.8", "10.0.0.9")) {
+                assertFalse("the local SDP does not advertise $address", sanitized.contains(address))
+            }
+            assertTrue(sanitized.contains("o=- 123456 2 IN IP4 0.0.0.0\r\n"))
+            assertTrue(sanitized.contains("c=IN IP4 0.0.0.0\r\n"))
+            assertTrue("the sanitized relay-only offer remains valid", isSafe(transport, sanitized))
+        }
+
+    @Test
+    fun relayOnlyOfferWithNoRelayCandidateFailsWithoutDirectFallback() =
+        withInternetTransport { transport ->
+            val capture = DebugInternetNetworkCapture(
+                generation = 8,
+                network = syntheticNetwork(0x6b700102),
+                networkIgnoreMask = 0,
+                relayOnly = true,
+            )
+            transport.configureNetworkPolicy(capture) { it == capture }
+
+            val host = candidate("privatehost", "udp", "192.168.1.23", 50_100, "host")
+            val srflx = candidate("publicsrflx", "udp", "1.1.1.1", 50_101, "srflx")
+            assertNull(sanitize(transport, localOffer(listOf(host, srflx))))
         }
 
     @Test
@@ -111,7 +173,7 @@ class WebRtcSdpPolicyTest {
         val localDeviceId = ByteArray(32) { index -> (0x61 + index).toByte() }
         val transport = try {
             DebugWebRtcTransport.forInternetReconnect(
-                InstrumentationRegistry.getInstrumentation().targetContext,
+                testContext(),
                 RELAY,
                 roomId,
                 localDeviceId,
@@ -131,7 +193,7 @@ class WebRtcSdpPolicyTest {
         val sessionId = ByteArray(16) { index -> (0x21 + index).toByte() }
         val transport = try {
             DebugWebRtcTransport(
-                InstrumentationRegistry.getInstrumentation().targetContext,
+                testContext(),
                 "192.168.1.44",
                 41_234,
                 sessionId,
@@ -164,6 +226,16 @@ class WebRtcSdpPolicyTest {
     private fun allowedCandidate(transport: DebugWebRtcTransport, candidate: String): Boolean =
         invokePrivate(transport, "isAllowedCandidate", candidate) as Boolean
 
+    private fun syntheticNetwork(netId: Int): Network =
+        Network.fromNetworkHandle((netId.toLong() shl 32) or NETWORK_HANDLE_MAGIC)
+
+    private fun testContext(): Context =
+        TestApplicationContext(InstrumentationRegistry.getInstrumentation().context)
+
+    private class TestApplicationContext(base: Context) : ContextWrapper(base) {
+        override fun getApplicationContext(): Context = this
+    }
+
     private fun invokePrivate(transport: DebugWebRtcTransport, name: String, value: String): Any? {
         val method = transport.javaClass.getDeclaredMethod(name, String::class.java)
         method.isAccessible = true
@@ -195,5 +267,6 @@ class WebRtcSdpPolicyTest {
 
     private companion object {
         const val RELAY = "wss://signal.kryptopass.org"
+        const val NETWORK_HANDLE_MAGIC = 0xcafed00dL
     }
 }

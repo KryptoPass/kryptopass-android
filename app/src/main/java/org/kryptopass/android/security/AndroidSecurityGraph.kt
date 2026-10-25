@@ -31,7 +31,11 @@ class AndroidSecurityGraph(context: Context) {
         },
         deviceIdentity = CapabilityReadiness.NOT_IMPLEMENTED,
         trustedPeers = CapabilityReadiness.NOT_IMPLEMENTED,
-        gpg = CapabilityReadiness.UNAVAILABLE,
+        gpg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            CapabilityReadiness.DEVICE_CHECK_REQUIRED
+        } else {
+            CapabilityReadiness.UNAVAILABLE
+        },
     )
 
     val encryptedProfileStore: EncryptedProfileStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

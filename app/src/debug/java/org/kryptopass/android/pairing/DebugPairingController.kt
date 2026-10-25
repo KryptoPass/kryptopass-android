@@ -3,12 +3,19 @@ package org.kryptopass.android.pairing
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.biometric.BiometricManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.LinkedHashMap
 import java.util.LinkedHashSet
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ExecutorService
@@ -18,9 +25,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import okio.ByteString
+import org.kryptopass.android.sync.DebugSyncLedgerBinding
+import org.kryptopass.android.sync.syncPublicIdentity
 import org.kryptopass.android.security.ProfileId
 import org.kryptopass.android.security.SecurityResult
+import org.kryptopass.android.ui.SyntheticKeyTransferPhase
+import org.kryptopass.android.ui.SyntheticKeyTransferSnapshot
+import org.kryptopass.android.ui.SyntheticKeyTransferAvailability
+import org.kryptopass.android.vault.AuthenticateVault
+import org.kryptopass.android.vault.storage.OpenPgpKeyStoreProfile
+import org.kryptopass.android.vault.storage.SealedOpenPgpKeyStore
 import org.kryptopass.android.ui.DeviceInvitationPreview
+import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
+import org.kryptopass.android.ui.DeviceNetworkPrivacyState
+import org.kryptopass.android.ui.DeviceNetworkBlockReason
 import org.kryptopass.core.protocol.Channel
 import org.kryptopass.core.protocol.DecodedMessage
 import org.kryptopass.core.protocol.SasEmoji
@@ -52,6 +70,20 @@ import org.kryptopass.protocol.v1.SessionClose
 import org.kryptopass.protocol.v1.SessionHello
 import org.kryptopass.protocol.v1.SessionPing
 import org.kryptopass.protocol.v1.SessionPong
+import org.kryptopass.protocol.v1.SyncHello
+import org.kryptopass.protocol.v1.SyncManifest
+import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyncChunk
+import org.kryptopass.protocol.v1.SyncAck
+import org.kryptopass.protocol.v1.SyntheticKeyAbort
+import org.kryptopass.protocol.v1.AbortCode
+import org.kryptopass.protocol.v1.SyntheticKeyReceipt
+import org.kryptopass.protocol.v1.SyntheticKeyDecision
+import org.kryptopass.protocol.v1.SyntheticKeyChunk
+import org.kryptopass.protocol.v1.SyntheticKeyComplete
+import org.kryptopass.protocol.v1.SyntheticKeyOffer
+import org.kryptopass.sync.SyncSession
+import org.kryptopass.sync.SyncSessionFailure
 
 enum class PairingLabUiStatus {
     NO_PROFILE,
@@ -77,9 +109,13 @@ enum class PairingLabUiStatus {
     NEEDS_PAIRING,
     FAILED,
     CONNECTION_ERROR,
+    TURN_UNAVAILABLE,
     CLOSING,
     CLOSED,
 }
+
+/** Local TURN configuration failure, without exposing broker responses or credentials. */
+private class DebugTurnUnavailableException : Exception()
 
 /** Close reason carried by the authenticated active-session message. */
 enum class SessionCloseReason(val wireValue: Int) {
@@ -130,6 +166,12 @@ class DebugPairingController(
         require(it.value.startsWith(DebugPairingIdentityStore.TEST_PROFILE_PREFIX))
     } ?: parseProfileId(DebugPairingIdentityStore.EMULATOR_PROFILE_NAME)
     private val closed = AtomicBoolean(false)
+    private val shutdownCompletion = CompletableFuture<Unit>()
+    private val syntheticSyncVault = org.kryptopass.android.sync.DebugSyntheticSyncVault(appContext, profileId)
+    // A process owner never inherits authorization left by an earlier owner or crash.
+    private val syntheticSyncReady = runCatching { syntheticSyncVault.resetOptIns() }.isSuccess
+    // The user's vault opt-in persists per Desktop; trust is still checked on every use.
+    private val vaultSync = org.kryptopass.android.sync.DebugVaultSync(appContext, profileId)
     private val sessionWorker: ExecutorService = Executors.newSingleThreadExecutor { command ->
         Thread(command, "pairing-debug-session").apply { isDaemon = true }
     }
@@ -139,19 +181,86 @@ class DebugPairingController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val statusRevision = AtomicLong()
     private val nextSessionGeneration = AtomicLong()
+    private val syntheticTransferManifest by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        if (instrumentedTestMode) null else DebugSyntheticFixtureManifest.load(appContext)
+    }
+    private val syntheticTransferScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val syntheticTransferObservers = java.util.concurrent.CopyOnWriteArrayList<(SyntheticKeyTransferSnapshot?) -> Unit>()
+    private val syntheticTransferSnapshot = AtomicReference<SyntheticKeyTransferSnapshot?>(null)
+    @Volatile
+    private var syntheticUiForeground = false
+
+    fun syntheticKeyTransferAvailability(): SyntheticKeyTransferAvailability {
+        if (instrumentedTestMode) {
+            return SyntheticKeyTransferAvailability(false, "La transferencia sintética no está disponible en perfiles de instrumentación.")
+        }
+        if (Build.VERSION.SDK_INT < 28) {
+            return SyntheticKeyTransferAvailability(false, "Se requiere Android 9 o posterior para el almacén protegido.")
+        }
+        if (syntheticTransferManifest == null) {
+            return SyntheticKeyTransferAvailability(false, "La fixture sintética no está preparada en esta build de pruebas.")
+        }
+        when (BiometricManager.from(appContext).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> Unit
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                return SyntheticKeyTransferAvailability(false, "Configura biometría fuerte para recibir la clave sintética de prueba.")
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
+                return SyntheticKeyTransferAvailability(false, "El dispositivo no tiene hardware biométrico fuerte compatible.")
+            else -> return SyntheticKeyTransferAvailability(false, "El hardware biométrico fuerte no está disponible.")
+        }
+        return when (val stored = SealedOpenPgpKeyStore(
+            appContext,
+            storageProfile = OpenPgpKeyStoreProfile.SYNTHETIC_DEBUG,
+        ).readIdentity()) {
+            is SecurityResult.Success -> if (stored.value == null) {
+                SyntheticKeyTransferAvailability(true, null)
+            } else {
+                SyntheticKeyTransferAvailability(false, "El almacén aislado de pruebas ya contiene una identidad; no se reemplazará.")
+            }
+            is SecurityResult.Failure -> SyntheticKeyTransferAvailability(
+                false,
+                "El almacén aislado de pruebas no está disponible o contiene datos incoherentes.",
+            )
+        }
+    }
+
+    /**
+     * A receiver exists when either offer could be stored: the synthetic fixture in its isolated
+     * store, or the vault identity in the normal store while that store is still empty. The offer
+     * itself is refused later, before any secret byte, if its target store cannot take it.
+     */
+    /** The phone can offer its vault identity to Desktop once it stores one (debug builds). */
+    private fun canSendVaultKey(): Boolean {
+        if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return false
+        val stored = SealedOpenPgpKeyStore(appContext, storageProfile = OpenPgpKeyStoreProfile.NORMAL).readIdentity()
+        return stored is SecurityResult.Success && stored.value != null
+    }
+
+    private fun keyTransferReceiverReady(): Boolean {
+        if (syntheticKeyTransferAvailability().ready) return true
+        if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return false
+        if (BiometricManager.from(appContext).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
+            BiometricManager.BIOMETRIC_SUCCESS
+        ) return false
+        val stored = SealedOpenPgpKeyStore(appContext, storageProfile = OpenPgpKeyStoreProfile.NORMAL).readIdentity()
+        return stored is SecurityResult.Success && stored.value == null
+    }
     private val operationLock = Any()
+    private val networkPrivacyObservers = java.util.concurrent.CopyOnWriteArrayList<(DeviceNetworkPrivacyState) -> Unit>()
+    private val networkPrivacy = DebugNetworkPrivacyController(appContext, ::onNetworkPrivacyChanged)
     private var operation: Operation? = null
     private var deviceDirectory: DeviceDirectory? = null
     private var deviceDirectorySubscription: DeviceSubscription? = null
     private var activeSession: SessionRuntime? = null
     private var durableDiscovery: DebugDurableRecoveryDiscovery? = null
-    private var internetNetworkMonitor: DebugInternetNetworkMonitor? = null
     private val recoverySignal = DebugRecoverySignal()
     private val durableEndpoints = LinkedHashMap<String, LanPeerEndpoint>()
     private val pendingManualReconnectIds = LinkedHashSet<String>()
     private val pendingManualGenerations = LinkedHashMap<String, Long>()
     private val manualReconnectTimeouts = LinkedHashMap<String, Runnable>()
     private val blockedDurablePeerIds = LinkedHashSet<String>()
+    private val syncLedgerBindings = ConcurrentHashMap<DeviceId, DebugSyncLedgerBinding>()
+    private val syncProgressByPeer = ConcurrentHashMap<DeviceId, SyncSession.Progress>()
     private val autoTriedEndpointKeys = LinkedHashSet<String>()
     private var durableAttempt: DurableRecoveryAttempt? = null
     private var resumeRequested = false
@@ -189,13 +298,116 @@ class DebugPairingController(
         }
     }
 
+    private val vaultKeySender = object : org.kryptopass.android.sync.KeyTransferToDesktop.Sender {
+        override fun start(fingerprint: String, protectedKey: ByteArray, certificate: ByteArray): String? {
+            val runtime = synchronized(operationLock) { activeSession }
+                ?: return "Conecta primero con Desktop."
+            if (!runtime.keySenderEnabled) {
+                android.util.Log.w("KryptoPassKeySend", "Key send refused: Desktop did not negotiate version 3")
+                return "Este Desktop no acepta claves desde el teléfono. Actualízalo."
+            }
+            if (fingerprint.length != 40) return "Solo se pueden enviar claves OpenPGP v4."
+            val challenge = ByteArray(32).also(SecureRandom()::nextBytes)
+            return try {
+                val encrypted = org.kryptopass.openpgp.OpenPgpEngine().encrypt(challenge, certificate, fingerprint)
+                val challengeSha = java.security.MessageDigest.getInstance("SHA-256").digest(challenge)
+                val fingerprint20 = ByteArray(20) { fingerprint.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+                val transferId = ByteArray(16).also(SecureRandom()::nextBytes)
+                org.kryptopass.android.sync.KeyTransferToDesktop.publish(
+                    org.kryptopass.android.sync.KeyTransferToDesktop.State(org.kryptopass.android.sync.KeyTransferToDesktop.Phase.PREPARING),
+                )
+                if (runtime.keySender.start(fingerprint20, protectedKey, encrypted, challengeSha, transferId)) null
+                else "Ya hay una transferencia de clave en curso."
+            } catch (failure: Exception) {
+                android.util.Log.w("KryptoPassKeySend", "Key send preparation failed error=${failure.javaClass.simpleName}")
+                "No se pudo preparar el envío de la clave."
+            } finally {
+                challenge.fill(0)
+            }
+        }
+
+        override fun cancel() {
+            synchronized(operationLock) { activeSession }?.keySender?.cancel()
+        }
+    }
+
     init {
+        org.kryptopass.android.sync.KeyTransferToDesktop.sender = vaultKeySender
         requireDebugBuild()
         refreshProfileState()
     }
 
     /** Current immutable authorized-device snapshot, or null until the debug profile is loaded. */
     fun devicesSnapshot(): DeviceSnapshot? = synchronized(operationLock) { deviceDirectory?.snapshot() }
+
+    fun networkPrivacyState(): DeviceNetworkPrivacyState = networkPrivacy.currentState()
+
+    fun updateNetworkPrivacy(settings: DeviceNetworkPrivacySettings): Boolean = networkPrivacy.updateSettings(settings)
+
+    fun observeNetworkPrivacy(observer: (DeviceNetworkPrivacyState) -> Unit): AutoCloseable {
+        networkPrivacyObservers += observer
+        observer(networkPrivacy.currentState())
+        startInternetNetworkMonitor()
+        return AutoCloseable { networkPrivacyObservers.remove(observer) }
+    }
+
+    fun isLanAllowedByPolicy(): Boolean = networkPrivacy.isLanAllowed()
+
+    private var observedNetworkPrivacyGeneration: Long? = null
+
+    private fun onNetworkPrivacyChanged(state: DeviceNetworkPrivacyState) {
+        // Keep the block reason observable without addresses, SSIDs, peer ids or SDP.
+        android.util.Log.i(
+            "KryptoPassRecovery",
+            "phase=network_policy reason=${state.blockReason.name} route=${state.route.name}" +
+                " generation=${state.generation} internet=${state.internetAllowed} lan=${state.lanAllowed}",
+        )
+        val previousGeneration = synchronized(operationLock) {
+            val previous = observedNetworkPrivacyGeneration
+            observedNetworkPrivacyGeneration = state.generation
+            previous
+        }
+        internetAvailable = state.internetAllowed
+        recoverySignal.publishNetworkEvent(state.internetAllowed)
+        networkPrivacyObservers.forEach { observer -> runCatching { observer(state) } }
+        if (previousGeneration == null) return // Initial snapshot establishes the baseline.
+
+        var op: Operation? = null
+        var runtime: SessionRuntime? = null
+        var attempt: DurableRecoveryAttempt? = null
+        var discovery: DebugDurableRecoveryDiscovery? = null
+        synchronized(operationLock) {
+            if (state.generation == previousGeneration) return
+            // Loading local identity/trust and explicit cleanup do not use the network.
+            // Cancelling them on a route callback can leave startup without a loaded profile.
+            op = operation?.takeUnless { it.profileLoad || it.maintenance }
+            op?.let {
+                it.finished.set(true)
+                it.terminalStatus = PairingLabUiStatus.CONNECTION_ERROR
+            }
+            runtime = activeSession
+            attempt = durableAttempt
+            discovery = durableDiscovery
+            durableDiscovery = null
+            durableEndpoints.clear()
+            recoverySignal.signal()
+        }
+        op?.cancellation?.cancel()
+        op?.pendingApproval?.complete(LocalDecision.CANCEL)
+        op?.uiApproval?.complete(LocalDecision.CANCEL)
+        op?.transport?.cancel()
+        attempt?.cancel()
+        // Closing instead of recovering over the old route preserves the user's persisted
+        // preference and forces every later attempt through a fresh policy capture.
+        runtime?.requestDisconnect(SessionCloseReason.APP_CLOSING)
+        discovery?.close()
+        // Report an error only when the route change actually interrupted something.
+        if (op != null || runtime != null || attempt != null) postStatus(PairingLabUiStatus.CONNECTION_ERROR)
+        synchronized(operationLock) { autoTriedEndpointKeys.clear() }
+        if (!closed.get()) {
+            mainHandler.postDelayed({ if (!closed.get()) resumeConnections() }, 250L)
+        }
+    }
 
     /** Idempotent application-resume entry point. It only reloads existing identity/trust. */
     fun resumeConnections() {
@@ -248,14 +460,24 @@ class DebugPairingController(
             val endpoint = synchronized(operationLock) { durableEndpoints[idHex] }
             val snapshot = synchronized(operationLock) { deviceDirectory?.snapshot() }
             val localId = snapshot?.localDeviceId?.copyBytes()
-            val cachedRoute = try {
-                if (localId == null) null else recoveryMetadata.find(deviceId, localId)
-            } finally {
-                localId?.fill(0)
-            }
-            val cachedRecoveryEndpoint = cachedRoute?.toRecoveryEndpoint(allowDisabled = true)
-            if (cachedRecoveryEndpoint?.isInternetMode == true) {
-                if (!startRecoveryReconnect(deviceId, cachedRecoveryEndpoint, manual = true)) {
+            val cachedRoutes = try {
+                if (localId == null) null to null else {
+                    recoveryMetadata.find(deviceId, localId) to recoveryMetadata.findInternet(deviceId, localId)
+                }
+            } finally { localId?.fill(0) }
+            val cachedRoute = cachedRoutes.first
+            val internetRoute = cachedRoutes.second?.toRecoveryEndpoint(allowDisabled = true)
+            val netState = networkPrivacy.currentState()
+            val selectedEndpoint = (endpoint ?: cachedRoute?.toLanPeerEndpoint(allowDisabled = true))
+                ?.takeIf { networkPrivacy.captureLan(it.host) != null }
+            val selection = DebugRecoveryRoutePolicy.select(
+                cachedInternet = internetRoute != null,
+                lanAvailable = selectedEndpoint != null && hasLanPermission(),
+                lanAllowed = netState.lanAllowed, internetAllowed = netState.internetAllowed,
+                relayOnly = netState.settings.relayOnly,
+            )
+            if (selection == DebugRecoveryRoutePolicy.Selection.INTERNET && internetRoute != null) {
+                if (!startRecoveryReconnect(deviceId, internetRoute, manual = true)) {
                     val alreadyStarted = synchronized(operationLock) {
                         durableAttempt?.deviceId == deviceId || activeSession?.deviceId == deviceId
                     }
@@ -266,8 +488,7 @@ class DebugPairingController(
                 }
                 return true
             }
-            val selectedEndpoint = endpoint ?: cachedRoute?.toLanPeerEndpoint(allowDisabled = true)
-            if (selectedEndpoint != null && hasLanPermission()) {
+            if (selection == DebugRecoveryRoutePolicy.Selection.LAN && selectedEndpoint != null) {
                 if (!startDurableReconnect(deviceId, selectedEndpoint, manual = true)) {
                     val alreadyStarted = synchronized(operationLock) {
                         durableAttempt?.deviceId == deviceId || activeSession?.deviceId == deviceId
@@ -339,7 +560,8 @@ class DebugPairingController(
     }
 
     private fun startDurableRecoveryDiscovery(): Boolean {
-        if (closed.get() || instrumentedTestMode || !profileReady || !hasLanPermission()) return false
+        if (closed.get() || instrumentedTestMode || !profileReady || !hasLanPermission() ||
+            !networkPrivacy.isLanAllowed() || networkPrivacy.currentState().settings.relayOnly) return false
         if (synchronized(operationLock) { operation?.maintenance == true }) return false
         val snapshot = synchronized(operationLock) { deviceDirectory?.snapshot() } ?: return false
         val localId = snapshot.localDeviceId.copyBytes()
@@ -388,27 +610,19 @@ class DebugPairingController(
 
     private fun startInternetNetworkMonitor() {
         if (closed.get() || instrumentedTestMode) return
-        val monitor = synchronized(operationLock) {
-            internetNetworkMonitor?.let { return }
-            DebugInternetNetworkMonitor(appContext) { hasInternet ->
-                recoverySignal.publishNetworkEvent(hasInternet)
-                internetAvailable = hasInternet
-                val active = synchronized(operationLock) { activeSession }
-                active?.requestNetworkProbe()
-                recoveryLog("network", if (hasInternet) "available" else "offline", 0L)
-                if (hasInternet) {
-                    synchronized(operationLock) {
-                        autoTriedEndpointKeys.removeAll { "|internet|" in it }
-                    }
-                    startCachedAutomaticResumes()
-                }
-            }.also { internetNetworkMonitor = it }
-        }
-        monitor.start()
+        networkPrivacy.start()
+        val available = networkPrivacy.currentState().internetAllowed
+        internetAvailable = available
+        recoveryLog("network", if (available) "available" else "offline", 0L)
     }
 
     private fun onDurableEndpointsChanged(endpoints: List<LanPeerEndpoint>) {
-        val valid = DebugRecoveryEndpointSelection.selectByDeviceId(endpoints)
+        val state = networkPrivacy.currentState()
+        val valid = if (state.lanAllowed && !state.settings.relayOnly && hasLanPermission()) {
+            DebugRecoveryEndpointSelection.selectByDeviceId(endpoints.filter {
+                networkPrivacy.captureLan(it.host) != null
+            })
+        } else emptyMap()
         val active: SessionRuntime?
         val attempt: DurableRecoveryAttempt?
         synchronized(operationLock) {
@@ -447,11 +661,12 @@ class DebugPairingController(
             } finally {
                 localId.fill(0)
             }
-            // mDNS is only a LAN hint. A peer with an authenticated Internet route must keep
-            // using that route until a new authenticated session commits a replacement.
-            if (cachedRoute?.toRecoveryEndpoint(allowDisabled = true)?.isInternetMode == true) {
-                return@forEach
-            }
+            // Discovery selects a transport only; the saved peer identity must still pass Noise.
+            if (!DebugRecoveryRoutePolicy.preferLan(
+                    cachedInternet = cachedRoute?.relayOrigin != null,
+                    lanAvailable = true, lanAllowed = state.lanAllowed,
+                    relayOnly = state.settings.relayOnly,
+                )) return@forEach
             if (!autoResumeAllowed && !manualAndAllowed) return@forEach
             startDurableReconnect(
                 deviceId,
@@ -480,29 +695,27 @@ class DebugPairingController(
                 }
                 if (!allowed || !recoveryMetadata.allowsAutomaticResume(id, localId)) continue
                 val route = recoveryMetadata.find(id, localId) ?: continue
-                val endpoint = route.toRecoveryEndpoint(allowDisabled = false) ?: continue
-                if (endpoint.isInternetMode) {
-                    if (!internetAvailable) continue
-                    startRecoveryReconnect(
-                        id,
-                        endpoint,
-                        manual = false,
-                        autoEndpointKey = autoEndpointKey(idHex, endpoint),
+                val internet = recoveryMetadata.findInternet(id, localId)?.toRecoveryEndpoint(false)
+                val lan = (synchronized(operationLock) { durableEndpoints[idHex] }
+                    ?: route.toLanPeerEndpoint(allowDisabled = false))
+                    ?.takeIf { networkPrivacy.captureLan(it.host) != null }
+                val netState = networkPrivacy.currentState()
+                val lanNotTried = lan != null && synchronized(operationLock) {
+                    autoEndpointKey(idHex, lan) !in autoTriedEndpointKeys
+                }
+                when (DebugRecoveryRoutePolicy.select(
+                    cachedInternet = internet != null,
+                    lanAvailable = lanNotTried && hasLanPermission(),
+                    lanAllowed = netState.lanAllowed, internetAllowed = netState.internetAllowed,
+                    relayOnly = netState.settings.relayOnly,
+                )) {
+                    DebugRecoveryRoutePolicy.Selection.LAN -> startDurableReconnect(
+                        id, checkNotNull(lan), manual = false, autoEndpointKey = autoEndpointKey(idHex, checkNotNull(lan)),
                     )
-                } else {
-                    if (!hasLanPermission()) continue
-                    val lanEndpoint = route.toLanPeerEndpoint(allowDisabled = false) ?: continue
-                    val selected = synchronized(operationLock) {
-                        // A live mDNS candidate is handled by onDurableEndpointsChanged. Use the
-                        // stored route only when discovery has not supplied a current endpoint.
-                        if (idHex in durableEndpoints) null else lanEndpoint
-                    } ?: continue
-                    startDurableReconnect(
-                        id,
-                        selected,
-                        manual = false,
-                        autoEndpointKey = autoEndpointKey(idHex, selected),
+                    DebugRecoveryRoutePolicy.Selection.INTERNET -> startRecoveryReconnect(
+                        id, checkNotNull(internet), manual = false, autoEndpointKey = autoEndpointKey(idHex, checkNotNull(internet)),
                     )
+                    DebugRecoveryRoutePolicy.Selection.NONE -> Unit
                 }
             }
         } finally {
@@ -558,6 +771,9 @@ class DebugPairingController(
         val idHex = idBytes.toLowerHex()
         try {
             if (!isValidRecoveryEndpoint(endpoint)) return false
+            val state = networkPrivacy.currentState()
+            if (endpoint.isInternetMode && !state.internetAllowed ||
+                !endpoint.isInternetMode && (!state.lanAllowed || state.settings.relayOnly)) return false
 
             val attempt: DurableRecoveryAttempt
             synchronized(operationLock) {
@@ -679,6 +895,7 @@ class DebugPairingController(
                 var sessionId: ByteArray? = null
                 var pendingEstablished: EstablishedSession? = null
                 var transferredThisAttempt = false
+                var failure: String? = null
                 val attemptStartedAt = System.nanoTime()
                 val cancellation = PairingLabCancellation()
                 attempt.noiseCancellation.set(cancellation)
@@ -711,6 +928,7 @@ class DebugPairingController(
                     }
                     if (attempt.isCancelled()) throw PairingLabException(PairingLabErrorCode.CANCELLED)
 
+                    ensureEndpointPolicy(endpoint)
                     val localDeviceId = identity.publicIdentity().deviceId()
                     try {
                         transport = if (endpoint.isInternetMode) {
@@ -737,6 +955,7 @@ class DebugPairingController(
                     } finally {
                         localDeviceId.fill(0)
                     }
+                    if (!endpoint.isInternetMode) prepareLanPolicy(transport, endpoint.host)
                     attempt.transport.set(transport)
                     if (deadline - System.nanoTime() <= 0L) break
                     if (endpoint.isInternetMode) {
@@ -784,6 +1003,7 @@ class DebugPairingController(
                     pendingEstablished = null
                     return
                 } catch (error: PairingLabTransportException) {
+                    failure = "transport_${error.error.name}"
                     when (error.error) {
                         PairingLabTransportError.CANCELLED -> {
                             finalReason = DeviceDisconnectReason.CANCELLED
@@ -792,6 +1012,7 @@ class DebugPairingController(
                         else -> finalReason = DeviceDisconnectReason.TRANSPORT_ERROR
                     }
                 } catch (error: PairingLabException) {
+                    failure = "pairing_${error.code.name}"
                     when (error.code) {
                         PairingLabErrorCode.IDENTITY_MISMATCH,
                         PairingLabErrorCode.TRUST_FAILURE -> {
@@ -810,10 +1031,14 @@ class DebugPairingController(
                     }
                     if (fatalReason != null || finalReason == DeviceDisconnectReason.CANCELLED) break
                 } catch (_: DebugTrustStoreException) {
+                    failure = "trust_store"
                     fatalReason = DeviceDisconnectReason.TRUST_REVOKED
                     finalReason = DeviceDisconnectReason.TRUST_REVOKED
                     break
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    failure = error.javaClass.simpleName
+                    // Unexpected failures carry static messages; the trace shows which check failed.
+                    android.util.Log.w("KryptoPassRecovery", "phase=durable_attempt unexpected failure", error)
                     finalReason = if (attempt.isCancelled() || closed.get() || operationIsBusyForDurable()) {
                         DeviceDisconnectReason.CANCELLED
                     } else {
@@ -821,6 +1046,13 @@ class DebugPairingController(
                     }
                     if (finalReason == DeviceDisconnectReason.CANCELLED) break
                 } finally {
+                    // Route kind, port and error class only: no address, identity or exception text.
+                    android.util.Log.i(
+                        "KryptoPassRecovery",
+                        "phase=durable_attempt_detail route=${if (endpoint?.isInternetMode == true) "internet" else "lan"}" +
+                            " port=${endpoint?.port ?: 0} durable=${endpoint?.durableMode == true}" +
+                            " failure=${failure ?: "none"}",
+                    )
                     recoveryLog(
                         "durable_attempt",
                         when {
@@ -872,6 +1104,14 @@ class DebugPairingController(
             }
             if (!transferred && !closed.get() && !operationIsBusyForDurable()) maybeStartAnotherAutoResume()
             idBytes.fill(0)
+        }
+    }
+
+    private fun ensureEndpointPolicy(endpoint: RecoveryEndpoint) {
+        val state = networkPrivacy.currentState()
+        if (endpoint.isInternetMode && !state.internetAllowed ||
+            !endpoint.isInternetMode && (!state.lanAllowed || state.settings.relayOnly)) {
+            throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
         }
     }
 
@@ -1100,12 +1340,275 @@ class DebugPairingController(
         }
     }
 
+    fun observeSyntheticKeyTransfer(observer: (SyntheticKeyTransferSnapshot?) -> Unit): AutoCloseable {
+        syntheticTransferObservers += observer
+        val initial = syntheticTransferSnapshot.get()
+        mainHandler.post {
+            if (!closed.get() && syntheticTransferObservers.contains(observer)) {
+                runCatching { observer(initial) }
+            }
+        }
+        return AutoCloseable {
+            if (syntheticTransferObservers.remove(observer) && syntheticTransferObservers.isEmpty()) {
+                currentSyntheticTransfer()?.second?.cancelForBackground()
+            }
+        }
+    }
+
+    fun setSyntheticKeyTransferForeground(foreground: Boolean) {
+        syntheticUiForeground = foreground
+        if (!foreground) cancelSyntheticKeyTransferForBackground()
+    }
+
+    fun decideSyntheticKeyTransfer(transferId: String, accept: Boolean): Boolean =
+        currentSyntheticTransfer()?.second?.decide(transferId, accept) == true
+
+    fun importSyntheticKeyTransfer(
+        transferId: String,
+        passphrase: CharArray,
+        authenticate: AuthenticateVault,
+    ) {
+        val transfer = currentSyntheticTransfer()?.second
+        if (transfer == null) {
+            passphrase.fill('\u0000')
+            return
+        }
+        transfer.import(transferId, passphrase, authenticate)
+    }
+
+    fun cancelSyntheticKeyTransfer(transferId: String) {
+        currentSyntheticTransfer()?.second?.cancel(transferId)
+    }
+
+    fun cancelSyntheticKeyTransferForBackground() {
+        syntheticUiForeground = false
+        currentSyntheticTransfer()?.second?.cancelForBackground()
+    }
+
+    private fun canApproveSyntheticKeyTransfer(): Boolean =
+        syntheticUiForeground && syntheticTransferObservers.isNotEmpty()
+
+    private fun currentSyntheticTransfer(): Pair<SessionRuntime, DebugSyntheticKeyTransfer>? =
+        synchronized(operationLock) {
+            val runtime = activeSession ?: return@synchronized null
+            val transfer = runtime.syntheticKeyTransfer ?: return@synchronized null
+            if (!runtime.ownsSyntheticKeyTransfer(transfer)) return@synchronized null
+            runtime to transfer
+        }
+
+    private fun publishSyntheticTransfer(
+        runtime: SessionRuntime,
+        transfer: DebugSyntheticKeyTransfer,
+        snapshot: SyntheticKeyTransferSnapshot?,
+    ) {
+        val accepted = synchronized(operationLock) {
+            if (activeSession !== runtime || runtime.generation <= 0L ||
+                !runtime.ownsSyntheticKeyTransfer(transfer)
+            ) false else {
+                syntheticTransferSnapshot.set(snapshot)
+                true
+            }
+        }
+        if (!accepted) return
+        mainHandler.post {
+            if (!closed.get() && synchronized(operationLock) {
+                    activeSession === runtime && runtime.ownsSyntheticKeyTransfer(transfer)
+                }
+            ) {
+                syntheticTransferObservers.forEach { observer -> runCatching { observer(snapshot) } }
+            }
+        }
+    }
+
+    private fun clearSyntheticTransferFor(runtime: SessionRuntime) {
+        val accepted = synchronized(operationLock) {
+            if (activeSession !== runtime) false else {
+                syntheticTransferSnapshot.set(null)
+                true
+            }
+        }
+        if (!accepted) return
+        mainHandler.post {
+            if (!closed.get() && synchronized(operationLock) { activeSession === runtime }) {
+                syntheticTransferObservers.forEach { observer -> runCatching { observer(null) } }
+            }
+        }
+    }
+
     /** Returns the current sustained-session handle for a future framework-owned control surface. */
     fun sessionHandle(): SessionHandle? = synchronized(operationLock) { activeSession?.handle }
 
     fun connectionInfo(deviceId: DeviceId): org.kryptopass.pairinglab.LabConnectionInfo? {
         val runtime = synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } } ?: return null
         return runtime.connectionInfo()
+    }
+
+    /** Binds Sync v1 explicitly to one already authenticated peer and an existing ledger. */
+    fun bindSyncLedger(deviceId: DeviceId, binding: DebugSyncLedgerBinding): Boolean {
+        synchronized(operationLock) {
+            if (closed.get() || !isAuthorizedPeer(deviceId) || activeSession?.deviceId == deviceId) return false
+            if (binding.openPgpFingerprint.size !in listOf(20, 32) ||
+                binding.openPgpFingerprint.toByteArray().all { it == 0.toByte() }) return false
+            if (syncLedgerBindings.put(deviceId, binding) !== binding) syncProgressByPeer.remove(deviceId)
+            return true
+        }
+    }
+
+    /** Remove only after the session stops; the caller retains ownership of its borrowed store. */
+    fun unbindSyncLedger(deviceId: DeviceId): Boolean {
+        synchronized(operationLock) {
+            if (closed.get() || activeSession?.deviceId == deviceId) return false
+            syncProgressByPeer.remove(deviceId)
+            return syncLedgerBindings.remove(deviceId) != null
+        }
+    }
+
+    /** Count-only volatile status for the active or most recent Sync round under this peer. */
+    fun syncProgress(deviceId: DeviceId): SyncSession.Progress? = syncProgressByPeer[deviceId]
+
+    /** True only when the current Noise session completed bilateral continuous-round negotiation. */
+    fun supportsContinuousSyncRounds(deviceId: DeviceId): Boolean =
+        synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } }
+            ?.supportsContinuousSyncRounds() == true
+
+    /** Queues one coalesced round on the current authenticated session. */
+    fun requestSyncRound(deviceId: DeviceId): Boolean =
+        synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } }
+            ?.requestSyncRound() == true
+
+    /** Whether the user's vault syncs with [deviceId], and how the last round went. */
+    fun vaultSyncStatus(deviceId: DeviceId, callback: (org.kryptopass.android.ui.VaultSyncStatus?) -> Unit) =
+        vaultSyncTask(callback) {
+            val fingerprint = vaultSync.enabledFingerprint(deviceId)
+            org.kryptopass.android.ui.VaultSyncStatus(
+                enabledFingerprint = fingerprint,
+                phase = vaultSyncPhase(deviceId, fingerprint != null),
+            )
+        }
+
+    /**
+     * Opens the shared ledger for a Desktop the user is enabling, without recording the opt-in:
+     * the caller first moves the local vault into it, then calls [activateVaultSync].
+     */
+    fun prepareVaultSync(
+        deviceId: DeviceId,
+        fingerprint: String,
+        callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,
+    ) = vaultSyncTask(callback) { vaultSync.repositoryForEnabling(deviceId, fingerprint) }
+
+    /**
+     * Records the opt-in, binds the ledger to [deviceId] and renegotiates so the next session
+     * carries Sync. Also re-renegotiates an already enabled Desktop.
+     */
+    fun activateVaultSync(deviceId: DeviceId, fingerprint: String) = vaultSyncTask({}) {
+        val binding = vaultSync.enable(deviceId, fingerprint)
+        android.util.Log.i("KryptoPassSync", "Vault sync enabled for a Desktop; renegotiating session")
+        val runtime = synchronized(operationLock) {
+            syncLedgerBindings[deviceId] = binding
+            syncProgressByPeer.remove(deviceId)
+            activeSession?.takeIf { it.deviceId == deviceId }
+        }
+        if (runtime != null) runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
+        else mainHandler.post { reconnectDevice(deviceId) }
+    }
+
+    /** Stops syncing with [deviceId]; the vault and its ledger stay on the phone. */
+    fun disableVaultSync(deviceId: DeviceId, callback: (Boolean?) -> Unit) = vaultSyncTask(callback) {
+        vaultSync.disable(deviceId)
+        val runtime = synchronized(operationLock) {
+            syncLedgerBindings.remove(deviceId)
+            syncProgressByPeer.remove(deviceId)
+            activeSession?.takeIf { it.deviceId == deviceId }
+        }
+        runtime?.requestDisconnect(SessionCloseReason.SUPERSEDED)
+        true
+    }
+
+    /** The adapter the vault screen binds when some trusted Desktop syncs [fingerprint]. */
+    fun vaultSyncRepository(
+        fingerprint: String,
+        callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,
+    ) = vaultSyncTask(callback) { vaultSync.repository(fingerprint) }
+
+    private fun vaultSyncPhase(deviceId: DeviceId, enabled: Boolean): String {
+        if (!enabled) return "Desactivado"
+        return when (syncProgressByPeer[deviceId]?.state) {
+            SyncSession.State.COMPLETE -> "Sincronizada"
+            SyncSession.State.RUNNING -> "Sincronizando…"
+            SyncSession.State.DISABLED -> "Activa también «Sincronizar bóveda» en Desktop"
+            SyncSession.State.FAILED -> "La última ronda falló; se reintentará al reconectar"
+            else -> "Esperando conexión con Desktop"
+        }
+    }
+
+    /** Runs a vault-sync action on the worker; failures reach the callback as null. */
+    private fun <T> vaultSyncTask(callback: (T?) -> Unit, action: () -> T) {
+        if (closed.get() || instrumentedTestMode) {
+            mainHandler.post { callback(null) }
+            return
+        }
+        worker.execute {
+            val result = runCatching {
+                check(synchronized(operationLock) { !closed.get() && operation?.maintenance != true }) {
+                    "vault_sync_unavailable"
+                }
+                action()
+            }
+            result.exceptionOrNull()?.let { failure ->
+                val code = (failure as? org.kryptopass.sync.SyncException)?.code?.name
+                    ?: failure.javaClass.simpleName
+                android.util.Log.w("KryptoPassSync", "Vault sync action failed error=$code")
+            }
+            mainHandler.post { if (!closed.get()) callback(result.getOrNull()) }
+        }
+    }
+
+    /** Explicit fixture-only actions. Normal vaults and private-key storage are never accessed. */
+    fun runSyntheticSync(deviceId: DeviceId, action: String, recordId: String?,
+        callback: (org.kryptopass.android.ui.SyntheticSyncSnapshot?, String?) -> Unit,
+    ) = synchronized(operationLock) {
+        if (closed.get() || instrumentedTestMode || !syntheticSyncReady ||
+            operation?.maintenance == true ||
+            action !in setOf("read", "enable", "create", "edit", "delete", "sync")) {
+            mainHandler.post { callback(null, "La prueba no está disponible.") }
+            return@synchronized
+        }
+        worker.execute {
+            val result = runCatching {
+                check(synchronized(operationLock) { !closed.get() && operation?.maintenance != true }) {
+                    "synthetic_sync_unavailable"
+                }
+                if (action == "enable") {
+                    val binding = syntheticSyncVault.enable(deviceId)
+                    synchronized(operationLock) {
+                        val current = syncLedgerBindings[deviceId]
+                        check(current == null || current === binding) { "another_vault_is_bound" }
+                    }
+                }
+                if (action in setOf("create", "edit", "delete")) syntheticSyncVault.mutate(deviceId, action, recordId)
+                if (action == "sync" || action == "enable") {
+                    check(syntheticSyncVault.existingBinding(deviceId) != null)
+                    val runtime = synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } }
+                    if (runtime != null) {
+                        if (!runtime.requestSyncRound()) runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
+                    } else mainHandler.post { reconnectDevice(deviceId) }
+                }
+                val phase = when (syncProgressByPeer[deviceId]?.state) {
+                    SyncSession.State.COMPLETE -> "Última ronda completada"
+                    SyncSession.State.RUNNING -> "Sincronizando…"
+                    SyncSession.State.DISABLED -> "Activa la prueba también en Desktop y pulsa Sincronizar"
+                    SyncSession.State.FAILED -> "La ronda falló. Puedes reintentar Sincronizar"
+                    else -> "Esperando una conexión con Sync activado en ambos"
+                }
+                syntheticSyncVault.snapshot(deviceId, phase, supportsContinuousSyncRounds(deviceId))
+            }
+            mainHandler.post {
+                if (!closed.get()) result.fold(
+                    onSuccess = { callback(it, null) },
+                    onFailure = { callback(null, "No se pudo abrir o actualizar la bóveda de pruebas. La vinculación y la bóveda local se conservaron.") },
+                )
+            }
+        }
     }
 
 
@@ -1286,7 +1789,10 @@ class DebugPairingController(
                         return@execute
                     }
                 }
-                val internetCarrier = parsedBootstrap.carrier == DebugPairingCarrier.INTERNET_WEBRTC
+                // An auto code is a LAN code that also names a relay room to fall back to.
+                val autoFallback = parsedBootstrap.carrier == DebugPairingCarrier.LAN_WEBRTC &&
+                    parsedBootstrap.relayOrigin != null && parsedBootstrap.copyRoomId()?.also { it.fill(0) } != null
+                var internetCarrier = parsedBootstrap.carrier == DebugPairingCarrier.INTERNET_WEBRTC
                 val host = if (internetCarrier) "" else manualHost.trim().ifEmpty { parsedBootstrap.host }
                 if (manualHost.isNotBlank() && parsedBootstrap.carrier != DebugPairingCarrier.LAN_WEBRTC) {
                     finishOperation(op, PairingLabUiStatus.FAILED)
@@ -1361,7 +1867,33 @@ class DebugPairingController(
                 }
                 val cancellation = op.cancellation
                 requireActive(op)
-                transport = when (parsedBootstrap.carrier) {
+                val networkState = networkPrivacy.currentState()
+                if (parsedBootstrap.carrier == DebugPairingCarrier.LAN_WEBRTC &&
+                    (!networkState.lanAllowed || networkState.settings.relayOnly)) {
+                    // The privacy policy forbids LAN; an auto code still has the relay.
+                    if (!autoFallback) throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+                    internetCarrier = true
+                }
+                fun openInternetTransport(): DebugWebRtcTransport {
+                    val transportSession = parsedBootstrap.copySessionId()
+                    val roomId = parsedBootstrap.copyRoomId()
+                        ?: throw PairingLabException(PairingLabErrorCode.PROTOCOL)
+                    val localId = checkNotNull(identity).publicIdentity().deviceId()
+                    try {
+                        return DebugWebRtcTransport.forInternetPairing(
+                            appContext,
+                            checkNotNull(parsedBootstrap.relayOrigin),
+                            roomId,
+                            transportSession,
+                            localId,
+                        )
+                    } finally {
+                        transportSession.fill(0)
+                        roomId.fill(0)
+                        localId.fill(0)
+                    }
+                }
+                transport = if (internetCarrier) openInternetTransport() else when (parsedBootstrap.carrier) {
                     DebugPairingCarrier.LOOPBACK_TCP -> DebugTcpFrameTransport(parsedBootstrap.port)
                     DebugPairingCarrier.LAN_WEBRTC -> {
                         val transportSession = parsedBootstrap.copySessionId()
@@ -1371,25 +1903,10 @@ class DebugPairingController(
                             transportSession.fill(0)
                         }
                     }
-                    DebugPairingCarrier.INTERNET_WEBRTC -> {
-                        val transportSession = parsedBootstrap.copySessionId()
-                        val roomId = parsedBootstrap.copyRoomId()
-                            ?: throw PairingLabException(PairingLabErrorCode.PROTOCOL)
-                        val localId = checkNotNull(identity).publicIdentity().deviceId()
-                        try {
-                            DebugWebRtcTransport.forInternetPairing(
-                                appContext,
-                                checkNotNull(parsedBootstrap.relayOrigin),
-                                roomId,
-                                transportSession,
-                                localId,
-                            )
-                        } finally {
-                            transportSession.fill(0)
-                            roomId.fill(0)
-                            localId.fill(0)
-                        }
-                    }
+                    DebugPairingCarrier.INTERNET_WEBRTC -> openInternetTransport()
+                }
+                if (!internetCarrier && parsedBootstrap.carrier == DebugPairingCarrier.LAN_WEBRTC) {
+                    prepareLanPolicy(transport as DebugWebRtcTransport, host)
                 }
                 synchronized(operationLock) {
                     requireActive(op)
@@ -1404,7 +1921,31 @@ class DebugPairingController(
                     }
                 }
                 requireActive(op)
-                transport.connect()
+                if (autoFallback && !internetCarrier) {
+                    try {
+                        (transport as DebugWebRtcTransport).connect(AUTO_LAN_TIMEOUT_MS)
+                    } catch (error: PairingLabTransportException) {
+                        if (error.error == PairingLabTransportError.CANCELLED) throw error
+                        // The LAN address was unreachable: same session, through the relay.
+                        android.util.Log.i("KryptoPassPairing", "Auto pairing: LAN failed (${error.error}), trying relay")
+                        runCatching { transport.close() }
+                        requireActive(op)
+                        internetCarrier = true
+                        val internetTransport = openInternetTransport()
+                        transport = internetTransport
+                        synchronized(operationLock) {
+                            requireActive(op)
+                            op.transport = internetTransport
+                        }
+                        prepareInternetIce(internetTransport, checkNotNull(identity)) {
+                            closed.get() || op.finished.get() || cancellation.isCancelled
+                        }
+                        requireActive(op)
+                        internetTransport.connect()
+                    }
+                } else {
+                    transport.connect()
+                }
                 val client = PairingLabClient(identity)
                 val listener = PairingLabListener { state ->
                     onState(op, state)
@@ -1477,7 +2018,7 @@ class DebugPairingController(
                             op,
                             session,
                             trust,
-                            host.takeIf { parsedBootstrap.carrier == DebugPairingCarrier.LAN_WEBRTC },
+                            host.takeIf { parsedBootstrap.carrier == DebugPairingCarrier.LAN_WEBRTC && !internetCarrier },
                             authenticatedEndpoint = authenticatedEndpoint,
                         )
                     ) {
@@ -1492,6 +2033,8 @@ class DebugPairingController(
                 } finally {
                     sessionId.fill(0)
                 }
+            } catch (_: DebugTurnUnavailableException) {
+                finishOperation(op, PairingLabUiStatus.TURN_UNAVAILABLE)
             } catch (error: PairingLabTransportException) {
                 finishOperation(op, when (error.error) {
                     PairingLabTransportError.CANCELLED -> PairingLabUiStatus.CANCELLED
@@ -1527,19 +2070,27 @@ class DebugPairingController(
     fun resetProfile() = maintainProfile(null)
 
     private fun maintainProfile(forget: DeviceId?) {
-        val op = beginBusyOperation() ?: return
-        op.maintenance = true
+        val op = beginBusyOperation(maintenance = true) ?: return
         postOperationStatus(op, PairingLabUiStatus.MAINTENANCE)
-        val runtime = synchronized(operationLock) { activeSession }
+        val runtime = synchronized(operationLock) {
+            activeSession?.takeIf { forget == null || it.deviceId == forget }
+        }
+        // Invalidate a receiver synchronously before the worker removes its trusted identity.
+        runtime?.markHumanStopPending()
         val attemptToCancel: DurableRecoveryAttempt?
         val forgetHex = forget?.let(::deviceIdHex)
         synchronized(operationLock) {
+            if (forget == null) {
+                syncLedgerBindings.clear()
+                syncProgressByPeer.clear()
+            } else {
+                syncLedgerBindings.remove(forget)
+                syncProgressByPeer.remove(forget)
+            }
             attemptToCancel = durableAttempt?.takeIf { forgetHex == null || deviceIdHex(it.deviceId) == forgetHex }
             if (forgetHex == null) {
                 resumeRequested = false
                 internetAvailable = false
-                internetNetworkMonitor?.close()
-                internetNetworkMonitor = null
                 durableDiscovery?.close()
                 durableDiscovery = null
                 durableEndpoints.clear()
@@ -1569,6 +2120,10 @@ class DebugPairingController(
                 if (forget == null) {
                     if (identityStore.validateDebugProfileReset(profileId) is SecurityResult.Failure) throw DebugTrustStoreException()
                     DebugTrustRepository.validateDebugProfileReset(appContext, profileId)
+                    syntheticSyncVault.resetOptIns()
+                    vaultSync.disableAll()
+                    syncLedgerBindings.clear()
+                    syncProgressByPeer.clear()
                     if (!instrumentedTestMode && !recoveryMetadata.clear()) throw DebugTrustStoreException()
                     profileReady = false
                     profileAbsent = false
@@ -1581,7 +2136,8 @@ class DebugPairingController(
                         deviceDirectory = null
                     }
                     val observers = synchronized(operationLock) { deviceObservers.values.toList() }
-                    observers.forEach { it.deliver(null) }
+                    observers.forEach { it.restart(); it.deliver(null) }
+                    android.util.Log.i("KryptoPassPairing", "Pairing profile reset; device directory cleared")
                     profileAbsent = true
                     finishOperation(op, PairingLabUiStatus.NO_PROFILE)
                 } else {
@@ -1593,6 +2149,10 @@ class DebugPairingController(
                     val trust = try { DebugTrustRepository(appContext, profileId, localId) } finally { localId.fill(0) }
                     val id = forget.copyBytes()
                     try {
+                        syntheticSyncVault.revoke(forget)
+                        vaultSync.disable(forget)
+                        syncLedgerBindings.remove(forget)
+                        syncProgressByPeer.remove(forget)
                         if (!instrumentedTestMode && !recoveryMetadata.remove(forget)) throw DebugTrustStoreException()
                         val aliasKey = id.joinToString("") { "%02X".format(it) }
                         if (!appContext.getSharedPreferences("kp_device_aliases", Context.MODE_PRIVATE).edit().remove(aliasKey).commit()) throw DebugTrustStoreException()
@@ -1656,6 +2216,12 @@ class DebugPairingController(
         runtime?.requestDisconnect(sessionReason)
     }
 
+    private fun prepareLanPolicy(transport: DebugWebRtcTransport, host: String) {
+        val capture = networkPrivacy.captureLan(host)
+            ?: throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+        transport.configureLanNetworkPolicy(capture, networkPrivacy::isLanCurrent)
+    }
+
     /** Obtains local TURN ICE settings before an Internet carrier starts gathering candidates. */
     private fun prepareInternetIce(
         transport: DebugWebRtcTransport,
@@ -1663,24 +2229,42 @@ class DebugPairingController(
         isCancelled: () -> Boolean,
     ) {
         if (isCancelled()) throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+        val capture = networkPrivacy.captureInternet()
+            ?: throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+        transport.configureNetworkPolicy(capture, networkPrivacy::isCurrent)
         when (val loaded = DebugTurnBrokerConfig.load(appContext)) {
-            DebugTurnBrokerConfig.LoadResult.Missing -> return
-            DebugTurnBrokerConfig.LoadResult.Invalid ->
-                throw transport.reportInternetTurnFailure(configurationInvalid = true, relayOnly = false)
+            DebugTurnBrokerConfig.LoadResult.Missing -> {
+                if (capture.relayOnly && DebugInternetTransportConfig.manualTurnServerCount() == 0) {
+                    recoveryLog("turn", "configuration_missing")
+                    throw DebugTurnUnavailableException()
+                }
+                return
+            }
+            DebugTurnBrokerConfig.LoadResult.Invalid -> {
+                recoveryLog("turn", "configuration_invalid")
+                throw DebugTurnUnavailableException()
+            }
             is DebugTurnBrokerConfig.LoadResult.Valid -> {
+                // The current privacy policy and the local broker setting can each require TURN.
+                val effectiveSettings = DebugTurnBrokerConfig.Settings(
+                    loaded.settings.origin, loaded.settings.relayOnly || capture.relayOnly,
+                )
                 val result = DebugTurnCredentialClient.fetch(
-                    settings = loaded.settings,
+                    settings = effectiveSettings,
                     identity = identity,
                     isCancelled = isCancelled,
                     onCall = transport::registerTurnBrokerCall,
+                    network = capture.network,
+                    isPolicyCurrent = transport::isNetworkPolicyCurrent,
                 )
                 when (result) {
                     is DebugTurnCredentialClient.FetchResult.Available -> transport.setInternetIce(result.bundle)
                     DebugTurnCredentialClient.FetchResult.Cancelled ->
                         throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
                     DebugTurnCredentialClient.FetchResult.Unavailable -> {
-                        if (loaded.settings.relayOnly) {
-                            throw transport.reportInternetTurnFailure(configurationInvalid = false, relayOnly = true)
+                        if (effectiveSettings.relayOnly) {
+                            recoveryLog("turn", "credentials_unavailable")
+                            throw DebugTurnUnavailableException()
                         }
                         transport.setInternetIce(DebugInternetIceBundle.unavailable())
                     }
@@ -1689,12 +2273,25 @@ class DebugPairingController(
         }
     }
 
+    internal fun onShutdownComplete(action: () -> Unit) {
+        shutdownCompletion.thenRun { action() }
+    }
+
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        val closingSession = synchronized(operationLock) {
+            if (!closed.compareAndSet(false, true)) return
+            activeSession
+        }
+        syncLedgerBindings.clear()
+        syncProgressByPeer.clear()
         stop(PairingLabUiStatus.CLOSED, SessionCloseReason.APP_CLOSING)
+        closingSession?.requestDisconnect(SessionCloseReason.APP_CLOSING)
+        runCatching { syntheticSyncVault.stopOptIns() }
+            .onFailure { recoveryLog("sync", "opt_in_cleanup_failed") }
+        syntheticTransferScope.cancel()
+        syntheticTransferObservers.clear()
         synchronized(operationLock) {
-            internetNetworkMonitor?.close()
-            internetNetworkMonitor = null
+            networkPrivacy.close()
             internetAvailable = false
             durableDiscovery?.close()
             durableDiscovery = null
@@ -1703,8 +2300,23 @@ class DebugPairingController(
             pendingManualGenerations.clear()
         }
         worker.shutdownNow()
-        sessionWorker.shutdown()
         durableRecoveryWorker.shutdownNow()
+        sessionWorker.execute {
+            try {
+                val workerStopped = worker.awaitTermination(8, TimeUnit.SECONDS)
+                val recoveryStopped = durableRecoveryWorker.awaitTermination(8, TimeUnit.SECONDS)
+                check(workerStopped && recoveryStopped) { "pairing_shutdown_incomplete" }
+                syncLedgerBindings.clear()
+                syncProgressByPeer.clear()
+                syntheticSyncVault.close()
+                vaultSync.close()
+                shutdownCompletion.complete(Unit)
+            } catch (failure: Exception) {
+                recoveryLog("shutdown", "drain_failed")
+                shutdownCompletion.completeExceptionally(failure)
+            }
+        }
+        sessionWorker.shutdown()
     }
 
     private fun prepareTrust(
@@ -1758,6 +2370,8 @@ class DebugPairingController(
             }
             directory.replaceTrusted(identities)
             if (created) {
+                synchronized(operationLock) { deviceObservers.values.toList() }.forEach { it.restart() }
+                android.util.Log.i("KryptoPassPairing", "Device directory created peers=${identities.size}")
                 val subscription = directory.subscribe(::broadcastDeviceSnapshot)
                 synchronized(operationLock) {
                     if (deviceDirectory === directory) deviceDirectorySubscription = subscription
@@ -1913,10 +2527,10 @@ class DebugPairingController(
         }
     }
 
-    private fun beginBusyOperation(profileLoad: Boolean = false): Operation? {
+    private fun beginBusyOperation(profileLoad: Boolean = false, maintenance: Boolean = false): Operation? {
         return synchronized(operationLock) {
             if (closed.get() || operation != null) return@synchronized null
-            Operation(profileLoad = profileLoad).also { operation = it }
+            Operation(profileLoad = profileLoad, maintenance = maintenance).also { operation = it }
         }
     }
 
@@ -2013,6 +2627,9 @@ class DebugPairingController(
         private val expectedPeer = initialSession.peer
         private val request = AtomicReference<SessionCloseReason?>(null)
         private val completed = AtomicBoolean(false)
+        private val pendingSyncRoundRequest = AtomicBoolean(false)
+        @Volatile
+        private var continuousSyncRoundsAvailable = false
         private val peerIdBytes = expectedPeer.deviceId()
         private val peerId = DeviceId(peerIdBytes)
         private val metadataTransitionLock = Any()
@@ -2026,6 +2643,14 @@ class DebugPairingController(
         private val networkProbeRequested = AtomicBoolean(false)
         private var recoverySignalRevision = recoverySignal.snapshot().revision
         private val retryRandom = SecureRandom()
+        @Volatile
+        var syntheticKeyTransfer: DebugSyntheticKeyTransfer? = null
+            private set
+        /** Phone → Desktop sender of this session; enabled only with extension version 3. */
+        val keySender = DebugKeyTransferSender()
+        @Volatile
+        var keySenderEnabled = false
+            private set
         @Volatile
         private var metadataCommitFailed = false
         private var hasConnectedOnce = false
@@ -2043,8 +2668,18 @@ class DebugPairingController(
 
         fun isCompleted(): Boolean = completed.get()
 
+        fun supportsContinuousSyncRounds(): Boolean =
+            continuousSyncRoundsAvailable && isCurrent() && !completed.get() && request.get() == null
+
+        fun requestSyncRound(): Boolean {
+            if (!supportsContinuousSyncRounds()) return false
+            pendingSyncRoundRequest.set(true)
+            return true
+        }
+
         fun markHumanStopPending() {
             humanStopRequested.set(true)
+            request.compareAndSet(null, SessionCloseReason.USER_REQUESTED)
         }
 
         fun updateDurableEndpoint(endpoint: LanPeerEndpoint) {
@@ -2055,7 +2690,10 @@ class DebugPairingController(
             val lanEndpoint = RecoveryEndpoint(endpoint.host, endpoint.port, durableMode = true)
             while (true) {
                 val current = recoveryEndpoint.get()
-                if (current?.isInternetMode == true || authenticatedEndpoint.get()?.isInternetMode == true) return
+                val state = networkPrivacy.currentState()
+                if (!DebugRecoveryRoutePolicy.preferLan(current?.isInternetMode == true, true,
+                        state.lanAllowed, state.settings.relayOnly)) return
+                if (current == lanEndpoint) return
                 if (recoveryEndpoint.compareAndSet(current, lanEndpoint)) {
                     recoverySignal.signal()
                     return
@@ -2095,6 +2733,7 @@ class DebugPairingController(
                 }
             }
             if (!persistenceOk) postStatus(PairingLabUiStatus.TRUST_ERROR)
+            syntheticKeyTransfer?.cancelForSessionStop()
             if (!newlyRequested && request.get() == null && completed.get()) return persistenceOk
             recoveryCancellation.get()?.cancel()
             recoveryTransport.get()?.cancel()
@@ -2134,6 +2773,8 @@ class DebugPairingController(
                     DeviceConnectionStatus.DISCONNECTED,
                     DeviceDisconnectReason.CANCELLED,
                 )
+                recoveryLog("session_end", "${result.status.name}_${result.reason.name}")
+                org.kryptopass.android.sync.SyncActivity.sessionEnded(result.reason.name)
                 if (result.recoveryTrigger == null) {
                     result.closeReason?.let(::sendClose)
                 }
@@ -2161,12 +2802,28 @@ class DebugPairingController(
                 if (metadataCommitFailed || result.reason == DeviceDisconnectReason.TRUST_REVOKED) {
                     postStatus(PairingLabUiStatus.TRUST_ERROR)
                 }
+                if (!closed.get() && !humanStopRequested.get()) {
+                    mainHandler.post { if (!closed.get()) resumeConnections() }
+                }
                 // Device ids are public and remain usable by a retained, now-inactive handle.
             }
         }
 
         private fun runCurrentSession(): Termination {
             val helloDeadline = deadlineAfter(System.nanoTime(), HELLO_TIMEOUT_NANOS)
+            continuousSyncRoundsAvailable = false
+            pendingSyncRoundRequest.set(false)
+            if (!instrumentedTestMode && syncLedgerBindings[peerId] == null) {
+                try {
+                    val binding = vaultSync.existingBinding(peerId)
+                        ?: if (syntheticSyncReady) syntheticSyncVault.existingBinding(peerId) else null
+                    binding?.let { syncLedgerBindings.putIfAbsent(peerId, it) }
+                } catch (_: Exception) {
+                    return protocolFailure()
+                }
+            }
+            val syncBinding = syncLedgerBindings[peerId]
+            if (syncBinding == null) syncProgressByPeer.remove(peerId)
             request.get()?.let { reason ->
                 return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(reason), reason)
             }
@@ -2177,25 +2834,79 @@ class DebugPairingController(
                     SessionCloseReason.TRUST_REVOKED,
                 )
             }
+            var syncSession: SyncSession? = null
+            var keyTransfer: DebugSyntheticKeyTransfer? = null
+            var localSyncVersion = 0
+            var localSyncRoundsVersion = 0
             return try {
                 request.get()?.let { reason ->
                     return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(reason), reason)
                 }
                 val localId = session.localDeviceId()
                 try {
+                    keyTransfer = if (keyTransferReceiverReady()) {
+                        var created: DebugSyntheticKeyTransfer? = null
+                        created = DebugSyntheticKeyTransfer(
+                            context = appContext,
+                            manifest = syntheticTransferManifest,
+                            peer = peerId,
+                            generation = generation,
+                            scope = syntheticTransferScope,
+                            isCurrent = { created?.let(::ownsSyntheticKeyTransfer) == true },
+                            publish = { _, snapshot ->
+                                created?.let { transfer -> publishSyntheticTransfer(this, transfer, snapshot) }
+                            },
+                        )
+                        syntheticKeyTransfer = created
+                        clearSyntheticTransferFor(this)
+                        created
+                    } else {
+                        syntheticKeyTransfer = null
+                        clearSyntheticTransferFor(this)
+                        null
+                    }
+                    syncSession = syncBinding?.let { binding ->
+                        val peerDeviceId = expectedPeer.deviceId()
+                        try {
+                            SyncSession(
+                                SyncSession.Binding(
+                                    ledger = binding.ledger,
+                                    trust = binding.trust,
+                                    localDeviceId = ByteString.of(*localId),
+                                    authenticatedPeerDeviceId = ByteString.of(*peerDeviceId),
+                                    expectedPeerIdentity = syncPublicIdentity(expectedPeer),
+                                    expectedOpenPgpFingerprint = binding.openPgpFingerprint,
+                                ),
+                            )
+                        } finally {
+                            peerDeviceId.fill(0)
+                        }
+                    }
+                    localSyncVersion = if (syncSession != null) SyncSession.SYNC_VERSION else 0
+                    localSyncRoundsVersion = if (syncSession != null) CONTINUOUS_SYNC_ROUNDS_VERSION else 0
+                    syncSession?.let {
+                        if (syncLedgerBindings[peerId] === syncBinding) syncProgressByPeer[peerId] = it.progress()
+                    }
                     session.sendMessage(
                         MessageType.MESSAGE_TYPE_SESSION_HELLO,
                         SessionHello(
                             session_version = SESSION_VERSION,
                             device_id = ByteString.of(*localId),
                             reconnect_port = 0,
+                            // Version 3 also lets this phone send its own vault identity, so it is
+                            // advertised whenever either direction can work on this device.
+                            synthetic_key_transfer_version = if (keyTransfer != null || canSendVaultKey()) {
+                                DebugKeyTransferSender.CAPABILITY_VERSION
+                            } else 0,
+                            sync_version = localSyncVersion,
+                            sync_rounds_version = localSyncRoundsVersion,
                         ),
                         SESSION_IO_TIMEOUT_MS,
                     )
                 } finally {
                     localId.fill(0)
                 }
-                runLoop(helloDeadline)
+                runLoop(helloDeadline, syncSession, localSyncVersion, localSyncRoundsVersion, syncBinding, keyTransfer)
             } catch (_: DebugTrustStoreException) {
                 Termination(
                     DeviceConnectionStatus.DISCONNECTED,
@@ -2232,6 +2943,21 @@ class DebugPairingController(
                     DeviceDisconnectReason.PROTOCOL_ERROR,
                     SessionCloseReason.PROTOCOL_ERROR,
                 )
+            } finally {
+                keyTransfer?.close()
+                if (syntheticKeyTransfer === keyTransfer) syntheticKeyTransfer = null
+                keySender.disconnected()
+                keySenderEnabled = false
+                continuousSyncRoundsAvailable = false
+                pendingSyncRoundRequest.set(false)
+                syncSession?.let {
+                    it.close()
+                    if (syncLedgerBindings[peerId] === syncBinding) {
+                        syncProgressByPeer[peerId] = it.progress()
+                    } else {
+                        syncProgressByPeer.remove(peerId)
+                    }
+                }
             }
         }
 
@@ -2263,18 +2989,143 @@ class DebugPairingController(
             hasConnectedOnce && termination.recoveryTrigger != null && recoveryEndpoint.get() != null &&
                 request.get() == null && !closed.get()
 
-        private fun runLoop(helloDeadline: Long): Termination {
+        private fun runLoop(
+            helloDeadline: Long,
+            syncSession: SyncSession?,
+            localSyncVersion: Int,
+            localSyncRoundsVersion: Int,
+            syncBinding: DebugSyncLedgerBinding?,
+            keyTransfer: DebugSyntheticKeyTransfer?,
+        ): Termination {
             var nextTrustCheck = deadlineAfter(System.nanoTime(), TRUST_CHECK_INTERVAL_NANOS)
             var connected = false
+            var syntheticTransferNegotiated = false
+            var keyTransferVersion = 0
             var lastReceivedNonce: Long? = null
             var pendingNonce: Long? = null
             var nextOutboundNonce = 1L
             var nextPingAt = Long.MAX_VALUE
             var pongDeadline = Long.MAX_VALUE
+            val pendingPongs = java.util.ArrayDeque<Long>()
             val rateLimiter = ControlRateLimiter()
+            val syncRateLimiter = ControlRateLimiter(2_048)
+            val dataRateLimiter = ControlRateLimiter(4_096)
+
+            fun failedSyncTermination(failure: SyncSessionFailure?): Termination =
+                if (failure == SyncSessionFailure.UNTRUSTED_PEER) {
+                    Termination(
+                        DeviceConnectionStatus.DISCONNECTED,
+                        DeviceDisconnectReason.TRUST_REVOKED,
+                        SessionCloseReason.TRUST_REVOKED,
+                    )
+                } else protocolFailure()
+
+            var loggedSyncProgress: SyncSession.Progress? = null
+            var loggedSyncPhase: String? = null
+            fun publishSyncProgress() {
+                syncSession?.let {
+                    if (syncLedgerBindings[peerId] === syncBinding) {
+                        val progress = it.progress()
+                        syncProgressByPeer[peerId] = progress
+                        org.kryptopass.android.sync.SyncActivity.progress(progress, it.phaseName)
+                        if (progress != loggedSyncProgress || it.phaseName != loggedSyncPhase) {
+                            android.util.Log.i("KryptoPassSync", "Progress ${it.diagnostics()}")
+                            loggedSyncProgress = progress
+                            loggedSyncPhase = it.phaseName
+                        }
+                    } else {
+                        syncProgressByPeer.remove(peerId)
+                        org.kryptopass.android.sync.SyncActivity.syncStopped()
+                    }
+                }
+            }
+
+            // A Sync failure suspends Sync for the rest of this session; the authenticated
+            // connection stays up. Only a revoked peer still ends the session.
+            var syncSuspended = false
+            fun suspendSyncOrTerminate(failure: SyncSessionFailure?): Termination? {
+                if (failure == SyncSessionFailure.UNTRUSTED_PEER) return failedSyncTermination(failure)
+                if (!syncSuspended) {
+                    android.util.Log.w("KryptoPassSync", "Sync failed; suspended for this session failure=${failure?.name} ${syncSession?.diagnostics().orEmpty()}")
+                    org.kryptopass.android.sync.SyncActivity.failed(failure?.name ?: "UNKNOWN")
+                    publishSyncProgress()
+                    syncSuspended = true
+                    continuousSyncRoundsAvailable = false
+                }
+                return null
+            }
+
+            fun sendSyntheticPending(): Boolean {
+                if (keySenderEnabled) {
+                    keySender.nextOutbound()?.let { (type, payload) ->
+                        session.sendMessage(type, payload, SESSION_IO_TIMEOUT_MS)
+                        return true
+                    }
+                }
+                val transfer = keyTransfer ?: return false
+                val frame = transfer.pollOutbound() ?: return false
+                val receiptId = frame.receiptId
+                if (receiptId != null) {
+                    transfer.sendReceipt(receiptId) {
+                        session.sendMessage(frame.type, frame.payload, SESSION_IO_TIMEOUT_MS)
+                    }
+                } else if (frame.decisionId != null && frame.decisionAccepted != null) {
+                    transfer.sendDecision(frame.decisionId, frame.decisionAccepted) {
+                        session.sendMessage(frame.type, frame.payload, SESSION_IO_TIMEOUT_MS)
+                    }
+                } else {
+                    session.sendMessage(frame.type, frame.payload, SESSION_IO_TIMEOUT_MS)
+                }
+                return true
+            }
+
+            fun logSyncFrame(direction: String, type: MessageType, payload: com.squareup.wire.Message<*, *>) {
+                if (payload is SyncChunk && payload.chunk_index != 0 && payload.chunk_index + 1 != payload.chunk_count) return
+                val details = when (payload) {
+                    is SyncHello -> "revisions=${payload.known_revision_count}"
+                    is SyncManifest -> "page=${payload.page_index} last=${payload.last_page} heads=${payload.heads.size}"
+                    is SyncRequest -> "revisions=${payload.revisions.size}"
+                    is SyncChunk -> "chunk=${payload.chunk_index} chunks=${payload.chunk_count} bytes=${payload.data_.size}"
+                    is SyncAck -> "status=${payload.status.name}"
+                    else -> ""
+                }
+                android.util.Log.d("KryptoPassSync", "$direction type=${type.name} $details ${syncSession?.diagnostics().orEmpty()}")
+            }
+
+            fun sendOnePendingFrame(): Termination? {
+                if (pendingPongs.isNotEmpty()) {
+                    session.sendMessage(
+                        MessageType.MESSAGE_TYPE_SESSION_PONG,
+                        SessionPong(nonce = pendingPongs.removeFirst()),
+                        SESSION_IO_TIMEOUT_MS,
+                    )
+                    return null
+                }
+                if (sendSyntheticPending()) return null
+                if (syncSuspended) return null
+                val engine = syncSession ?: return null
+                engine.tick()
+                publishSyncProgress()
+                if (engine.state == SyncSession.State.FAILED) {
+                    return suspendSyncOrTerminate(engine.failureCode)
+                }
+                val outbound = engine.poll()
+                publishSyncProgress()
+                if (engine.state == SyncSession.State.FAILED) {
+                    return suspendSyncOrTerminate(engine.failureCode)
+                }
+                if (outbound != null) {
+                    logSyncFrame("tx_queued", outbound.type, outbound.payload)
+                    session.sendMessage(outbound.type, outbound.payload, SESSION_IO_TIMEOUT_MS)
+                    logSyncFrame("tx_sent", outbound.type, outbound.payload)
+                }
+                return null
+            }
 
             while (true) {
+                var sentOutboundFrame = false
                 request.get()?.let { reason ->
+                    runCatching { sendSyntheticPending() }
                     return Termination(
                         DeviceConnectionStatus.DISCONNECTED,
                         disconnectReason(reason),
@@ -2283,6 +3134,9 @@ class DebugPairingController(
                 }
 
                 var now = System.nanoTime()
+                if (connected && pendingSyncRoundRequest.getAndSet(false)) {
+                    if (syncSuspended || syncSession?.requestRound() != true) continuousSyncRoundsAvailable = false
+                }
                 if (connected && connectedSince != 0L) resetBudgetAfterStableConnection(now, connectedSince)
                 if (now - nextTrustCheck >= 0L) {
                     if (!trustMatches()) {
@@ -2293,6 +3147,25 @@ class DebugPairingController(
                         )
                     }
                     nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
+                }
+                if (connected && syncSession != null && !syncSuspended) {
+                    if (syncLedgerBindings[peerId] !== syncBinding) return requestedTermination()
+                    syncSession.tick()
+                    publishSyncProgress()
+                    if (syncSession.state == SyncSession.State.FAILED) {
+                        suspendSyncOrTerminate(syncSession.failureCode)?.let { return it }
+                    }
+                }
+                if (connected && pendingPongs.isNotEmpty()) {
+                    session.sendMessage(
+                        MessageType.MESSAGE_TYPE_SESSION_PONG,
+                        SessionPong(nonce = pendingPongs.removeFirst()),
+                        SESSION_IO_TIMEOUT_MS,
+                    )
+                    sentOutboundFrame = true
+                }
+                if (connected && !sentOutboundFrame && sendSyntheticPending()) {
+                    sentOutboundFrame = true
                 }
                 if (!connected && now - helloDeadline >= 0L) {
                     return Termination(
@@ -2308,7 +3181,7 @@ class DebugPairingController(
                         recoveryTrigger = DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
                     )
                 }
-                if (connected && pendingNonce == null &&
+                if (connected && !sentOutboundFrame && pendingNonce == null &&
                     (now - nextPingAt >= 0L || networkProbeRequested.get())
                 ) {
                     if (nextOutboundNonce == 0L) {
@@ -2326,6 +3199,7 @@ class DebugPairingController(
                         SessionPing(nonce = nonce),
                         SESSION_IO_TIMEOUT_MS,
                     )
+                    sentOutboundFrame = true
                     nextOutboundNonce++ // uint64 wrap is ordered until the non-zero space is exhausted.
                     pendingNonce = nonce
                     now = System.nanoTime()
@@ -2339,9 +3213,32 @@ class DebugPairingController(
                 if (!connected) waitNanos = minRemaining(waitNanos, helloDeadline, currentTime)
                 if (connected && pendingNonce != null) waitNanos = minRemaining(waitNanos, pongDeadline, currentTime)
                 if (connected && pendingNonce == null) waitNanos = minRemaining(waitNanos, nextPingAt, currentTime)
+                if (connected && keySenderEnabled && keySender.hasPendingOutput) {
+                    waitNanos = minRemaining(waitNanos, deadlineAfter(currentTime, SYNC_OUTBOUND_POLL_NANOS), currentTime)
+                }
+                if (connected && !syncSuspended && syncSession?.hasPendingOutput() == true) {
+                    waitNanos = minRemaining(
+                        waitNanos,
+                        deadlineAfter(currentTime, SYNC_OUTBOUND_POLL_NANOS),
+                        currentTime,
+                    )
+                }
                 val timeoutMillis = ((waitNanos + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
                     .coerceIn(1L, MAX_RECEIVE_TIMEOUT_MILLIS)
-                val decoded = session.receiveMessage(timeoutMillis) ?: continue
+                val decoded = session.receiveMessage(timeoutMillis)
+                if (decoded == null) {
+                    if (connected && !sentOutboundFrame) {
+                        sendOnePendingFrame()?.let { return it }
+                    }
+                    continue
+                }
+                request.get()?.let { reason ->
+                    return Termination(
+                        DeviceConnectionStatus.DISCONNECTED,
+                        disconnectReason(reason),
+                        reason,
+                    )
+                }
                 now = System.nanoTime()
                 if (!connected && now - helloDeadline >= 0L) {
                     return Termination(
@@ -2357,7 +3254,17 @@ class DebugPairingController(
                         recoveryTrigger = DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
                     )
                 }
-                if (!rateLimiter.allow(now) || decoded.channel != Channel.CONTROL) {
+                val isSyncChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNC_CHUNK
+                val isSyntheticKeyChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK
+                val isSyncControl = when (decoded.messageType) {
+                    MessageType.MESSAGE_TYPE_SYNC_HELLO, MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
+                    MessageType.MESSAGE_TYPE_SYNC_REQUEST, MessageType.MESSAGE_TYPE_SYNC_COMMIT,
+                    MessageType.MESSAGE_TYPE_SYNC_ACK, MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> true
+                    else -> false
+                }
+                if (decoded.channel == Channel.DATA) {
+                    if (!(isSyncChunk || isSyntheticKeyChunk) || !dataRateLimiter.allow(now)) return protocolFailure()
+                } else if (isSyncChunk || isSyntheticKeyChunk || !(if (isSyncControl) syncRateLimiter else rateLimiter).allow(now)) {
                     return Termination(
                         DeviceConnectionStatus.FAILURE,
                         DeviceDisconnectReason.PROTOCOL_ERROR,
@@ -2384,6 +3291,33 @@ class DebugPairingController(
                             authenticatedId.fill(0)
                         }
                         if (!valid) return protocolFailure()
+                        val continuousRoundsNegotiated = syncSession != null &&
+                            localSyncVersion == SyncSession.SYNC_VERSION && hello.sync_version == SyncSession.SYNC_VERSION &&
+                            localSyncRoundsVersion == CONTINUOUS_SYNC_ROUNDS_VERSION &&
+                            hello.sync_rounds_version == CONTINUOUS_SYNC_ROUNDS_VERSION
+                        if (continuousRoundsNegotiated && syncSession?.enableContinuousRounds() != true) {
+                            return protocolFailure()
+                        }
+                        keyTransferVersion = if (keyTransfer != null || canSendVaultKey()) {
+                            minOf(hello.synthetic_key_transfer_version, DebugKeyTransferSender.CAPABILITY_VERSION)
+                        } else 0
+                        syntheticTransferNegotiated = keyTransferVersion >= 1
+                        keySenderEnabled = keyTransferVersion >= DebugKeyTransferSender.CAPABILITY_VERSION
+                        android.util.Log.i(
+                            "KryptoPassKeySend",
+                            "Key transfer negotiated version=$keyTransferVersion receiver=${keyTransfer != null} sender=$keySenderEnabled",
+                        )
+                        android.util.Log.i("KryptoPassSync", "Negotiated local_version=$localSyncVersion remote_version=${hello.sync_version} continuous=$continuousRoundsNegotiated")
+                        org.kryptopass.android.sync.SyncActivity.sessionConnected(
+                            syncSession != null && hello.sync_version == SyncSession.SYNC_VERSION,
+                        )
+                        syncSession?.start(localSyncVersion, hello.sync_version)
+                        continuousSyncRoundsAvailable = continuousRoundsNegotiated &&
+                            syncSession?.state == SyncSession.State.RUNNING
+                        publishSyncProgress()
+                        if (syncSession?.state == SyncSession.State.FAILED) {
+                            suspendSyncOrTerminate(syncSession.failureCode)?.let { return it }
+                        }
                         var notifyReconnected = false
                         synchronized(metadataTransitionLock) {
                             synchronized(operationLock) {
@@ -2438,11 +3372,8 @@ class DebugPairingController(
                             return protocolFailure()
                         }
                         lastReceivedNonce = nonce
-                        session.sendMessage(
-                            MessageType.MESSAGE_TYPE_SESSION_PONG,
-                            SessionPong(nonce = nonce),
-                            SESSION_IO_TIMEOUT_MS,
-                        )
+                        if (pendingPongs.size >= MAX_PENDING_PONGS) return protocolFailure()
+                        pendingPongs.addLast(nonce)
                     }
                     MessageType.MESSAGE_TYPE_SESSION_PONG -> {
                         if (!connected) return protocolFailure()
@@ -2453,6 +3384,8 @@ class DebugPairingController(
                     }
                     MessageType.MESSAGE_TYPE_SESSION_CLOSE -> {
                         val close = decoded.payload as? SessionClose ?: return protocolFailure()
+                        val closeReason = SessionCloseReason.entries.firstOrNull { it.wireValue == close.reason }
+                        recoveryLog("remote_close", closeReason?.name ?: "UNKNOWN")
                         return when (close.reason) {
                             SessionCloseReason.USER_REQUESTED.wireValue -> {
                                 if (!disableIntentForRemoteUserRequest()) {
@@ -2478,7 +3411,89 @@ class DebugPairingController(
                             )
                         }
                     }
+                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_OFFER -> {
+                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
+                        val offer = decoded.payload as? SyntheticKeyOffer ?: return protocolFailure()
+                        val transfer = keyTransfer
+                        // One operation per session across both directions (docs/key-transfer-v3.md).
+                        if (transfer == null || keySender.active) {
+                            android.util.Log.w(
+                                "KryptoPassKeySend",
+                                "Incoming key offer refused receiver=${transfer != null} sending=${keySender.active}",
+                            )
+                            session.sendMessage(
+                                MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT,
+                                SyntheticKeyAbort(transfer_id = offer.transfer_id, code = AbortCode.ABORT_CODE_FAILED),
+                                SESSION_IO_TIMEOUT_MS,
+                            )
+                            continue
+                        }
+                        if (!transfer.onOffer(
+                                offer,
+                                negotiatedVersion = minOf(keyTransferVersion, DebugSyntheticKeyTransfer.CAPABILITY_VERSION),
+                                allowHumanAcceptance = canApproveSyntheticKeyTransfer(),
+                            )
+                        ) return protocolFailure()
+                    }
+                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK -> {
+                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
+                        val transfer = keyTransfer ?: return protocolFailure()
+                        val chunk = decoded.payload as? SyntheticKeyChunk ?: return protocolFailure()
+                        if (!transfer.onChunk(chunk)) return protocolFailure()
+                    }
+                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_COMPLETE -> {
+                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
+                        val transfer = keyTransfer ?: return protocolFailure()
+                        val complete = decoded.payload as? SyntheticKeyComplete ?: return protocolFailure()
+                        transfer.onComplete(complete)?.let { abort ->
+                            session.sendMessage(abort.type, abort.payload, SESSION_IO_TIMEOUT_MS)
+                        }
+                    }
+                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT -> {
+                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
+                        val abort = decoded.payload as? SyntheticKeyAbort ?: return protocolFailure()
+                        if (keySender.owns(abort.transfer_id.toByteArray())) {
+                            keySender.onAbort(abort)
+                        } else {
+                            val transfer = keyTransfer ?: return protocolFailure()
+                            if (!transfer.onRemoteAbort(abort)) return protocolFailure()
+                        }
+                    }
+                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_DECISION -> {
+                        if (!connected || !keySenderEnabled) return protocolFailure()
+                        val decision = decoded.payload as? SyntheticKeyDecision ?: return protocolFailure()
+                        // A stale decision is a transfer error, never a session teardown.
+                        keySender.onDecision(decision)
+                    }
+                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_RECEIPT -> {
+                        if (!connected || !keySenderEnabled) return protocolFailure()
+                        val receipt = decoded.payload as? SyntheticKeyReceipt ?: return protocolFailure()
+                        keySender.onReceipt(receipt)
+                    }
+                    MessageType.MESSAGE_TYPE_SYNC_HELLO,
+                    MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
+                    MessageType.MESSAGE_TYPE_SYNC_REQUEST,
+                    MessageType.MESSAGE_TYPE_SYNC_CHUNK,
+                    MessageType.MESSAGE_TYPE_SYNC_COMMIT,
+                    MessageType.MESSAGE_TYPE_SYNC_ACK,
+                    MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> {
+                        if (!connected) return protocolFailure()
+                        val engine = syncSession ?: return protocolFailure()
+                        // After a local Sync failure the peer may still send its pending round.
+                        if (!syncSuspended) {
+                            logSyncFrame("rx", decoded.messageType, decoded.payload)
+                            engine.onMessage(decoded.messageType, decoded.payload)
+                            publishSyncProgress()
+                            if (engine.state == SyncSession.State.FAILED) {
+                                suspendSyncOrTerminate(engine.failureCode)?.let { return it }
+                            }
+                        }
+                    }
                     else -> return protocolFailure()
+                }
+
+                if (connected && !sentOutboundFrame) {
+                    sendOnePendingFrame()?.let { return it }
                 }
             }
         }
@@ -2575,6 +3590,10 @@ class DebugPairingController(
         private fun isCurrent(): Boolean = synchronized(operationLock) {
             activeSession === this && activeSession?.generation == generation
         }
+
+        fun ownsSyntheticKeyTransfer(transfer: DebugSyntheticKeyTransfer): Boolean =
+            syntheticKeyTransfer === transfer && isCurrent() && request.get() == null &&
+                !humanStopRequested.get() && !completed.get()
 
         private fun disconnectReason(reason: SessionCloseReason): DeviceDisconnectReason = when (reason) {
             SessionCloseReason.USER_REQUESTED -> DeviceDisconnectReason.USER_REQUESTED
@@ -2730,6 +3749,7 @@ class DebugPairingController(
                 if (request.get() != null) {
                     return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
                 }
+                ensureEndpointPolicy(endpoint)
                 val attemptTransport = if (endpoint.isInternetMode) {
                     val localId = checkNotNull(identity).publicIdentity().deviceId()
                     val roomId = decodeLowerHex(checkNotNull(endpoint.roomHex), INTERNET_ROOM_BYTES)
@@ -2760,6 +3780,7 @@ class DebugPairingController(
                 } else {
                     DebugWebRtcTransport.forReconnect(appContext, endpoint.host, endpoint.port)
                 }
+                if (!endpoint.isInternetMode) prepareLanPolicy(attemptTransport, endpoint.host)
                 transport = attemptTransport
                 recoveryTransport.set(attemptTransport)
                 recoveryCancellation.set(cancellation)
@@ -2976,7 +3997,7 @@ class DebugPairingController(
         WINDOW_EXPIRED,
     }
 
-    private class ControlRateLimiter {
+    private class ControlRateLimiter(private val maximum: Int = MAX_CONTROL_MESSAGES_PER_SECOND) {
         private var windowStart = System.nanoTime()
         private var count = 0
 
@@ -2986,7 +4007,7 @@ class DebugPairingController(
                 count = 0
             }
             count++
-            return count <= MAX_CONTROL_MESSAGES_PER_SECOND
+            return count <= maximum
         }
     }
 
@@ -3009,6 +4030,17 @@ class DebugPairingController(
             deliveredReadySnapshot = true
             lastRevision = value.revision
             invoke(value)
+        }
+
+        /**
+         * A replaced directory restarts its revisions; forget the old ones so the screen
+         * shows the new directory, or its absence, without having to resubscribe.
+         */
+        @Synchronized
+        fun restart() {
+            lastRevision = -1L
+            deliveredReadySnapshot = false
+            deliveredLoadingSnapshot = false
         }
 
         @Synchronized
@@ -3072,11 +4104,14 @@ class DebugPairingController(
             val lanEndpoint = RecoveryEndpoint(value.host, value.port, durableMode = true)
             while (true) {
                 val current = endpoint.get()
-                if (current.isInternetMode) {
-                    return
-                }
+                val state = networkPrivacy.currentState()
+                if (!DebugRecoveryRoutePolicy.preferLan(current.isInternetMode, true,
+                        state.lanAllowed, state.settings.relayOnly)) return
+                if (current == lanEndpoint) return
                 if (endpoint.compareAndSet(current, lanEndpoint)) {
                     recoverySignal.signal()
+                    // Wake an Internet wait immediately; cleanup starts a fresh LAN attempt.
+                    if (current.isInternetMode) cancel()
                     return
                 }
             }
@@ -3153,18 +4188,23 @@ class DebugPairingController(
 
     companion object {
         private const val SESSION_TIMEOUT_MS = 120_000L
+        // Short enough that an unreachable LAN address falls back to the relay quickly.
+        private const val AUTO_LAN_TIMEOUT_MS = 8_000L
         private const val MAX_RESUME_CONNECT_MILLIS = 30_000L
         private const val SESSION_VERSION = 1
+        private const val CONTINUOUS_SYNC_ROUNDS_VERSION = 1
         private const val SESSION_IO_TIMEOUT_MS = 3_000L
         private const val HELLO_TIMEOUT_NANOS = 30_000_000_000L
         private const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
         private const val RECEIVE_POLL_NANOS = 250_000_000L
+        private const val SYNC_OUTBOUND_POLL_NANOS = 1_000_000L
         private const val MAX_RECEIVE_TIMEOUT_MILLIS = 250L
         private const val PING_INTERVAL_NANOS = 3_000_000_000L
         private const val PONG_TIMEOUT_NANOS = 6_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val CONTROL_RATE_WINDOW_NANOS = 1_000_000_000L
         private const val MAX_CONTROL_MESSAGES_PER_SECOND = 32
+        private const val MAX_PENDING_PONGS = 32
         private const val MAX_RECOVERY_ATTEMPTS = 5
         private const val MAX_DURABLE_DRAIN_SECONDS = 8L
         private const val DRAIN_POLL_MILLIS = 25L

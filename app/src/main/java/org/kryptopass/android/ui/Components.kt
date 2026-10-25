@@ -175,18 +175,19 @@ fun KindBadge(
 ) {
     val extended = LocalKryptoColors.current
     val isDark = extended.isDark
-    val isGoogle = !isFolder && (
+    val picture = appearance.picture.takeIf { !isFolder }
+    val isGoogle = !isFolder && picture == null && appearance.themeIcon == null && (
         appearance.image == "kp-google" ||
         appearance.icon == "kp-google" ||
         appearance.favicon.contains("google", ignoreCase = true) ||
         (title != null && (title.contains("correo", ignoreCase = true) || title.contains("google", ignoreCase = true)))
     )
-    val hasFavicon = !isFolder && (isGoogle || appearance.favicon.isNotEmpty())
+    val hasFavicon = !isFolder && picture == null && (isGoogle || appearance.favicon.isNotEmpty())
 
     val palette = if (isFolder) FolderPalette else KindPalettes[kind] ?: KindPalettes.getValue(EntryKind.LOGIN)
     val customCol = appearance.color?.let { Color(it.toInt()) }
     val badgeBg = when {
-        hasFavicon -> Color.White
+        picture != null || hasFavicon -> Color.White
         customCol != null -> if (isDark) customCol.copy(alpha = 0.25f) else customCol.copy(alpha = 0.16f)
         isDark -> palette.bgDark
         else -> palette.bgLight
@@ -199,6 +200,7 @@ fun KindBadge(
 
     val icon = when {
         isFolder -> Icons.Outlined.Folder
+        appearance.themeIcon != null -> appearance.themeIcon
         appearance.icon == "shield" -> Icons.Outlined.Shield
         appearance.icon == "folder" -> Icons.Outlined.Folder
         appearance.icon == "work" -> Icons.Outlined.WorkOutline
@@ -212,10 +214,16 @@ fun KindBadge(
         modifier = modifier.size(size),
         shape = RoundedCornerShape(radius),
         color = badgeBg,
-        border = if (hasFavicon && !isDark) BorderStroke(1.dp, Color(0xFFE2E8F0)) else null,
+        border = if ((picture != null || hasFavicon) && !isDark) BorderStroke(1.dp, Color(0xFFE2E8F0)) else null,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (isGoogle) {
+            if (picture != null) {
+                Image(
+                    bitmap = picture,
+                    contentDescription = null,
+                    modifier = Modifier.size(size * 0.72f),
+                )
+            } else if (isGoogle) {
                 Image(
                     painter = painterResource(R.drawable.ic_google_logo),
                     contentDescription = "Google",

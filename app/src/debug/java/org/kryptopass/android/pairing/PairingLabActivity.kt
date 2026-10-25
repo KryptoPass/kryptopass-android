@@ -27,7 +27,8 @@ import org.kryptopass.pairinglab.LocalDecision
 
 /** Explicit debug entry point; no vault keys or production identities are available here. */
 class PairingLabActivity : AppCompatActivity() {
-    private var controller: DebugPairingController? = null
+    private var controller: DebugConnectionOwner? = null
+    private var uiLease: DebugUiLease? = null
     private lateinit var status: TextView
     private lateinit var sas: TextView
     private lateinit var code: EditText
@@ -163,7 +164,15 @@ class PairingLabActivity : AppCompatActivity() {
         }
         active = true
         val epoch = ++generation
-        controller = DebugPairingController(applicationContext, object : DebugPairingController.Ui {
+        val owner = try {
+            DebugConnectionOwner.get(applicationContext)
+        } catch (_: IllegalStateException) {
+            status.text = "La conexión anterior sigue cerrándose. Vuelve a intentarlo o reinicia la app."
+            buttons.values.forEach { it.isEnabled = false }
+            return
+        }
+        controller = owner
+        uiLease = owner.attachUi(object : DebugConnectionUi {
             override fun onStatus(status: PairingLabUiStatus) {
                 runOnUiThread { if (active && generation == epoch) update(status) }
             }
@@ -196,7 +205,8 @@ class PairingLabActivity : AppCompatActivity() {
         pendingNetworkAction = null
         stopDiscovery()
         dismissSas()
-        controller?.close()
+        uiLease?.close()
+        uiLease = null
         controller = null
         code.text.clear()
         lanHost.text.clear()
@@ -346,6 +356,7 @@ class PairingLabActivity : AppCompatActivity() {
             PairingLabUiStatus.NEEDS_PAIRING -> "Desktop no está autorizado en este perfil. Usa una invitación de vinculación nueva y verifica los siete emojis."
             PairingLabUiStatus.WRONG_DEVICE -> "El código no corresponde al dispositivo seleccionado."
             PairingLabUiStatus.FAILED -> "No se pudo completar el emparejamiento. Comprueba el código y Desktop."
+            PairingLabUiStatus.TURN_UNAVAILABLE -> "TURN no está configurado o no pudo entregar credenciales. Revisa la configuración de retransmisión."
             PairingLabUiStatus.CONNECTION_ERROR -> "No se pudo abrir el canal con Desktop. Crea un código nuevo en Desktop y vuelve a pegarlo aquí. El perfil se conserva."
             PairingLabUiStatus.CLOSING -> "Cerrando la conexión y cancelando el intento…"
             PairingLabUiStatus.CLOSED -> "Conexión cerrada. Puedes pegar una invitación nueva; los datos del perfil se conservan."

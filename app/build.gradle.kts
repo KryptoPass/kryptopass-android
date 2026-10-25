@@ -46,6 +46,36 @@ android {
         abortOnError = true
         checkReleaseBuilds = true
     }
+
+    packaging {
+        resources.merges += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
+    }
+}
+
+val generatedSyntheticSyncAssets = layout.buildDirectory.dir("generated/syntheticSync/debug/assets")
+val prepareSyntheticSyncDebugAssets = tasks.register<Exec>("prepareSyntheticSyncDebugAssets") {
+    val generator = rootProject.layout.projectDirectory.file("scripts/prepare_synthetic_sync_fixture.py")
+    val cacheOverride = providers.environmentVariable("KP_SYNTHETIC_FIXTURE_DIR")
+
+    inputs.file(generator)
+    inputs.property("fixtureCacheOverride", cacheOverride.orElse(""))
+    commandLine(
+        buildList {
+            add("python3")
+            add(generator.asFile.absolutePath)
+            add("--stage")
+            add(generatedSyntheticSyncAssets.get().asFile.absolutePath)
+            if (cacheOverride.isPresent) {
+                add("--directory")
+                add(cacheOverride.get())
+            }
+        },
+    )
+}
+
+android.sourceSets.getByName("debug").assets.srcDir(generatedSyntheticSyncAssets.get().asFile)
+tasks.matching { it.name == "preDebugBuild" }.configureEach {
+    dependsOn(prepareSyntheticSyncDebugAssets)
 }
 
 // The debug pairing backend uses strict SQLite OpenParams policy available from API28.
@@ -58,6 +88,9 @@ androidComponents {
 dependencies {
     implementation(project(":core-protocol"))
     implementation(project(":device-core"))
+    implementation(project(":openpgp-core"))
+    implementation(project(":keyring-core"))
+    implementation(project(":sync-core"))
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.appcompat)
@@ -76,5 +109,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.torann)
     androidTestImplementation(libs.androidx.test.espresso)
 }

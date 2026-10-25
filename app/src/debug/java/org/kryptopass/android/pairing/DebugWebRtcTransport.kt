@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.RouteInfo
 import android.os.Looper
 import android.util.JsonReader
 import android.util.JsonToken
@@ -32,6 +31,7 @@ import org.kryptopass.pairinglab.LabTransportFrame
 import org.kryptopass.pairinglab.PairingLabTransportError
 import org.kryptopass.pairinglab.PairingLabTransportException
 import okhttp3.OkHttpClient
+import okhttp3.Dns
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.WebSocket
@@ -84,6 +84,14 @@ class DebugWebRtcTransport private constructor(
     private var okHttpClient: OkHttpClient? = null
     private var turnBrokerCall: Call? = null
     private var internetIceBundle: DebugInternetIceBundle? = null
+    @Volatile
+    private var internetNetworkCapture: DebugInternetNetworkCapture? = null
+    @Volatile
+    private var internetNetworkCaptureIsCurrent: (DebugInternetNetworkCapture) -> Boolean = { false }
+    @Volatile
+    private var lanNetworkCapture: DebugLanNetworkCapture? = null
+    @Volatile
+    private var lanNetworkCaptureIsCurrent: (DebugLanNetworkCapture) -> Boolean = { false }
     private var observedInfo: LabConnectionInfo? = null
     private var observedInfoAt = 0L
     private var statsRequestedAt = 0L
@@ -182,6 +190,11 @@ class DebugWebRtcTransport private constructor(
     private var stage = WebRtcStage.FACTORY
     private var usableLocalCandidateObserved = false
     private var lastLocalCandidateNanos = 0L
+    private var localSrflxCandidateObserved = false
+    private var localRelayCandidateObserved = false
+    private var turnServersConfigured = false
+    private var connectStartedNanos = 0L
+    private var localGatheringStartedNanos = 0L
     private var incomingAssembly: IncomingAssembly? = null
     private val incomingFrames = ArrayDeque<LabTransportFrame>()
 
@@ -203,7 +216,8 @@ class DebugWebRtcTransport private constructor(
             internetExpectedSessionIdBytes == null && port in 1..65535 && DebugLanAddress.isAllowed(host) &&
             (!resumeMode && (sessionIdBytes.size == SESSION_ID_SIZE && sessionIdBytes.any { it != 0.toByte() }) ||
                 (resumeMode && sessionId == null)) &&
-            (!resumeMode && durableLocalDeviceIdHex == null) &&
+            // Only a resume session may carry the durable local DeviceId.
+            (resumeMode || durableLocalDeviceIdHex == null) &&
             (durableLocalId == null || DURABLE_DEVICE_ID.matches(durableLocalId) &&
                 durableLocalId != "0".repeat(64))
         if (!validInternet && !validLan) {
@@ -219,6 +233,67 @@ class DebugWebRtcTransport private constructor(
      */
     override fun connect() = connect(CONNECT_TIMEOUT_MS)
 
+    private fun ensureInternetPolicyCurrent() {
+        ensureNetworkPolicyCurrent()
+    }
+
+    /** Bind an Internet transport to the effective app-default Network before any network I/O. */
+    internal fun configureNetworkPolicy(
+        capture: DebugInternetNetworkCapture,
+        isCurrent: (DebugInternetNetworkCapture) -> Boolean,
+    ) {
+        synchronized(stateLock) {
+            if (!internetMode || connectStarted.get() || closed) {
+                throw transportFailure(PairingLabTransportError.CLOSED)
+            }
+            internetNetworkCapture = capture
+            internetNetworkCaptureIsCurrent = isCurrent
+        }
+        ensureNetworkPolicyCurrent()
+    }
+
+    /** LAN discovery and direct sockets are separately authorized and generation-bound. */
+    internal fun configureLanNetworkPolicy(
+        capture: DebugLanNetworkCapture,
+        isCurrent: (DebugLanNetworkCapture) -> Boolean,
+    ) {
+        synchronized(stateLock) {
+            if (internetMode || connectStarted.get() || closed) {
+                throw transportFailure(PairingLabTransportError.CLOSED)
+            }
+            lanNetworkCapture = capture
+            lanNetworkCaptureIsCurrent = isCurrent
+        }
+        ensureNetworkPolicyCurrent()
+    }
+
+    internal fun networkPolicyCapture(): DebugInternetNetworkCapture? = internetNetworkCapture
+
+    internal fun isNetworkPolicyCurrent(): Boolean = runCatching {
+        ensureNetworkPolicyCurrent()
+        true
+    }.getOrDefault(false)
+
+    private fun ensureNetworkPolicyCurrent() {
+        if (internetMode) {
+            val capture = internetNetworkCapture ?: throw transportFailure(PairingLabTransportError.CANCELLED)
+            if (!internetNetworkCaptureIsCurrent(capture)) {
+                throw transportFailure(PairingLabTransportError.CANCELLED)
+            }
+        } else if (lanNetworkCapture != null) {
+            val capture = checkNotNull(lanNetworkCapture)
+            if (!lanNetworkCaptureIsCurrent(capture)) {
+                throw transportFailure(PairingLabTransportError.CANCELLED)
+            }
+            if (capture.targetHost != null && capture.targetHost != host) {
+                throw transportFailure(PairingLabTransportError.CANCELLED)
+            }
+        } else {
+            // LAN signaling and the direct socket need an explicit process-owned generation too.
+            throw transportFailure(PairingLabTransportError.CANCELLED)
+        }
+    }
+
     /** Connects within a caller-owned monotonic deadline. */
     fun connect(timeoutMillis: Long) {
         requireWorkerThread()
@@ -232,9 +307,17 @@ class DebugWebRtcTransport private constructor(
         }
 
         val connectionDeadline = deadlineAfter(minOf(timeoutMillis, CONNECT_TIMEOUT_MS))
+        synchronized(stateLock) { connectStartedNanos = System.nanoTime() }
         try {
+            ensureInternetPolicyCurrent()
             setStage(WebRtcStage.FACTORY)
             createPeerConnection()
+            ensureInternetPolicyCurrent()
+            // Gather while the signaling rendezvous runs; the offer itself still waits
+            // for READY/RESUME, so overlapping only removes gathering from the critical path.
+            setStage(WebRtcStage.LOCAL_OFFER)
+            startLocalOffer(connectionDeadline)
+            ensureInternetPolicyCurrent()
             setStage(WebRtcStage.WEBSOCKET)
             val client = createOkHttpClient()
             installClient(client)
@@ -265,9 +348,12 @@ class DebugWebRtcTransport private constructor(
             }
 
             setStage(WebRtcStage.LOCAL_ICE)
-            val offer = createLocalOffer(connectionDeadline)
+            val offer = awaitGatheredOffer(connectionDeadline)
+            ensureInternetPolicyCurrent()
             val offerSdp = sanitizeLocalOfferSdp(offer.description)
                 ?: throw transportFailure(PairingLabTransportError.IO)
+            ensureInternetPolicyCurrent()
+            Log.i(LOG_TAG, "WebRTC offer ready ${candidateTypeSummary(offerSdp)}")
             val offerJson = encodeSignal("offer", offerSdp)
             synchronized(stateLock) {
                 throwIfTerminatedLocked()
@@ -286,6 +372,7 @@ class DebugWebRtcTransport private constructor(
                 remoteAnswer ?: throw transportFailure(PairingLabTransportError.IO)
             }
             if (!isSafeDataOnlySdp(answerSdp)) throw transportFailure(PairingLabTransportError.IO)
+            Log.i(LOG_TAG, "WebRTC answer received ${candidateTypeSummary(answerSdp)}")
             applyRemoteAnswer(answerSdp, connectionDeadline)
 
             setStage(WebRtcStage.DATA_CHANNEL)
@@ -297,10 +384,12 @@ class DebugWebRtcTransport private constructor(
         } catch (error: PairingLabTransportException) {
             terminate(error.error)
             throw error
-        } catch (_: LinkageError) {
+        } catch (failure: LinkageError) {
+            logSetupFailure(failure)
             terminate(PairingLabTransportError.IO)
             throw transportFailure(PairingLabTransportError.IO)
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            logSetupFailure(failure)
             val error = currentFailureCode() ?: PairingLabTransportError.IO
             terminate(error)
             throw transportFailure(error)
@@ -310,6 +399,7 @@ class DebugWebRtcTransport private constructor(
     /** Sends one complete lane/length/offset-framed message with a bounded reliable queue. */
     override fun send(channel: Channel, frame: ByteArray, timeoutMillis: Long) {
         requireWorkerThread()
+        ensureNetworkPolicyCurrent()
         if (frame.isEmpty() || frame.size > ProtocolLimits.MAX_FRAME_SIZE) {
             throw transportFailure(PairingLabTransportError.FRAME_TOO_LARGE)
         }
@@ -369,6 +459,7 @@ class DebugWebRtcTransport private constructor(
     /** Returns the next complete frame, or null when this receive call expires. */
     override fun receive(timeoutMillis: Long): LabTransportFrame? {
         requireWorkerThread()
+        ensureNetworkPolicyCurrent()
         synchronized(stateLock) {
             if (incomingFrames.isNotEmpty()) return incomingFrames.removeFirst()
             throwIfTerminatedLocked()
@@ -419,7 +510,7 @@ class DebugWebRtcTransport private constructor(
                 "Internet ICE broker configured turnServers=${bundle.turnServerCount} relayOnly=${bundle.relayOnly}",
             )
             DebugInternetIceBundle.BrokerState.UNAVAILABLE ->
-                Log.w(LOG_TAG, "Internet TURN unavailable; using STUN/direct")
+                Log.w(LOG_TAG, if (bundle.relayOnly) "Internet TURN unavailable; blocked" else "Internet TURN unavailable; using system route")
         }
     }
 
@@ -473,20 +564,27 @@ class DebugWebRtcTransport private constructor(
     override fun toString(): String = "DebugWebRtcTransport([redacted])"
 
     private fun createPeerConnection() {
-        val factory = createFactory(applicationContext)
+        ensureInternetPolicyCurrent()
+        val selectedIceBundle = synchronized(stateLock) { internetIceBundle }
+        val capture = internetNetworkCapture
+        val relayOnly = capture?.relayOnly == true || selectedIceBundle?.relayOnly == true
+        val factory = createFactory(
+            applicationContext,
+            if (internetMode) checkNotNull(capture).networkIgnoreMask
+            else checkNotNull(lanNetworkCapture).networkIgnoreMask,
+        )
         if (!installFactory(factory)) {
             runCatching { factory.dispose() }
             throw currentFailure()
         }
 
-        val selectedIceBundle = synchronized(stateLock) { internetIceBundle }
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
             iceServers = if (internetMode) {
-                DebugInternetTransportConfig.iceServers(selectedIceBundle)
+                DebugInternetTransportConfig.iceServers(selectedIceBundle, relayOnly)
             } else {
                 emptyList()
             }
-            iceTransportsType = if (selectedIceBundle?.relayOnly == true) {
+            iceTransportsType = if (relayOnly) {
                 PeerConnection.IceTransportsType.RELAY
             } else {
                 PeerConnection.IceTransportsType.ALL
@@ -495,6 +593,11 @@ class DebugWebRtcTransport private constructor(
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             iceCandidatePoolSize = 0
         }
+        val turnConfigured = configuration.iceServers.any { server ->
+            server.urls.any { url -> url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true) }
+        }
+        synchronized(stateLock) { turnServersConfigured = turnConfigured }
+        setStage(WebRtcStage.PEER_CONNECTION)
         val peer = factory.createPeerConnection(configuration, MediaConstraints(), peerObserver)
             ?: throw transportFailure(PairingLabTransportError.IO)
         if (!installPeerConnection(peer)) {
@@ -509,6 +612,7 @@ class DebugWebRtcTransport private constructor(
             protocol = ""
             negotiated = false
         }
+        setStage(WebRtcStage.DATA_CHANNEL_CREATE)
         val channel = peer.createDataChannel(DATA_CHANNEL_LABEL, init)
             ?: throw transportFailure(PairingLabTransportError.IO)
         channel.registerObserver(newDataChannelObserver(channel))
@@ -518,7 +622,8 @@ class DebugWebRtcTransport private constructor(
         }
     }
 
-    private fun createLocalOffer(connectionDeadline: Long): SessionDescription {
+    /** Creates and applies the local offer so ICE gathering starts; the SDP is read later. */
+    private fun startLocalOffer(connectionDeadline: Long) {
         val peer = synchronized(stateLock) {
             throwIfTerminatedLocked()
             peerConnection ?: throw transportFailure(PairingLabTransportError.CLOSED)
@@ -548,6 +653,7 @@ class DebugWebRtcTransport private constructor(
             localOffer ?: throw transportFailure(PairingLabTransportError.IO)
         }
 
+        synchronized(stateLock) { localGatheringStartedNanos = System.nanoTime() }
         peer.setLocalDescription(
             object : SdpObserver {
                 override fun onCreateSuccess(description: SessionDescription) = Unit
@@ -567,11 +673,33 @@ class DebugWebRtcTransport private constructor(
             },
             offer,
         )
+    }
 
-        val gatheringDeadline = minOf(connectionDeadline, deadlineAfter(ICE_GATHER_TIMEOUT_MS))
+    /**
+     * Returns a complete candidate snapshot for the offer (no Trickle ICE yet). Deadlines run
+     * from the start of gathering, which overlaps the signaling rendezvous.
+     */
+    private fun awaitGatheredOffer(connectionDeadline: Long): SessionDescription {
+        val peer = synchronized(stateLock) {
+            throwIfTerminatedLocked()
+            peerConnection ?: throw transportFailure(PairingLabTransportError.CLOSED)
+        }
+        val gatheringStarted = synchronized(stateLock) { localGatheringStartedNanos }
+        val gatheringDeadline = minOf(connectionDeadline, nanosAfter(gatheringStarted, ICE_GATHER_TIMEOUT_MS))
         // Android's network monitor starts asynchronously. COMPLETE can arrive while it
         // has only loopback; wait for a usable LAN candidate, including late interfaces.
         awaitState(gatheringDeadline) { localDescriptionSet && usableLocalCandidateObserved }
+        // A quiet period alone can snapshot before the STUN/TURN replies that make an
+        // Internet path possible, so wait (bounded) for the candidate type that matters.
+        val reachableWaitMillis = reachableCandidateWaitMillis()
+        val waitForRelay = synchronized(stateLock) { turnServersConfigured }
+        val gatherReason = when {
+            reachableWaitMillis == 0L -> "usable"
+            awaitStateUntil(minOf(gatheringDeadline, nanosAfter(gatheringStarted, reachableWaitMillis))) {
+                if (waitForRelay) localRelayCandidateObserved else localSrflxCandidateObserved
+            } -> if (waitForRelay) "relay_ready" else "srflx_ready"
+            else -> "deadline"
+        }
         synchronized(stateLock) {
             while (true) {
                 throwIfTerminatedLocked()
@@ -588,8 +716,16 @@ class DebugWebRtcTransport private constructor(
         // Native getters can invoke the signaling thread; never call one while holding
         // the observer lock, because that thread also delivers candidate callbacks.
         val gathered = peer.localDescription ?: throw transportFailure(PairingLabTransportError.IO)
+        Log.i(LOG_TAG, "WebRTC offer gathered reason=$gatherReason elapsedMs=${elapsedSinceConnectMillis()}")
         // connect() filters unsupported local interfaces before applying strict SDP validation.
         return gathered
+    }
+
+    /** Zero when the first usable candidate already suffices (LAN, or relay-only filtering). */
+    private fun reachableCandidateWaitMillis(): Long = when {
+        !internetMode || isRelayOnlyPolicyActive() -> 0L
+        synchronized(stateLock) { turnServersConfigured } -> TURN_CANDIDATE_WAIT_MS
+        else -> STUN_CANDIDATE_WAIT_MS
     }
 
     private fun applyRemoteAnswer(sdp: String, connectionDeadline: Long) {
@@ -623,13 +759,25 @@ class DebugWebRtcTransport private constructor(
         awaitState(connectionDeadline) { remoteDescriptionSet }
     }
 
-    private fun createOkHttpClient(): OkHttpClient =
-        OkHttpClient.Builder()
+    private fun createOkHttpClient(): OkHttpClient {
+        ensureNetworkPolicyCurrent()
+        val capture = internetNetworkCapture
+        val route = if (internetMode) capture?.network ?: throw transportFailure(PairingLabTransportError.IO) else null
+        val socketFactory = if (internetMode) checkNotNull(route).socketFactory
+        else lanSocketFactory(applicationContext, host, checkNotNull(lanNetworkCapture))
+        return OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
+            .dns(if (route == null) Dns.SYSTEM else Dns { hostname ->
+                ensureNetworkPolicyCurrent()
+                val addresses = route.getAllByName(hostname).toList()
+                ensureNetworkPolicyCurrent()
+                addresses
+            })
             .socketFactory(
                 BoundedSocketFactory(
-                    if (internetMode) SocketFactory.getDefault() else lanSocketFactory(applicationContext, host),
+                    socketFactory,
                     MAX_SIGNAL_SOCKET_BYTES,
+                    ::ensureNetworkPolicyCurrent,
                 ),
             )
             .followRedirects(false)
@@ -651,6 +799,7 @@ class DebugWebRtcTransport private constructor(
             .readTimeout(0L, TimeUnit.MILLISECONDS)
             .writeTimeout(WEBSOCKET_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .build()
+    }
 
     private fun signalingUrl(): String {
         if (internetMode) {
@@ -678,41 +827,37 @@ class DebugWebRtcTransport private constructor(
     }
 
     /** Prefer the Wi-Fi/Ethernet network that owns a matching private LAN route. */
-    private fun lanSocketFactory(context: Context, literalHost: String): SocketFactory {
+    private fun lanSocketFactory(
+        context: Context,
+        literalHost: String,
+        capture: DebugLanNetworkCapture,
+    ): SocketFactory {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return SocketFactory.getDefault()
+            ?: throw java.io.IOException("LAN network inventory unavailable")
+        if (capture.targetHost != null && capture.targetHost != literalHost) {
+            throw java.io.IOException("LAN target changed")
+        }
         val destination = try {
             // literalHost has already passed the strict IPv4/IPv6 allowlist; this cannot perform DNS.
             InetAddress.getByName(literalHost)
         } catch (_: Exception) {
-            return SocketFactory.getDefault()
+            throw java.io.IOException("LAN destination unavailable")
         }
-        val candidates = try { manager.allNetworks.toList() } catch (_: Exception) { emptyList() }
-        var bestNetwork: Network? = null
-        var bestScore = -1
-        for (network in candidates) {
-            val capabilities = try { manager.getNetworkCapabilities(network) } catch (_: Exception) { null } ?: continue
-            val wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            val ethernet = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            if (!wifi && !ethernet) continue
-            val properties = try { manager.getLinkProperties(network) } catch (_: Exception) { null } ?: continue
-            val matchingPrefix = properties.routes.asSequence()
-                .mapNotNull { route -> route.takeIf { matches(it, destination) }?.destination?.prefixLength }
-                .maxOrNull() ?: continue
-            val score = matchingPrefix * 4 + if (wifi) 2 else 1
-            if (score > bestScore) {
-                bestScore = score
-                bestNetwork = network
-            }
+        val selected = capture.network
+        val capabilities = try { manager.getNetworkCapabilities(selected) } catch (_: Exception) { null }
+            ?: throw java.io.IOException("LAN network inventory unavailable")
+        if (capture.allowPhysicalNetworkException &&
+            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        ) throw java.io.IOException("LAN exception route unavailable")
+        val properties = try { manager.getLinkProperties(selected) } catch (_: Exception) { null }
+            ?: throw java.io.IOException("LAN route unavailable")
+        if (!DebugLanRouteReachability.matches(properties.routes.map { it.destination }, destination)) {
+            throw java.io.IOException("LAN destination is outside the captured network")
         }
-        return try { bestNetwork?.socketFactory ?: SocketFactory.getDefault() }
-        catch (_: Exception) { SocketFactory.getDefault() }
-    }
-
-    private fun matches(route: RouteInfo, destination: InetAddress): Boolean = try {
-        route.destination?.contains(destination) == true
-    } catch (_: Exception) {
-        false
+        return try { selected.socketFactory } catch (_: Exception) {
+            throw java.io.IOException("LAN socket binding unavailable")
+        }
     }
 
     private fun encodeSignal(type: String, sdp: String): String {
@@ -923,6 +1068,9 @@ class DebugWebRtcTransport private constructor(
         val lines = splitSdpLines(sdp) ?: return null
         val mediaLines = lines.filter { it.startsWith("m=") }
         if (mediaLines.size != 1 || !isDataChannelMediaLine(mediaLines.single())) return null
+        val relayOnly = internetNetworkCapture?.relayOnly == true || synchronized(stateLock) {
+            internetIceBundle?.relayOnly == true
+        }
 
         val safeLines = ArrayList<String>(lines.size)
         var candidateCount = 0
@@ -938,10 +1086,15 @@ class DebugWebRtcTransport private constructor(
                     safeLines += normalizeInternetOfferConnection(line) ?: return null
                 }
                 line.startsWith("a=candidate:") -> {
-                    if (isAllowedCandidate(line)) {
+                    val safeCandidate = DebugInternetSdpPrivacy.sanitizeCandidateLine(
+                        line,
+                        relayOnly,
+                        ::isAllowedCandidate,
+                    )
+                    if (safeCandidate != null) {
                         candidateCount += 1
                         if (candidateCount > MAX_CANDIDATES) return null
-                        safeLines += line
+                        safeLines += safeCandidate
                     }
                 }
                 line.startsWith("a=candidate") -> Unit
@@ -1095,6 +1248,38 @@ class DebugWebRtcTransport private constructor(
         return true
     }
 
+    private fun isAllowedLocalCandidate(line: String): Boolean {
+        if (!isAllowedCandidate(line)) return false
+        return !isRelayOnlyPolicyActive() || isRelayCandidate(line)
+    }
+
+    private fun isRelayOnlyPolicyActive(): Boolean = internetNetworkCapture?.relayOnly == true || synchronized(stateLock) {
+        internetIceBundle?.relayOnly == true
+    }
+
+    private fun isRelayCandidate(line: String): Boolean = candidateType(line) == "relay"
+
+    /** Lower-case `typ` of an `a=candidate:` line, or null when the line is not a candidate. */
+    private fun candidateType(line: String): String? = if (line.startsWith("a=candidate:")) {
+        line.removePrefix("a=candidate:").split(Regex("[ \\t]+")).getOrNull(7)?.lowercase(Locale.ROOT)
+    } else {
+        null
+    }
+
+    /** Component-one candidate counts by type; diagnostics never carry addresses or SDP. */
+    private fun candidateTypeSummary(sdp: String): String {
+        val counts = sdp.lineSequence()
+            .map { it.trimEnd('\r') }
+            .filter { line ->
+                line.startsWith("a=candidate:") &&
+                    line.removePrefix("a=candidate:").split(Regex("[ \\t]+")).getOrNull(1) == "1"
+            }
+            .groupingBy { line -> candidateType(line) ?: "other" }
+            .eachCount()
+        return "host=${counts["host"] ?: 0} srflx=${counts["srflx"] ?: 0} " +
+            "prflx=${counts["prflx"] ?: 0} relay=${counts["relay"] ?: 0}"
+    }
+
     private fun closeSignalingAfterDataChannelOpen() {
         val socket = synchronized(stateLock) {
             if (closed || !dataChannelOpen) null else webSocket.also { webSocket = null }
@@ -1212,10 +1397,30 @@ class DebugWebRtcTransport private constructor(
         }
     }
 
+    /** Like [awaitState], but reaching [deadline] returns false instead of failing the transport. */
+    private fun awaitStateUntil(deadline: Long, ready: () -> Boolean): Boolean {
+        synchronized(stateLock) {
+            while (true) {
+                throwIfTerminatedLocked()
+                ensureNetworkPolicyCurrent()
+                if (ready()) return true
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) return false
+                try {
+                    waitNanos(stateLock, remaining)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw transportFailure(PairingLabTransportError.CANCELLED)
+                }
+            }
+        }
+    }
+
     private fun awaitState(deadline: Long, ready: () -> Boolean) {
         synchronized(stateLock) {
             while (true) {
                 throwIfTerminatedLocked()
+                ensureNetworkPolicyCurrent()
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0L) throw transportFailure(PairingLabTransportError.TIMEOUT)
                 if (ready()) return
@@ -1239,8 +1444,15 @@ class DebugWebRtcTransport private constructor(
 
     private fun currentFailureCode(): PairingLabTransportError? = synchronized(stateLock) { terminalError }
 
+    /** Log code locations only: exception messages and native diagnostics can contain SDP or addresses. */
+    private fun logSetupFailure(failure: Throwable) {
+        val location = failure.stackTrace.firstOrNull()
+        Log.w(LOG_TAG, "WebRTC setup type=${failure.javaClass.simpleName} at=${location?.className}.${location?.methodName}")
+    }
+
     private fun terminate(reason: PairingLabTransportError) {
         var failedStage = WebRtcStage.FACTORY
+        var failedAfterMillis = 0L
         var activeBrokerCall: Call? = null
         val resources = synchronized(stateLock) {
             if (closedFlag.getAndSet(true)) {
@@ -1254,6 +1466,7 @@ class DebugWebRtcTransport private constructor(
                 return
             }
             failedStage = stage
+            failedAfterMillis = elapsedSinceConnectMillisLocked()
             terminalError = reason
             closed = true
             observedInfo = null
@@ -1276,7 +1489,7 @@ class DebugWebRtcTransport private constructor(
         }
         runCatching { activeBrokerCall?.cancel() }
         if (reason == PairingLabTransportError.IO || reason == PairingLabTransportError.TIMEOUT) {
-            Log.w(LOG_TAG, "WebRTC ${failedStage.name} ${reason.name}")
+            Log.w(LOG_TAG, "WebRTC ${failedStage.name} ${reason.name} elapsedMs=$failedAfterMillis")
         }
         scheduleCleanup(resources, drainOutput = reason == PairingLabTransportError.CLOSED)
     }
@@ -1389,10 +1602,18 @@ class DebugWebRtcTransport private constructor(
     }
 
     private fun setStage(value: WebRtcStage) {
-        synchronized(stateLock) {
-            if (!closed) stage = value
+        val elapsedMillis = synchronized(stateLock) {
+            if (closed) return
+            stage = value
+            elapsedSinceConnectMillisLocked()
         }
+        Log.i(LOG_TAG, "WebRTC stage=${value.name} elapsedMs=$elapsedMillis")
     }
+
+    private fun elapsedSinceConnectMillis(): Long = synchronized(stateLock) { elapsedSinceConnectMillisLocked() }
+
+    private fun elapsedSinceConnectMillisLocked(): Long =
+        if (connectStartedNanos == 0L) 0L else (System.nanoTime() - connectStartedNanos) / NANOS_PER_MILLI
 
     private fun acquireSendSlot(deadline: Long) {
         synchronized(stateLock) {
@@ -1434,6 +1655,11 @@ class DebugWebRtcTransport private constructor(
 
     private val signalingListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+            if (!runCatching(::ensureNetworkPolicyCurrent).isSuccess) {
+                webSocket.cancel()
+                terminateFromCallback(PairingLabTransportError.CANCELLED)
+                return
+            }
             var reject = false
             synchronized(stateLock) {
                 if (closed || (this@DebugWebRtcTransport.webSocket != null &&
@@ -1451,6 +1677,10 @@ class DebugWebRtcTransport private constructor(
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (shouldIgnoreSignaling(webSocket)) return
+            if (!runCatching(::ensureNetworkPolicyCurrent).isSuccess) {
+                terminateFromCallback(PairingLabTransportError.CANCELLED)
+                return
+            }
             if (internetMode) {
                 val internetStage = synchronized(stateLock) {
                     when {
@@ -1551,6 +1781,10 @@ class DebugWebRtcTransport private constructor(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (!runCatching(::ensureNetworkPolicyCurrent).isSuccess) {
+                terminateFromCallback(PairingLabTransportError.CANCELLED)
+                return
+            }
             failSignalingBeforeDataChannelOpen(webSocket)
         }
 
@@ -1614,15 +1848,23 @@ class DebugWebRtcTransport private constructor(
         }
 
         override fun onIceCandidate(candidate: IceCandidate) {
+            if (!runCatching(::ensureNetworkPolicyCurrent).isSuccess) {
+                terminateFromCallback(PairingLabTransportError.CANCELLED)
+                return
+            }
             var excessive = false
             synchronized(stateLock) {
                 if (!closed) {
                     candidateEventCount += 1
                     excessive = candidateEventCount > MAX_CANDIDATES
                     val line = if (candidate.sdp.startsWith("a=")) candidate.sdp else "a=${candidate.sdp}"
-                    if (isAllowedCandidate(line)) {
+                    if (isAllowedLocalCandidate(line)) {
                         usableLocalCandidateObserved = true
                         lastLocalCandidateNanos = System.nanoTime()
+                        when (candidateType(line)) {
+                            "srflx" -> localSrflxCandidateObserved = true
+                            "relay" -> localRelayCandidateObserved = true
+                        }
                     }
                     stateLock.notifyAll()
                 }
@@ -1653,6 +1895,10 @@ class DebugWebRtcTransport private constructor(
         }
 
         override fun onStateChange() {
+            if (!runCatching(::ensureNetworkPolicyCurrent).isSuccess) {
+                terminateFromCallback(PairingLabTransportError.CANCELLED)
+                return
+            }
             var openedSocket: WebSocket? = null
             var remoteClosed = false
             synchronized(stateLock) {
@@ -1673,6 +1919,10 @@ class DebugWebRtcTransport private constructor(
 
         override fun onMessage(buffer: DataChannel.Buffer) {
             if (closed) return
+            if (!runCatching(::ensureNetworkPolicyCurrent).isSuccess) {
+                terminateFromCallback(PairingLabTransportError.CANCELLED)
+                return
+            }
             if (!buffer.binary) {
                 terminateFromCallback(PairingLabTransportError.IO)
                 return
@@ -1779,6 +2029,9 @@ class DebugWebRtcTransport private constructor(
 
     private enum class WebRtcStage {
         FACTORY,
+        PEER_CONNECTION,
+        DATA_CHANNEL_CREATE,
+        LOCAL_OFFER,
         WEBSOCKET,
         RESUME_READY,
         LOCAL_ICE,
@@ -1797,10 +2050,11 @@ class DebugWebRtcTransport private constructor(
 
     private fun transportFailure(error: PairingLabTransportError) = PairingLabTransportException(error)
 
-    private fun deadlineAfter(timeoutMillis: Long): Long {
-        val now = System.nanoTime()
+    private fun deadlineAfter(timeoutMillis: Long): Long = nanosAfter(System.nanoTime(), timeoutMillis)
+
+    private fun nanosAfter(startNanos: Long, timeoutMillis: Long): Long {
         val duration = TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        return if (duration > 0L && now > Long.MAX_VALUE - duration) Long.MAX_VALUE else now + duration
+        return if (duration > 0L && startNanos > Long.MAX_VALUE - duration) Long.MAX_VALUE else startNanos + duration
     }
 
     private fun waitNanos(monitor: Object, nanos: Long) {
@@ -1840,6 +2094,10 @@ class DebugWebRtcTransport private constructor(
         private const val RESUME_SIGNALING_PATH = "/kp/lan/v1/resume"
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val ICE_GATHER_TIMEOUT_MS = 15_000L
+        // Bounded waits for the candidate that makes an Internet path possible; they
+        // match Desktop's answer-side caps and overlap the signaling rendezvous.
+        private const val TURN_CANDIDATE_WAIT_MS = 5_000L
+        private const val STUN_CANDIDATE_WAIT_MS = 3_000L
         private const val WEBSOCKET_TIMEOUT_MS = 10_000L
         private const val SEND_TIMEOUT_MS = 10_000L
         private const val MAX_SIGNAL_BYTES = 256 * 1024
@@ -1978,7 +2236,7 @@ class DebugWebRtcTransport private constructor(
             }
         }
 
-        private fun createFactory(context: Context): PeerConnectionFactory {
+        private fun createFactory(context: Context, networkIgnoreMask: Int): PeerConnectionFactory {
             synchronized(initializationLock) {
                 if (!webRtcInitialized) {
                     PeerConnectionFactory.initialize(
@@ -1989,35 +2247,43 @@ class DebugWebRtcTransport private constructor(
                     webRtcInitialized = true
                 }
             }
-            return PeerConnectionFactory.builder().createPeerConnectionFactory()
+            val options = PeerConnectionFactory.Options().apply {
+                this.networkIgnoreMask = networkIgnoreMask
+            }
+            return PeerConnectionFactory.builder().setOptions(options).createPeerConnectionFactory()
         }
 
         /** Socket wrapper enforcing a total inbound signaling budget before OkHttp parses it. */
         private class BoundedSocketFactory(
             private val delegate: SocketFactory,
             private val inboundLimit: Long,
+            private val beforeCreate: () -> Unit = {},
         ) : SocketFactory() {
-            override fun createSocket(): Socket = bounded(delegate.createSocket())
+            override fun createSocket(): Socket { beforeCreate(); return bounded(delegate.createSocket()) }
 
-            override fun createSocket(host: String, port: Int): Socket =
-                bounded(delegate.createSocket(host, port))
+            override fun createSocket(host: String, port: Int): Socket {
+                beforeCreate()
+                return bounded(delegate.createSocket(host, port))
+            }
 
             override fun createSocket(
                 host: String,
                 port: Int,
                 localAddress: InetAddress,
                 localPort: Int,
-            ): Socket = bounded(delegate.createSocket(host, port, localAddress, localPort))
+            ): Socket { beforeCreate(); return bounded(delegate.createSocket(host, port, localAddress, localPort)) }
 
-            override fun createSocket(address: InetAddress, port: Int): Socket =
-                bounded(delegate.createSocket(address, port))
+            override fun createSocket(address: InetAddress, port: Int): Socket {
+                beforeCreate()
+                return bounded(delegate.createSocket(address, port))
+            }
 
             override fun createSocket(
                 address: InetAddress,
                 port: Int,
                 localAddress: InetAddress,
                 localPort: Int,
-            ): Socket = bounded(delegate.createSocket(address, port, localAddress, localPort))
+            ): Socket { beforeCreate(); return bounded(delegate.createSocket(address, port, localAddress, localPort)) }
 
             private fun bounded(socket: Socket): Socket = BoundedSocket(socket, inboundLimit)
         }

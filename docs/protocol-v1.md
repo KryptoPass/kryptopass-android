@@ -7,6 +7,13 @@ byte a byte con Desktop; `:core-protocol:verifyProtocolSchema` comprueba su hash
 registrado. Protobuf transporta datos; sus bytes no son una representación
 canónica para firmas.
 
+La fase 4 añade `SyncRevision` y `SyncRevisionBatch` al esquema compartido.
+El contrato de firmas y grafo vive en [sync-model.md](sync-model.md).
+Se transportarán como contenido reensamblado de `SyncChunk`; no cambian los
+números del sobre. Generar estas clases no activa sincronización en Android.
+El motor SQLite se valida primero en Rust y luego se implementará en Kotlin,
+sin incorporar el runtime Rust a la aplicación.
+
 ## Frames y validación
 
 Cada frame contiene un `Envelope` completo, sin prefijo adicional de longitud.
@@ -124,3 +131,33 @@ no despacha mensajes Sync ni KeyTransfer.
 La recuperación LAN usa el puerto anunciado solo dentro de Noise y una nueva
 sesión por intento; ver [connection-recovery-v1.md](connection-recovery-v1.md).
 El alias de UI no forma parte del esquema ni del material de identidad.
+
+## Extensión Sync negociada — 2026-10-22
+
+`SessionHello.sync_version` (campo 5) vale 0 por defecto. Solo si ambos extremos
+anuncian 1 se inicia una ronda Sync sobre la secuencia Noise existente.
+`SyncHello.openpgp_fingerprint` (campo 4) debe coincidir exactamente con la huella
+OpenPGP local configurada (20/32 bytes). El codec admite vacío para mensajes
+legacy, pero el motor negociado lo rechaza. La red no elige la bóveda, crea
+identidades ni autoriza autores. Ninguna bóveda de usuario se configura o migra
+automáticamente. Ver [sync-session-v1.md](sync-session-v1.md) para estados,
+fragmentación, commits, ACK y límites efectivos.
+
+## Encrypted vault object integration
+
+The signed Sync revision ciphertext can contain the versioned OpenPGP vault
+object documented in [vault-sync-adapter-v1.md](vault-sync-adapter-v1.md).
+Its JSON bytes are encrypted as a complete object; revision signatures still
+cover the canonical binary revision representation, never reserialized JSON
+or Protobuf. Normal vault migration remains opt-in and pending product wiring;
+the [debug exercise](synthetic-vault-sync-v1.md) uses only public synthetic
+key material and fixed synthetic values.
+
+## Continuous Sync rounds
+
+`SessionHello.sync_rounds_version` is optional uint32 field 6: absent/0 keeps
+one round; 1 enables repeats only when both authenticated peers also agree
+on Sync v1 and locally supplied bindings. Other values disable the extension.
+Capability tags 4–6 reject duplicate fields, non-varint encodings and values
+over uint32 before decoding. See [the round contract](sync-rounds-v1.md) for
+fresh snapshots, scheduling, resource limits and single-session ownership.

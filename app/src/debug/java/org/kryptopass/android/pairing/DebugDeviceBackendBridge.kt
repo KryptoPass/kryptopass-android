@@ -12,6 +12,11 @@ import org.kryptopass.android.ui.DeviceBackendBridge
 import org.kryptopass.android.ui.DeviceInvitationPreview
 import org.kryptopass.android.ui.DeviceSasDecision
 import org.kryptopass.android.ui.DiscoveredDesktop
+import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
+import org.kryptopass.android.ui.DeviceNetworkPrivacyState
+import org.kryptopass.android.ui.SyntheticKeyTransferSnapshot
+import org.kryptopass.android.ui.SyntheticKeyTransferAvailability
+import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.devicecore.DeviceId
 import org.kryptopass.devicecore.DeviceSnapshot
@@ -56,6 +61,7 @@ class DebugDeviceBackendBridge(context: Context) : DeviceBackendBridge {
                     PairingLabUiStatus.NEEDS_PAIRING -> "No hay una vinculación guardada con este Desktop. En Desktop pulsa «Vincular dispositivo» y escanea el nuevo QR."
                     PairingLabUiStatus.WRONG_DEVICE -> "Este código no es la reconexión del dispositivo seleccionado. Genera uno nuevo en Desktop."
                     PairingLabUiStatus.FAILED -> "Error en la conexión"
+                    PairingLabUiStatus.TURN_UNAVAILABLE -> "TURN no está configurado o no pudo entregar credenciales."
                     PairingLabUiStatus.CONNECTION_ERROR -> "Error de red"
                     PairingLabUiStatus.CLOSING -> "Cerrando conexión..."
                     PairingLabUiStatus.CLOSED -> "Conexión cerrada"
@@ -92,6 +98,36 @@ class DebugDeviceBackendBridge(context: Context) : DeviceBackendBridge {
         }
         return AutoCloseable { active.set(false); sub.close() }
     }
+
+    override fun observeSyntheticKeyTransfer(observer: (SyntheticKeyTransferSnapshot?) -> Unit): AutoCloseable =
+        owner.observeSyntheticKeyTransfer(observer)
+
+    override fun syntheticKeyTransferAvailability(): SyntheticKeyTransferAvailability =
+        owner.syntheticKeyTransferAvailability()
+
+    override fun setSyntheticKeyTransferForeground(foreground: Boolean) =
+        owner.setSyntheticKeyTransferForeground(foreground)
+
+    override fun decideSyntheticKeyTransfer(transferId: String, accept: Boolean): Boolean =
+        owner.decideSyntheticKeyTransfer(transferId, accept)
+
+    override fun importSyntheticKeyTransfer(
+        transferId: String,
+        passphrase: CharArray,
+        authenticate: AuthenticateVault,
+    ) = owner.importSyntheticKeyTransfer(transferId, passphrase, authenticate)
+
+    override fun cancelSyntheticKeyTransfer(transferId: String) = owner.cancelSyntheticKeyTransfer(transferId)
+
+    override fun cancelSyntheticKeyTransferForBackground() = owner.cancelSyntheticKeyTransferForBackground()
+
+    override fun networkPrivacyState(): DeviceNetworkPrivacyState = owner.networkPrivacyState()
+
+    override fun observeNetworkPrivacy(observer: (DeviceNetworkPrivacyState) -> Unit): AutoCloseable =
+        owner.observeNetworkPrivacy(observer)
+
+    override fun updateNetworkPrivacy(settings: DeviceNetworkPrivacySettings): Boolean =
+        owner.updateNetworkPrivacy(settings)
 
     override fun connectionDetails(deviceId: DeviceId): org.kryptopass.android.ui.DeviceConnectionDetails? {
         val info = owner.connectionInfo(deviceId) ?: return null
@@ -144,16 +180,36 @@ class DebugDeviceBackendBridge(context: Context) : DeviceBackendBridge {
         onEndpointsChanged: (List<DiscoveredDesktop>) -> Unit,
         onError: () -> Unit,
     ): AutoCloseable {
+        if (!owner.isLanAllowedByPolicy()) {
+            onError()
+            return AutoCloseable { }
+        }
+        val networkGeneration = owner.networkPrivacyState().generation
+        val active = AtomicBoolean(true)
         val discovery = DebugLanDiscovery(appContext, object : DebugLanDiscovery.Listener {
             override fun onEndpointsChanged(endpoints: List<LanPeerEndpoint>) {
-                onEndpointsChanged(endpoints.map { DiscoveredDesktop(it.serviceName, it.host, it.port) })
+                if (active.get() && owner.networkPrivacyState().generation == networkGeneration &&
+                    owner.isLanAllowedByPolicy()
+                ) {
+                    onEndpointsChanged(endpoints.map { DiscoveredDesktop(it.serviceName, it.host, it.port) })
+                }
             }
 
             override fun onError() {
-                onError()
+                if (active.get()) onError()
             }
         })
+        val policyLease = owner.observeNetworkPrivacy { state ->
+            if (state.generation != networkGeneration && active.compareAndSet(true, false)) {
+                discovery.close()
+                onEndpointsChanged(emptyList())
+                onError()
+            }
+        }
         discovery.start()
-        return AutoCloseable { discovery.close() }
+        return AutoCloseable {
+            if (active.compareAndSet(true, false)) discovery.close()
+            policyLease.close()
+        }
     }
 }

@@ -74,14 +74,13 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
     ): SecurityResult<PreparedAead> = prepare(profileId) { key ->
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        cipher.updateAAD(aad)
         val iv = cipher.iv ?: throw ProviderFailure(SecurityError.CRYPTO_FAILURE)
         if (iv.size != IV_BYTES) {
             iv.fill(0)
             throw ProviderFailure(SecurityError.CRYPTO_FAILURE)
         }
         try {
-            AndroidPreparedAead(cipher, iv)
+            AndroidPreparedAead(cipher, iv, aad)
         } finally {
             iv.fill(0)
         }
@@ -96,8 +95,7 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
         return prepare(profileId) { key ->
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
-            cipher.updateAAD(aad)
-            AndroidPreparedAead(cipher, iv.copyOf())
+            AndroidPreparedAead(cipher, iv.copyOf(), aad)
         }
     }
 
@@ -194,11 +192,17 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
         failure(SecurityError.BACKEND_UNAVAILABLE)
     }
 
+    /**
+     * The AAD is applied only after biometric authentication: Keystore 2 rejects any
+     * update on a per-operation key, AAD included, until the auth token arrives.
+     */
     private class AndroidPreparedAead(
         private val cipher: Cipher,
         initialIv: ByteArray,
+        aad: ByteArray,
     ) : PreparedAead {
         private val ivBytes = initialIv.copyOf()
+        private val aadBytes = aad.copyOf()
         override val cryptoObject: BiometricPrompt.CryptoObject = BiometricPrompt.CryptoObject(cipher)
         override val iv: ByteArray
             get() = synchronized(this) { ivBytes.copyOf() }
@@ -212,20 +216,34 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
             if (used) return failure(SecurityError.INVALID_OPERATION)
             used = true
             if (authenticatedCipher !== cipher || authenticatedCipher !== cryptoObject.cipher) {
+                android.util.Log.w(
+                    "KryptoPassKeystore",
+                    "AEAD finish: cipher mismatch sameAsPrepared=${authenticatedCipher === cipher}" +
+                        " sameAsCryptoObject=${authenticatedCipher === cryptoObject.cipher}",
+                )
                 return failure(SecurityError.INVALID_OPERATION)
             }
             return try {
+                cipher.updateAAD(aadBytes)
                 SecurityResult.Success(cipher.doFinal(input))
-            } catch (_: UserNotAuthenticatedException) {
-                failure(SecurityError.AUTHENTICATION_REQUIRED)
-            } catch (_: KeyPermanentlyInvalidatedException) {
-                failure(SecurityError.KEY_INVALIDATED)
-            } catch (_: AEADBadTagException) {
-                failure(SecurityError.CORRUPT_RECORD)
-            } catch (_: GeneralSecurityException) {
-                failure(SecurityError.CRYPTO_FAILURE)
-            } catch (_: Exception) {
-                failure(SecurityError.CRYPTO_FAILURE)
+            } catch (error: Exception) {
+                // Keystore causes carry system status codes, never key or plaintext bytes.
+                val causes = generateSequence<Throwable>(error) { it.cause }.take(4).joinToString(" <- ") { cause ->
+                    val code = if (Build.VERSION.SDK_INT >= 33 && cause is android.security.KeyStoreException) {
+                        " numeric=${cause.numericErrorCode} transient=${cause.isTransientFailure}"
+                    } else ""
+                    "${cause.javaClass.simpleName}(${cause.message})$code"
+                }
+                android.util.Log.w(
+                    "KryptoPassKeystore",
+                    "AEAD finish failed inputBytes=${input.size} causes=$causes",
+                )
+                when (error) {
+                    is UserNotAuthenticatedException -> failure(SecurityError.AUTHENTICATION_REQUIRED)
+                    is KeyPermanentlyInvalidatedException -> failure(SecurityError.KEY_INVALIDATED)
+                    is AEADBadTagException -> failure(SecurityError.CORRUPT_RECORD)
+                    else -> failure(SecurityError.CRYPTO_FAILURE)
+                }
             }
         }
 
@@ -233,6 +251,7 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
         override fun close() {
             closed = true
             ivBytes.fill(0)
+            aadBytes.fill(0)
         }
     }
 

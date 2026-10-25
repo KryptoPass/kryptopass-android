@@ -15,6 +15,13 @@ import org.kryptopass.devicecore.DeviceSnapshot
 import org.kryptopass.devicecore.DeviceSubscription
 import org.kryptopass.pairinglab.LocalDecision
 import org.kryptopass.android.ui.DeviceInvitationPreview
+import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
+import org.kryptopass.android.ui.DeviceNetworkPrivacyState
+import org.kryptopass.android.ui.SyntheticKeyTransferSnapshot
+import org.kryptopass.android.ui.SyntheticKeyTransferAvailability
+import org.kryptopass.android.vault.AuthenticateVault
+import org.kryptopass.android.sync.DebugSyncLedgerBinding
+import org.kryptopass.sync.SyncSession
 
 /** UI callbacks attached temporarily to the process-owned debug connection backend. */
 interface DebugConnectionUi {
@@ -66,19 +73,60 @@ class DebugConnectionOwner private constructor(context: Context) : AutoCloseable
         controller.reconnectRequiresLanPermission(deviceId)
     fun resumeConnections() = controller.resumeConnections()
     fun devicesSnapshot(): DeviceSnapshot? = controller.devicesSnapshot()
+    fun networkPrivacyState(): DeviceNetworkPrivacyState = controller.networkPrivacyState()
+    fun observeNetworkPrivacy(observer: (DeviceNetworkPrivacyState) -> Unit): AutoCloseable =
+        controller.observeNetworkPrivacy(observer)
+    fun updateNetworkPrivacy(settings: DeviceNetworkPrivacySettings): Boolean = controller.updateNetworkPrivacy(settings)
+    fun isLanAllowedByPolicy(): Boolean = controller.isLanAllowedByPolicy()
     fun observeDevices(observer: (DeviceSnapshot?) -> Unit): DeviceSubscription =
         controller.observeDevices(observer)
+    fun observeSyntheticKeyTransfer(observer: (SyntheticKeyTransferSnapshot?) -> Unit): AutoCloseable =
+        controller.observeSyntheticKeyTransfer(observer)
+    fun syntheticKeyTransferAvailability(): SyntheticKeyTransferAvailability =
+        controller.syntheticKeyTransferAvailability()
+    fun setSyntheticKeyTransferForeground(foreground: Boolean) =
+        controller.setSyntheticKeyTransferForeground(foreground)
+    fun decideSyntheticKeyTransfer(transferId: String, accept: Boolean): Boolean =
+        controller.decideSyntheticKeyTransfer(transferId, accept)
+    fun importSyntheticKeyTransfer(transferId: String, passphrase: CharArray, authenticate: AuthenticateVault) =
+        controller.importSyntheticKeyTransfer(transferId, passphrase, authenticate)
+    fun cancelSyntheticKeyTransfer(transferId: String) = controller.cancelSyntheticKeyTransfer(transferId)
+    fun cancelSyntheticKeyTransferForBackground() = controller.cancelSyntheticKeyTransferForBackground()
     fun sessionHandle(): SessionHandle? = controller.sessionHandle()
     fun connectionInfo(deviceId: DeviceId) = controller.connectionInfo(deviceId)
+    fun bindSyncLedger(deviceId: DeviceId, binding: DebugSyncLedgerBinding): Boolean =
+        controller.bindSyncLedger(deviceId, binding)
+    fun unbindSyncLedger(deviceId: DeviceId): Boolean = controller.unbindSyncLedger(deviceId)
+    fun syncProgress(deviceId: DeviceId): SyncSession.Progress? = controller.syncProgress(deviceId)
+    fun runSyntheticSync(deviceId: DeviceId, action: String, recordId: String?,
+        callback: (org.kryptopass.android.ui.SyntheticSyncSnapshot?, String?) -> Unit,
+    ) = controller.runSyntheticSync(deviceId, action, recordId, callback)
+
+    fun vaultSyncStatus(deviceId: DeviceId, callback: (org.kryptopass.android.ui.VaultSyncStatus?) -> Unit) =
+        controller.vaultSyncStatus(deviceId, callback)
+    fun prepareVaultSync(
+        deviceId: DeviceId,
+        fingerprint: String,
+        callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,
+    ) = controller.prepareVaultSync(deviceId, fingerprint, callback)
+    fun activateVaultSync(deviceId: DeviceId, fingerprint: String) = controller.activateVaultSync(deviceId, fingerprint)
+    fun disableVaultSync(deviceId: DeviceId, callback: (Boolean?) -> Unit) =
+        controller.disableVaultSync(deviceId, callback)
+    fun vaultSyncRepository(
+        fingerprint: String,
+        callback: (org.kryptopass.android.vault.SyncedVaultRepository?) -> Unit,
+    ) = controller.vaultSyncRepository(fingerprint, callback)
 
     /** Explicitly shuts down the process-owned connection; detaching a UI does not call this. */
-    fun shutdown() {
-        if (!closed.compareAndSet(false, true)) return
+    fun shutdown() = synchronized(INSTANCE_LOCK) {
+        if (!closed.compareAndSet(false, true)) return@synchronized
         uiBridge.close()
-        controller.close()
-        synchronized(INSTANCE_LOCK) {
-            if (instance === this) instance = null
+        controller.onShutdownComplete {
+            synchronized(INSTANCE_LOCK) {
+                if (instance === this) instance = null
+            }
         }
+        controller.close()
     }
 
     override fun close() = shutdown()
@@ -215,7 +263,13 @@ class DebugConnectionOwner private constructor(context: Context) : AutoCloseable
         @JvmStatic
         fun get(context: Context): DebugConnectionOwner = synchronized(INSTANCE_LOCK) {
             check(org.kryptopass.android.BuildConfig.DEBUG) { "Pairing lab is debug-only" }
-            instance?.takeIf { !it.closed.get() } ?: DebugConnectionOwner(context).also { instance = it }
+            val current = instance
+            if (current != null) {
+                check(!current.closed.get()) { "Debug connection owner is still shutting down" }
+                current
+            } else {
+                DebugConnectionOwner(context).also { instance = it }
+            }
         }
     }
 }

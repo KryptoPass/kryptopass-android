@@ -1,6 +1,7 @@
 package org.kryptopass.android
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -20,6 +21,7 @@ class MainActivity : AppCompatActivity() {
         DynamicColors.applyToActivityIfAvailable(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         val page = Page.entries.firstOrNull { it.name == intent.getStringExtra("preview.page") } ?: Page.VAULT
         val reference = intent.getStringExtra("preview.reference").orEmpty()

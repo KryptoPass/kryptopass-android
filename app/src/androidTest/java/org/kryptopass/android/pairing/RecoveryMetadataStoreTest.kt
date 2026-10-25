@@ -75,6 +75,60 @@ class RecoveryMetadataStoreTest {
         }
 
     @Test
+    fun authenticatedLanRouteKeepsInternetFallbackUntilForgetAndDisableStopsAutomaticResume() =
+        withIsolatedProfile { context, profileName, store ->
+            val localId = fixtureId(0x19)
+            val remoteId = fixtureId(0x59)
+            try {
+                val peer = DeviceId(remoteId)
+                val savedInternetRoute = DebugRecoveryRoute(
+                    remoteDeviceIdHex = remoteId.toLowerHex(),
+                    localDeviceIdHex = localId.toLowerHex(),
+                    host = "",
+                    port = 0,
+                    durableMode = false,
+                    relayOrigin = "wss://signal.kryptopass.org",
+                    roomHex = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+                )
+                val discoveredTrustedLanRoute = routeFor(
+                    remoteId,
+                    localId,
+                    host = "192.168.1.59",
+                    port = 41_259,
+                )
+                assertTrue("save the previously authenticated Internet route", store.save(savedInternetRoute))
+                assertTrue("save the new authenticated LAN route", store.save(discoveredTrustedLanRoute))
+
+                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                assertEquals(discoveredTrustedLanRoute, reopened.find(peer, localId))
+                assertEquals(
+                    "the earlier authenticated Internet route remains available as fallback",
+                    savedInternetRoute,
+                    reopened.findInternet(peer, localId),
+                )
+                assertTrue(reopened.allowsAutomaticResume(peer, localId))
+
+                assertTrue("explicit disconnect records local disable intent", reopened.disable(peer, localId))
+                assertEquals(
+                    "disable intent may retain routing metadata, but does not authorize using it",
+                    savedInternetRoute.copy(enabled = false),
+                    reopened.findInternet(peer, localId),
+                )
+                assertFalse(
+                    "disable intent suppresses automatic fallback across both saved routes",
+                    reopened.allowsAutomaticResume(peer, localId),
+                )
+
+                assertTrue("forget removes the current and fallback routes", reopened.remove(peer))
+                assertNull(reopened.find(peer, localId))
+                assertNull(reopened.findInternet(peer, localId))
+            } finally {
+                localId.fill(0)
+                remoteId.fill(0)
+            }
+        }
+
+    @Test
     fun removeForgetsOnlyThatPeerAndClearOnlyResetsItsProfile() =
         withTwoIsolatedProfiles { context, profileA, storeA, profileB, storeB ->
             val localA = fixtureId(0x13)

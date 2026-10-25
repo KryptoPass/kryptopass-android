@@ -11,7 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.BorderStroke
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.kryptopass.android.R
+import org.kryptopass.android.BuildConfig
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.devicecore.DeviceId
 import org.kryptopass.devicecore.DeviceConnectionStatus
@@ -72,7 +75,12 @@ private fun DeviceId.toFormattedFingerprint(): String = toHex().chunked(4).joinT
 private fun DeviceId.toDefaultName(): String = "Dispositivo " + toHex().take(12)
 
 @Composable
-fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
+fun DevicesScreen(
+    route: UiRoute,
+    state: PreviewUiState,
+    actions: UiActions,
+    vaultController: org.kryptopass.android.vault.LocalVaultController? = null,
+) {
     val extended = LocalKryptoColors.current
     val isDark = extended.isDark
     val context = LocalContext.current
@@ -83,12 +91,22 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
     val backend = remember(context) { DeviceBackendBridgeProvider.get(context) }
     var liveSnapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
     var backendStatus by remember { mutableStateOf<DeviceBackendStatus?>(null) }
+    var networkPrivacyState by remember { mutableStateOf(backend?.networkPrivacyState()) }
+    var syntheticTransferAvailability by remember { mutableStateOf<SyntheticKeyTransferAvailability?>(null) }
     var isConnecting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(backend) {
+        syntheticTransferAvailability = withContext(Dispatchers.IO) {
+            backend?.syntheticKeyTransferAvailability()
+        }
+    }
 
     var pendingSasChoices by remember { mutableStateOf<List<SasEmoji>?>(null) }
     var sasDecisionCallback by remember { mutableStateOf<((DeviceSasDecision) -> Unit)?>(null) }
 
     var selectedDeviceForDetails by remember { mutableStateOf<PreviewDevice?>(null) }
+    var syntheticSyncDevice by remember { mutableStateOf<DeviceId?>(null) }
+    var vaultSyncDevice by remember { mutableStateOf<DeviceId?>(null) }
     var deviceToDisconnect by remember { mutableStateOf<PreviewDevice?>(null) }
     var deviceToForget by remember { mutableStateOf<PreviewDevice?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -237,6 +255,19 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
         }
     }
 
+    DisposableEffect(backend) {
+        if (backend == null) return@DisposableEffect onDispose {}
+        val lease = backend.observeNetworkPrivacy { networkPrivacyState = it }
+        onDispose { lease.close() }
+    }
+
+    fun updateNetworkPrivacy(transform: (DeviceNetworkPrivacySettings) -> DeviceNetworkPrivacySettings) {
+        val current = networkPrivacyState?.settings ?: DeviceNetworkPrivacySettings()
+        if (backend?.updateNetworkPrivacy(transform(current)) != true) {
+            showNotice("No se pudo guardar la política de red.")
+        }
+    }
+
     var connectionDetails by remember { mutableStateOf<Map<String, DeviceConnectionDetails>>(emptyMap()) }
     LaunchedEffect(backend, liveSnapshot) {
         while (true) {
@@ -296,9 +327,67 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
     Box(Modifier.fillMaxSize()) {
         PageBody {
             if (backend == null) InfoCard("Vinculación no disponible en esta versión.", warning = true)
+            if (BuildConfig.DEBUG && backend != null) {
+                SectionTitle("Transferencia sintética de prueba")
+                KryptoCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Solo se recibe la clave OpenPGP sintética de prueba en esta build.")
+                        val availability = syntheticTransferAvailability
+                        Text(
+                            when {
+                                availability == null -> "Comprobando el almacén protegido…"
+                                availability.ready -> "Listo para recibir. La identidad se guardará en un almacén aislado protegido por biometría fuerte."
+                                else -> availability.reason ?: "La recepción sintética no está disponible."
+                            },
+                            color = if (availability?.ready == false) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             if (isConnecting && pairingAttemptActive && !showCodeSheet) {
                 Text("Conectando…")
                 TextButton(onClick = { backend?.cancel() }) { Text("Cancelar") }
+            }
+            if (backend != null && networkPrivacyState != null) {
+                SectionTitle("Privacidad de red")
+                KryptoCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Ruta efectiva: ${networkRouteLabel(networkPrivacyState!!.route)}")
+                        Text(if (networkPrivacyState!!.vpnDetected) "VPN detectada" else "VPN no detectada")
+                        Text(networkPrivacyStatusLabel(networkPrivacyState!!))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KryptoFilterChip(
+                                selected = networkPrivacyState!!.settings.mode == DeviceNetworkPrivacyMode.FOLLOW_SYSTEM,
+                                onClick = { updateNetworkPrivacy { it.copy(mode = DeviceNetworkPrivacyMode.FOLLOW_SYSTEM) } },
+                                label = "Seguir sistema",
+                            )
+                            KryptoFilterChip(
+                                selected = networkPrivacyState!!.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN,
+                                onClick = { updateNetworkPrivacy { it.copy(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN) } },
+                                label = "Exigir VPN",
+                            )
+                        }
+                        if (networkPrivacyState!!.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN ||
+                            networkPrivacyState!!.vpnDetected
+                        ) {
+                            ToggleRow(
+                                title = "Permitir conexión por red local",
+                                subtitle = "La excepción puede anunciar direcciones de la red local.",
+                                checked = networkPrivacyState!!.settings.allowLanWhenVpnRequired,
+                                onChecked = { enabled ->
+                                    updateNetworkPrivacy { it.copy(allowLanWhenVpnRequired = enabled) }
+                                },
+                            )
+                        }
+                        ToggleRow(
+                            title = "Usar solo retransmisión",
+                            subtitle = "Si TURN no está disponible, la conexión se bloquea.",
+                            checked = networkPrivacyState!!.settings.relayOnly,
+                            onChecked = { enabled -> updateNetworkPrivacy { it.copy(relayOnly = enabled) } },
+                        )
+                    }
+                }
             }
             SectionTitle("Vincular nuevo dispositivo")
             ActionRow(
@@ -318,6 +407,14 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
 
         // Sección 2: Dispositivos de confianza (en segundo lugar)
         SectionTitle("Dispositivos de confianza (${displayDevices.size})")
+
+        if (displayDevices.isNotEmpty()) {
+            Text(
+                "La vinculación permite conectar de forma segura. La sincronización de la bóveda aún no está disponible en la app.",
+                style = MaterialTheme.typography.bodySmall,
+                color = extended.textSecondary,
+            )
+        }
 
         if (displayDevices.isEmpty()) {
             Surface(
@@ -451,8 +548,10 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
         val connect: () -> Unit = {
             val code = manualInviteCode.trim()
             val internet = code.startsWith("kpnet1:")
-            val host = if (internet) "" else selectedDesktop?.host.orEmpty()
-            withNetwork(requireLanAccess = !internet) {
+            // An auto code carries its own LAN address and falls back to the relay.
+            val auto = code.startsWith("kpauto1:")
+            val host = if (internet || auto) "" else selectedDesktop?.host.orEmpty()
+            withNetwork(requireLanAccess = !internet && !auto) {
                 pairingAttemptActive = true
                 pairingError = null
                 backend?.connect(code, host, expectedReconnectDevice)
@@ -751,6 +850,19 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
                         )
                     }
 
+                    if (BuildConfig.DEBUG && device.rawDeviceId != null && vaultController != null) {
+                        TextButton(onClick = {
+                            vaultSyncDevice = device.rawDeviceId
+                            selectedDeviceForDetails = null
+                        }) { Text("Sincronizar mi bóveda") }
+                    }
+                    if (BuildConfig.DEBUG && device.rawDeviceId != null) {
+                        TextButton(onClick = {
+                            syntheticSyncDevice = device.rawDeviceId
+                            selectedDeviceForDetails = null
+                        }) { Text("Probar sincronización") }
+                    }
+
                     // Huella de dispositivo
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Huella de clave de identidad:", fontSize = 13.sp, color = extended.textSecondary)
@@ -798,6 +910,14 @@ fun DevicesScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
                 }
             },
         )
+    }
+
+    syntheticSyncDevice?.let { deviceId ->
+        SyntheticSyncPanel(deviceId) { syntheticSyncDevice = null }
+    }
+    val controller = vaultController
+    vaultSyncDevice?.let { deviceId ->
+        if (controller != null) VaultSyncPanel(deviceId, controller) { vaultSyncDevice = null }
     }
 
     // Modal para renombrar alias local del dispositivo
@@ -1110,7 +1230,7 @@ private fun DiscoveredDesktopsBottomSheet(
 }
 
 private val pairingFailureCodes = setOf("profile_error", "trust_error", "failed", "invalid_code",
-    "wrong_device", "needs_pairing", "expired", "rejected", "timed_out", "connection_error")
+    "wrong_device", "needs_pairing", "expired", "rejected", "timed_out", "connection_error", "turn_unavailable")
 
 private fun pairingStatusMessage(status: DeviceBackendStatus?): String? = when (status?.code) {
     "connecting", "handshake", "verifying_identity", "loading_profile" -> "Conectando…"
@@ -1126,7 +1246,8 @@ private fun pairingStatusMessage(status: DeviceBackendStatus?): String? = when (
     "expired" -> "La invitación caducó. Usa una nueva de Desktop."
     "rejected" -> "Vinculación rechazada."
     "timed_out" -> "Se agotó el tiempo de conexión. Comprueba la red y vuelve a intentarlo."
-    "connection_error" -> "No se pudo conectar con Desktop. Comprueba que esté abierto y en la misma red; pulsa Reconectar para reintentar."
+    "turn_unavailable" -> "No se pudo usar TURN. Revisa el servicio de retransmisión en Opciones de conexión."
+    "connection_error" -> "No se pudo conectar con Desktop. Comprueba su conexión y vuelve a intentarlo."
     else -> null
 }
 
@@ -1151,8 +1272,10 @@ private fun ManualDevicePairingSheet(
 ) {
     PairingSheetFrame(if (reconnect) "Reconectar con Desktop" else "Manual y QR", onDismiss) {
         InvitationInput(code, fromQr, busy, onCodeChange, onScanQr)
-        if (!relayOrigin.isNullOrBlank()) PairingDestination("Señalización por Internet", relayOrigin)
-        else if (host.isNotBlank()) PairingDestination("Desktop", host)
+        // An auto code tries the LAN address first and falls back to the relay.
+        if (host.isNotBlank()) PairingDestination(if (relayOrigin.isNullOrBlank()) "Desktop" else "Red local", host)
+        if (!relayOrigin.isNullOrBlank()) PairingDestination(
+            if (host.isNotBlank()) "Si no hay red local: Internet" else "Señalización por Internet", relayOrigin)
         PairingSubmit(code, busy, message, if (reconnect) "Reconectar" else "Emparejar", onPair)
     }
 }
@@ -1437,3 +1560,34 @@ private fun StatusPill(status: DeviceConnectionStatus, isDark: Boolean) {
 }
 
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+private fun networkRouteLabel(route: DeviceNetworkRoute): String = when (route) {
+    DeviceNetworkRoute.NONE -> "Sin ruta"
+    DeviceNetworkRoute.WIFI -> "Wi-Fi"
+    DeviceNetworkRoute.MOBILE -> "Datos móviles"
+    DeviceNetworkRoute.ETHERNET -> "Ethernet"
+    DeviceNetworkRoute.VPN -> "VPN"
+    DeviceNetworkRoute.OTHER -> "Otra red"
+    DeviceNetworkRoute.UNKNOWN -> "No verificable"
+}
+
+private fun networkPrivacyStatusLabel(state: DeviceNetworkPrivacyState): String {
+    if (state.internetAllowed) {
+        return if (state.settings.relayOnly) {
+            "Internet permitido por la ruta del sistema; solo TURN."
+        } else {
+            "Internet permitido por la ruta predeterminada del sistema."
+        }
+    }
+    return when (state.blockReason) {
+        DeviceNetworkBlockReason.NONE -> "Conexión por Internet bloqueada por la política actual."
+        DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE -> "Conexión por Internet bloqueada: ruta predeterminada no disponible."
+        DeviceNetworkBlockReason.INTERNET_UNAVAILABLE -> "Conexión por Internet bloqueada: la ruta no tiene acceso a Internet."
+        DeviceNetworkBlockReason.VPN_REQUIRED -> "Conexión por Internet bloqueada: activa una VPN."
+        DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE ->
+            "Conexión por Internet bloqueada: Android no permite verificar la cobertura de red de WebRTC."
+        DeviceNetworkBlockReason.AMBIGUOUS_ROUTE -> "Conexión por Internet bloqueada: ruta de red ambigua."
+        DeviceNetworkBlockReason.NETWORK_INVENTORY_UNAVAILABLE -> "Conexión por Internet bloqueada: inventario de red no disponible."
+        DeviceNetworkBlockReason.SETTINGS_STORAGE_UNAVAILABLE -> "Conexión por Internet bloqueada: no se pudo leer la política guardada."
+    }
+}

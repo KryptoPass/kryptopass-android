@@ -1,0 +1,64 @@
+# Sync de la bóveda real Desktop ↔ Android
+
+Estado: implementado en las builds debug (2026-10-24). Revisión de seguridad
+independiente solicitada.
+
+## Clave
+
+Desktop → Dispositivos → teléfono → **Enviar mi clave al teléfono**. Desktop
+muestra el fingerprint de la clave principal de la bóveda y pide confirmación;
+GnuPG pide su contraseña para exportarla. El teléfono muestra el mismo
+fingerprint y pide aceptar; después pide la contraseña de la clave y biometría,
+la guarda en el almacén normal (`OpenPgpKeyStoreProfile.NORMAL`, create-only) y
+devuelve el recibo con el desafío descifrado. Una clave sin contraseña se
+rechaza. Si el teléfono ya tiene una clave, la oferta se rechaza sin recibir
+ningún byte secreto.
+
+Protocolo: `SyntheticKeyOffer.key_purpose` (0 fixture sintética, 1 identidad de
+la bóveda) y `SessionHello.synthetic_key_transfer_version = 2`. El propósito 1
+requiere versión 2 negociada por ambos.
+
+## Sync
+
+- Vault ID = primeros 16 bytes de SHA-256("org.kryptopass.vault-id.v1\0" ||
+  bytes del fingerprint). Ambos lo derivan; la red no elige la bóveda.
+- Desktop: **Sincronizar bóveda** por teléfono guarda la selección en
+  `sync-vaults-v1/` (sustituye solo la de la prueba sintética). Con la bóveda
+  desbloqueada, `vault_sync/mirror.rs` intercambia cada 5 s los cambios entre la
+  bóveda SQLite y el ledger. Solo participan los elementos cifrados exactamente
+  a la clave principal; Desktop manda en el árbol de carpetas (el teléfono solo
+  ve la ruta), los enlaces quedan en Desktop y los iconos viajan (ver abajo). Si ambos
+  lados editan, gana Desktop y la versión del teléfono queda como copia
+  «(copia del teléfono)». El descifrado nunca abre pinentry.
+- Android: Dispositivos → Desktop → **Sincronizar mi bóveda** (con la bóveda
+  desbloqueada). Las credenciales locales se migran al ledger vacío antes de
+  conectar. La selección persiste por Desktop (`noBackupFilesDir/
+  kryptopass-vault-sync-v1/`) y se borra al olvidar el dispositivo o resetear.
+- Orden recomendado: activar en Desktop y luego en el teléfono. Si se hace al
+  revés, **Reconectar sync** en el teléfono renegocia la sesión.
+
+## Iconos
+
+Diseño completo en `entry-icons-sync-design.md` (fases 1–4 implementadas).
+
+- El objeto `vault-object.v1` lleva un campo opcional `icon` tras `folder`:
+  `{"kind":"theme","name":…}` o `{"kind":"image","sha256":…,"mediaType":"image/png"}`.
+  Sin campo, el icono es automático y cada lado lo deriva de la URL (Desktop
+  con favicon; Android sin red: icono del tipo, o servidor para una IP).
+  `favicon` está reservado y se lee como automático. Un icono desconocido deja
+  la entrada en solo lectura en Android y Desktop conserva el suyo.
+- La imagen viaja una sola vez como registro propio `org.kryptopass.vault-asset.v1`
+  (PNG normalizado en base64), cifrado a la clave principal. Su `record_id` es
+  SHA-256("org.kryptopass.vault-asset-id.v1\0" ‖ vault_id ‖ sha256)[..16] con
+  versión UUID 8, así que ambos lados lo saltan como entrada sin descifrarlo.
+  Se escribe antes que el objeto y no se repite si ya existe.
+- Al recibir: hash, dimensiones y PNG estricto (CRC, solo `IHDR IDAT IEND sRGB
+  gAMA pHYs`, `IDAT` contiguo, 8 bits RGB/RGBA, ≤256 px, ≤512 KiB). Nunca se
+  recodifica. Android guarda las imágenes solo en memoria (LRU de 8 MiB).
+- Presupuesto por ledger: 512 imágenes y 16 MiB de texto cifrado.
+
+## Límites
+
+Solo con ambas apps abiertas y conectadas (sin WorkManager). Android edita
+login y nota; el resto de tipos llegan en solo lectura. Solo builds debug: el
+stack P2P vive en `app/src/debug`.

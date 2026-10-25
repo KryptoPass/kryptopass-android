@@ -1,5 +1,6 @@
 package org.kryptopass.android.pairing
 
+import android.net.Network
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
@@ -9,6 +10,7 @@ import java.io.InputStream
 import java.io.StringReader
 import java.io.StringWriter
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -17,6 +19,7 @@ import java.nio.charset.CodingErrorAction
 import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
+import okhttp3.Dns
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -49,7 +52,8 @@ internal class DebugInternetIceBundle private constructor(
             expiresAtEpochSeconds: Long,
         ) = DebugInternetIceBundle(servers.toList(), relayOnly, expiresAtEpochSeconds, BrokerState.AVAILABLE)
 
-        internal fun unavailable() = DebugInternetIceBundle(emptyList(), false, null, BrokerState.UNAVAILABLE)
+        internal fun unavailable(relayOnly: Boolean = false) =
+            DebugInternetIceBundle(emptyList(), relayOnly, null, BrokerState.UNAVAILABLE)
     }
 }
 
@@ -78,19 +82,6 @@ internal object DebugTurnCredentialClient {
     private val cacheLock = Any()
     private val cache = LinkedHashMap<String, CachedCredentials>(16, 0.75f, true)
 
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .proxy(Proxy.NO_PROXY)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
-
     internal sealed class FetchResult {
         class Available(val bundle: DebugInternetIceBundle) : FetchResult()
         object Unavailable : FetchResult()
@@ -101,15 +92,19 @@ internal object DebugTurnCredentialClient {
     fun fetch(
         settings: DebugTurnBrokerConfig.Settings,
         identity: LabIdentity,
+        network: Network,
+        isPolicyCurrent: () -> Boolean,
         isCancelled: () -> Boolean = { false },
         onCall: (Call?) -> Unit = {},
         allowLocalHttpForTests: Boolean = false,
     ): FetchResult {
+        val cancelled = { isCancelled() || !isPolicyCurrent() }
+        if (cancelled()) return FetchResult.Cancelled
         val origin = settings.origin
         if (!DebugTurnBrokerConfig.isCanonicalOrigin(origin, allowLocalHttpForTests)) {
             return FetchResult.Unavailable
         }
-        if (isCancelled()) return FetchResult.Cancelled
+        if (cancelled()) return FetchResult.Cancelled
 
         var deviceId: ByteArray? = null
         var originBytes: ByteArray? = null
@@ -126,8 +121,10 @@ internal object DebugTurnCredentialClient {
             val deviceHex = toLowerHex(deviceId)
             val cacheKey = "$origin|$deviceHex"
             val nowSeconds = System.currentTimeMillis() / 1_000L
-            cachedBundle(cacheKey, nowSeconds, settings.relayOnly)?.let { return FetchResult.Available(it) }
-            if (isCancelled()) return FetchResult.Cancelled
+            cachedBundle(cacheKey, nowSeconds, settings.relayOnly)?.let {
+                return if (cancelled()) FetchResult.Cancelled else FetchResult.Available(it)
+            }
+            if (cancelled()) return FetchResult.Cancelled
 
             originBytes = origin.toByteArray(StandardCharsets.US_ASCII)
             if (originBytes.size > 512) return FetchResult.Unavailable
@@ -138,7 +135,7 @@ internal object DebugTurnCredentialClient {
             if (signature.size != SIGNATURE_BYTES) return FetchResult.Unavailable
             requestBytes = encodeRequest(deviceHex, timestamp, nonce, signature)
             if (requestBytes.size > MAX_REQUEST_BYTES) return FetchResult.Unavailable
-            if (isCancelled()) return FetchResult.Cancelled
+            if (cancelled()) return FetchResult.Cancelled
 
             val request = Request.Builder()
                 .url(origin + ENDPOINT)
@@ -146,9 +143,28 @@ internal object DebugTurnCredentialClient {
                 .header("Cache-Control", "no-store")
                 .post(WipingRequestBody(requestBytes, JSON_MEDIA_TYPE))
                 .build()
+            val httpClient = OkHttpClient.Builder()
+                .proxy(Proxy.NO_PROXY)
+                // NO_PROXY alone still follows the process route. Bind both resolution and
+                // sockets to the captured Network used by the WebRTC session.
+                .dns(Dns { hostname ->
+                    if (cancelled()) throw UnknownHostException("Network policy changed")
+                    val addresses = network.getAllByName(hostname).toList()
+                    if (cancelled()) throw UnknownHostException("Network policy changed")
+                    addresses
+                })
+                .socketFactory(network.socketFactory)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .callTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
+                .build()
             call = httpClient.newCall(request)
             onCall(call)
-            if (isCancelled()) {
+            if (cancelled()) {
                 call.cancel()
                 return FetchResult.Cancelled
             }
@@ -163,7 +179,7 @@ internal object DebugTurnCredentialClient {
                     return@use null
                 }
                 if (body.contentLength() > MAX_RESPONSE_BYTES) return@use null
-                val bytes = readBounded(body.byteStream(), isCancelled) ?: return@use null
+                val bytes = readBounded(body.byteStream(), cancelled) ?: return@use null
                 try {
                     val json = strictUtf8(bytes) ?: return@use null
                     parseResponse(json, System.currentTimeMillis() / 1_000L)
@@ -171,7 +187,7 @@ internal object DebugTurnCredentialClient {
                     bytes.fill(0)
                 }
             }
-            if (isCancelled()) return FetchResult.Cancelled
+            if (cancelled()) return FetchResult.Cancelled
             val credentials = parsed ?: return FetchResult.Unavailable
             synchronized(cacheLock) {
                 cache[cacheKey] = CachedCredentials(credentials.servers, credentials.expiresAt)
@@ -190,7 +206,7 @@ internal object DebugTurnCredentialClient {
                 ),
             )
         } catch (_: Exception) {
-            return if (isCancelled()) FetchResult.Cancelled else FetchResult.Unavailable
+            return if (cancelled()) FetchResult.Cancelled else FetchResult.Unavailable
         } finally {
             runCatching { onCall(null) }
             deviceId?.fill(0)

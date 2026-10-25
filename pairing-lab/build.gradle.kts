@@ -41,6 +41,9 @@ tasks.register<Test>("desktopInteropTest") {
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
-    include("**/RustDesktopInteropTest.class")
+    filter {
+        includeTestsMatching("org.kryptopass.pairinglab.RustDesktopInteropTest")
+        isFailOnNoMatchingTests = true
+    }
     shouldRunAfter(tasks.test)
 }

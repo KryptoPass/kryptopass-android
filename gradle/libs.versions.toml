@@ -11,6 +11,7 @@ uiTooling = "1.12.1"
 composeMaterialIcons = "1.7.8"
 wire = "7.1.0"
 bouncycastle = "1.86"
+pgpainless = "2.0.4"
 androidxBiometric = "1.1.0"
 junit = "4.13.2"
 gson = "2.14.0"
@@ -33,6 +34,9 @@ androidx-compose-material-icons = { module = "androidx.compose.material:material
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidxBiometric" }
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcpg = { module = "org.bouncycastle:bcpg-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcutil = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = "bouncycastle" }
+pgpainless-core = { module = "org.pgpainless:pgpainless-core", version.ref = "pgpainless" }
 junit = { module = "junit:junit", version.ref = "junit" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 torann = { module = "com.stonygrey:torann", version.ref = "torann" }

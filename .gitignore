@@ -8,3 +8,7 @@ captures/
 __pycache__/
 *.pyc
 
+# OpenPGP debug keys are generated locally; never stage private fixtures.
+/fixtures/synthetic-key-transfer-v1/
+**/secret-key.pgp
+/app/src/debug/assets/synthetic-sync-v1/

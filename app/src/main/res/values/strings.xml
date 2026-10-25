@@ -425,6 +425,7 @@
   <string name="static_code_notice">Vista estática. No es un código de autenticación válido.</string>
   <string name="strikethrough">Tachado</string>
   <string name="subkeys">Subclaves</string>
+  <string name="sync_progress">Progreso de Sync</string>
   <string name="summary">Resumen</string>
   <string name="symbols">Símbolos</string>
   <string name="table">Tabla</string>

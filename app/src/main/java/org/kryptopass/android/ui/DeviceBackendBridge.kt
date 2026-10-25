@@ -1,6 +1,7 @@
 package org.kryptopass.android.ui
 
 import android.content.Context
+import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.BuildConfig
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.devicecore.DeviceId
@@ -19,6 +20,35 @@ enum class DeviceSasDecision {
     REJECT,
     CANCEL,
 }
+
+enum class SyntheticKeyTransferPhase {
+    OFFERED,
+    RECEIVING,
+    IMPORT_READY,
+    IMPORTING,
+    COMPLETE,
+    REJECTED,
+    FAILED,
+    UNCERTAIN,
+}
+
+/** Public presentation state only. Secret-key and challenge bytes never enter this type. */
+data class SyntheticKeyTransferSnapshot(
+    val transferId: String,
+    val phase: SyntheticKeyTransferPhase,
+    val fingerprint: String,
+    val totalSize: Int,
+    val senderLabel: String,
+    val message: String? = null,
+    /** True when the offer is the sender's vault identity, not the synthetic fixture. */
+    val vaultIdentity: Boolean = false,
+) {
+    override fun toString(): String =
+        "SyntheticKeyTransferSnapshot(transferId=<redacted>, phase=$phase, fingerprint=<redacted>, totalSize=$totalSize)"
+}
+
+/** Local-only explanation for whether this debug build can receive its synthetic fixture. */
+data class SyntheticKeyTransferAvailability(val ready: Boolean, val reason: String?)
 
 data class DiscoveredDesktop(
     val serviceName: String,
@@ -40,6 +70,50 @@ data class DeviceInvitationPreview(
 /** Volatile presentation metadata; neither field grants authorization. */
 data class DeviceConnectionDetails(val transport: String, val addressFamily: String?)
 
+enum class DeviceNetworkPrivacyMode {
+    FOLLOW_SYSTEM,
+    REQUIRE_VPN,
+}
+
+/** Persisted locally and never supplied by a QR or remote peer. */
+data class DeviceNetworkPrivacySettings(
+    val mode: DeviceNetworkPrivacyMode = DeviceNetworkPrivacyMode.FOLLOW_SYSTEM,
+    val allowLanWhenVpnRequired: Boolean = false,
+    val relayOnly: Boolean = false,
+)
+
+enum class DeviceNetworkRoute {
+    NONE,
+    WIFI,
+    MOBILE,
+    ETHERNET,
+    VPN,
+    OTHER,
+    UNKNOWN,
+}
+
+enum class DeviceNetworkBlockReason {
+    NONE,
+    DEFAULT_ROUTE_UNAVAILABLE,
+    INTERNET_UNAVAILABLE,
+    VPN_REQUIRED,
+    VPN_COVERAGE_UNVERIFIABLE,
+    AMBIGUOUS_ROUTE,
+    NETWORK_INVENTORY_UNAVAILABLE,
+    SETTINGS_STORAGE_UNAVAILABLE,
+}
+
+/** Safe, address-free view of the effective route and the applied local policy. */
+data class DeviceNetworkPrivacyState(
+    val settings: DeviceNetworkPrivacySettings,
+    val route: DeviceNetworkRoute,
+    val vpnDetected: Boolean,
+    val lanAllowed: Boolean,
+    val internetAllowed: Boolean,
+    val blockReason: DeviceNetworkBlockReason,
+    val generation: Long,
+)
+
 interface DeviceBackendBridge {
     fun isAvailable(): Boolean
     fun attachUi(
@@ -48,6 +122,24 @@ interface DeviceBackendBridge {
     ): AutoCloseable
 
     fun observeDevices(observer: (DeviceSnapshot?) -> Unit): AutoCloseable
+    fun observeSyntheticKeyTransfer(observer: (SyntheticKeyTransferSnapshot?) -> Unit): AutoCloseable =
+        AutoCloseable { }
+    fun syntheticKeyTransferAvailability(): SyntheticKeyTransferAvailability? = null
+    /** Activity foreground signal gates local approval/import, never the authenticated session. */
+    fun setSyntheticKeyTransferForeground(foreground: Boolean) = Unit
+    fun decideSyntheticKeyTransfer(transferId: String, accept: Boolean): Boolean = false
+    fun importSyntheticKeyTransfer(
+        transferId: String,
+        passphrase: CharArray,
+        authenticate: AuthenticateVault,
+    ) {
+        passphrase.fill('\u0000')
+    }
+    fun cancelSyntheticKeyTransfer(transferId: String) = Unit
+    fun cancelSyntheticKeyTransferForBackground() = Unit
+    fun networkPrivacyState(): DeviceNetworkPrivacyState? = null
+    fun observeNetworkPrivacy(observer: (DeviceNetworkPrivacyState) -> Unit): AutoCloseable = AutoCloseable { }
+    fun updateNetworkPrivacy(settings: DeviceNetworkPrivacySettings): Boolean = false
     /** Actual selected carrier path; empty when not connected or not observed yet. */
     fun connectionLabel(deviceId: DeviceId): String? = connectionDetails(deviceId)?.transport
     fun connectionDetails(deviceId: DeviceId): DeviceConnectionDetails? = null
