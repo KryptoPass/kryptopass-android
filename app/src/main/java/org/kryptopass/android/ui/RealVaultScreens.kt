@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
@@ -22,9 +24,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.core.os.ConfigurationCompat
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +47,7 @@ import org.kryptopass.android.R
 import org.kryptopass.android.security.ClipboardCleanupPreferences
 import org.kryptopass.android.security.SensitiveClipboard
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.kryptopass.android.vault.EntryContent
 import org.kryptopass.android.vault.LocalEntryKind
 import org.kryptopass.android.vault.LocalVaultEntry
@@ -117,7 +130,7 @@ private val RealVaultListStateSaver = mapSaver(
 fun rememberRealVaultListState(): RealVaultListState =
     rememberSaveable(saver = RealVaultListStateSaver) { RealVaultListState() }
 
-/** Searchable list of the unlocked vault, styled like the original vault screen. */
+/** Compact vault browser; folder tags filter only entries stored at that exact path. */
 @Composable
 fun RealVaultList(
     entries: List<LocalVaultEntry>,
@@ -128,211 +141,591 @@ fun RealVaultList(
     onLock: () -> Unit = {},
     iconImages: Map<String, android.graphics.Bitmap> = emptyMap(),
     listState: RealVaultListState = rememberRealVaultListState(),
+    onCreate: (() -> Unit)? = null,
 ) {
     val extended = LocalKryptoColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardVisible = WindowInsets.isImeVisible
+    val scope = rememberCoroutineScope()
     var search by listState.search
     var sortByName by listState.sortByName
     var mode by listState.mode
     var kind by listState.kind
     var folderFilter by listState.folderFilter
+    var filtersOpen by remember { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    fun resetScroll() { scope.launch { listState.scroll.scrollToItem(0) } }
+    fun clearFilters() {
+        search = ""
+        kind = null
+        folderFilter = null
+        resetScroll()
+    }
 
-    // Sync tombstones are history, not items: Desktop does not list them either.
+    // Tombstones remain in the ledger; only live records belong in the list.
     val live = remember(entries) { entries.filter { !it.isTombstone } }
-    val term = search.trim().lowercase()
-    // Include ancestors so nested folders remain discoverable without direct items in their parent.
-    val folders = remember(live) {
-        live.flatMap { entry -> entry.folder.indices.map { entry.folder.subList(0, it + 1) } }
-            .distinct()
-            .sortedBy { it.joinToString(" / ").lowercase() }
-    }
-    // Count direct items for each exact folder path in the selected scope.
-    val folderCounts = remember(live, mode) {
-        val counts = HashMap<List<String>, Int>()
-        live.filter { e ->
+    val term = search.trim()
+    val scoped = remember(live, mode) {
+        live.filter { entry ->
             when (mode) {
-                "trash" -> e.trashed
-                "favorites" -> e.favorite && !e.trashed
-                else -> !e.trashed
+                "trash" -> entry.trashed
+                "favorites" -> entry.favorite && !entry.trashed
+                else -> !entry.trashed
             }
-        }.forEach { e ->
-            if (e.folder.isNotEmpty()) counts.merge(e.folder, 1, Int::plus)
         }
-        counts
     }
-    val shown = remember(live, term, mode, kind, sortByName, folderFilter) {
-        val matching = live.filter { e ->
-            val inScope = when (mode) {
-                "trash" -> e.trashed
-                "favorites" -> e.favorite && !e.trashed
-                else -> !e.trashed
-            }
-            val kindMatch = kind == null || e.badgeKind == kind
+    val folders = remember(live) {
+        live.flatMap { entry -> entry.folder.indices.map { entry.folder.take(it + 1) } }
+            .distinct().sortedBy { it.joinToString(" / ").lowercase() }
+    }
+    val folderCounts = remember(scoped) { scoped.groupingBy { it.folder }.eachCount() }
+    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: java.util.Locale.ROOT
+    val collator = remember(locale) { java.text.Collator.getInstance(locale) }
+    val shown = remember(scoped, term, kind, sortByName, folderFilter, collator) {
+        val matching = scoped.filter { entry ->
+            val kindMatch = kind == null || entry.badgeKind == kind
             val termMatch = term.isEmpty() ||
-                e.title.lowercase().contains(term) ||
-                e.folder.any { it.lowercase().contains(term) } ||
-                (e.kind == LocalEntryKind.LOGIN && (e.username.lowercase().contains(term) ||
-                    e.urls.any { it.lowercase().contains(term) }))
-            val folderMatch = folderFilter?.let { path ->
-                e.folder == path
-            } ?: true
-            inScope && kindMatch && termMatch && folderMatch
+                entry.title.contains(term, ignoreCase = true) ||
+                entry.folder.any { it.contains(term, ignoreCase = true) } ||
+                (entry.kind == LocalEntryKind.LOGIN && (entry.username.contains(term, ignoreCase = true) ||
+                    entry.urls.any { it.contains(term, ignoreCase = true) }))
+            val folderMatch = folderFilter?.let { entry.folder == it } ?: true
+            kindMatch && termMatch && folderMatch
         }
-        if (sortByName) matching.sortedBy { it.title.lowercase() } else matching
+        if (sortByName) matching.sortedWith { left, right -> collator.compare(left.title, right.title) } else matching
     }
     val trashCount = remember(live) { live.count { it.trashed } }
-    val hasFilters = term.isNotEmpty() || kind != null || folderFilter != null
+    val activeFilterCount = (if (kind != null) 1 else 0) + (if (folderFilter != null) 1 else 0)
+    val hasFilters = term.isNotEmpty() || activeFilterCount > 0
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        state = listState.scroll,
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        item {
-            SearchHeaderSection(
-                title = "Todo lo importante, a mano",
-                subtitle = "Organiza tus accesos, notas y documentos.",
-                search = search,
-                onSearchChange = { search = it },
-                searchPlaceholder = "Buscar por título, usuario, sitio o carpeta",
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+            VaultSearchBar(
+                value = search,
+                activeFilterCount = activeFilterCount,
+                onValueChange = { search = it; resetScroll() },
+                onOpenFilters = { focusManager.clearFocus(); filtersOpen = true },
+            )
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                state = listState.scroll,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                KryptoFilterChip(selected = mode == "all" && folderFilter == null,
-                    onClick = { mode = "all"; folderFilter = null }, label = "Todos")
-                KryptoFilterChip(
-                    selected = mode == "favorites", onClick = { mode = "favorites" },
-                    label = "Favoritos", icon = Icons.Outlined.StarOutline,
-                )
-                KryptoFilterChip(
-                    selected = mode == "trash", onClick = { mode = "trash" },
-                    label = "Papelera ($trashCount)", icon = Icons.Outlined.DeleteOutline,
-                )
-                folders.forEach { path ->
-                    KryptoFilterChip(
-                        selected = folderFilter == path,
-                        onClick = { folderFilter = if (folderFilter == path) null else path },
-                        label = "${path.joinToString(" / ")} (${folderCounts[path] ?: 0})",
-                        icon = Icons.Outlined.Folder,
-                    )
+                if (!keyboardVisible) {
+                    item(key = "vault-scopes") {
+                        VaultScopeSelector(
+                            selectedMode = mode,
+                            trashCount = trashCount,
+                            onSelect = { mode = it; resetScroll() },
+                        )
+                    }
+                    if (folders.isNotEmpty()) item(key = "vault-folder-tags") {
+                        VaultFolderTags(
+                            folders = folders,
+                            folderCounts = folderCounts,
+                            selectedFolder = folderFilter,
+                            onSelect = { folderFilter = it; resetScroll() },
+                        )
+                    }
+                    if (activeFilterCount > 0) item(key = "vault-active-filters") {
+                        VaultActiveFilterTags(
+                            kind = kind,
+                            folder = folderFilter,
+                            onClearKind = { kind = null; resetScroll() },
+                            onClearFolder = { folderFilter = null; resetScroll() },
+                        )
+                    }
                 }
-            }
-        }
-        if (unsupportedCount > 0) {
-            item {
-                InfoCard(
-                    if (unsupportedCount == 1) {
-                        "1 elemento no se puede editar en este teléfono; se muestra en solo lectura."
-                    } else {
-                        "$unsupportedCount elementos no se pueden editar en este teléfono; se muestran en solo lectura."
-                    },
-                )
-            }
-        }
-        error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        if (hasFilters) item {
-            TextButton(onClick = { search = ""; kind = null; folderFilter = null }) {
-                Icon(Icons.Outlined.FilterAltOff, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Limpiar búsqueda y filtros")
-            }
-        }
-        item {
-            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (shown.size == 1) "1 elemento" else "${shown.size} elementos",
-                    Modifier.weight(1f),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = extended.textPrimary,
-                )
-                TextButton(onClick = { sortByName = !sortByName }) {
-                    Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(18.dp), tint = extended.accent)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (sortByName) "Nombre A–Z" else "Orden original", fontSize = 14.sp, color = extended.accent)
-                }
-            }
-        }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EntryKind.entries.forEach { item ->
-                    KryptoFilterChip(
-                        selected = kind == item,
-                        onClick = { kind = if (kind == item) null else item },
-                        label = s(item.title),
-                    )
-                }
-            }
-        }
-
-        if (shown.isEmpty() && !busy) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        when { hasFilters -> Icons.Outlined.Search; mode == "trash" -> Icons.Outlined.DeleteOutline
-                            mode == "favorites" -> Icons.Outlined.StarOutline; else -> Icons.Outlined.FolderOpen },
-                        null, Modifier.size(48.dp), tint = extended.textSecondary,
-                    )
-                    Text(
-                        when { hasFilters -> "Sin coincidencias"; mode == "trash" -> "La papelera está vacía"
-                            mode == "favorites" -> "Todavía no hay favoritos"; else -> "Tu bóveda está vacía" },
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                        color = extended.textPrimary,
-                    )
-                    Text(
-                        when { hasFilters -> "Prueba otra búsqueda o limpia los filtros."
-                            mode == "trash" -> "Los elementos que envíes a la papelera aparecerán aquí."
-                            mode == "favorites" -> "Marca la estrella de un elemento para encontrarlo aquí."
-                            else -> "Pulsa + para guardar tu primer acceso o nota." },
-                        style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (hasFilters) TextButton(onClick = { search = ""; kind = null; folderFilter = null }) {
-                        Text("Limpiar filtros")
-                    } else if (mode != "all") TextButton(onClick = { mode = "all" }) { Text("Ver todos") }
-                }
-            }
-        }
-        items(shown, key = { it.id }) { entry ->
-            KryptoCard(onClick = { onOpen(entry) }) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    EntryBadge(entry.badgeKind, appearance = entry.badgeAppearance(iconImages), title = entry.title)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = extended.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (entry.subtitle.isNotBlank()) {
+                item(key = "vault-summary") {
+                    Row(
+                        Modifier.fillMaxWidth().height(40.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            quantityStringResource(R.plurals.entry_count, shown.size, shown.size),
+                            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = extended.textSecondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Box {
+                            TextButton(
+                                onClick = { sortMenuOpen = true },
+                                modifier = Modifier.height(36.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    entry.subtitle,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                    fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    s(if (sortByName) R.string.vault_sort_by_name else R.string.vault_sort_original),
+                                    style = MaterialTheme.typography.labelLarge,
                                 )
-                            } else {
-                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(16.dp))
                             }
-                            if (entry.folder.isNotEmpty()) {
-                                Text(
-                                    entry.folder.joinToString(" / "),
-                                    modifier = Modifier.widthIn(max = 140.dp),
-                                    fontSize = 12.sp, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
+                            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                listOf(false to R.string.vault_sort_original, true to R.string.vault_sort_by_name).forEach { (byName, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(s(label)) },
+                                        leadingIcon = {
+                                            if (sortByName == byName) Icon(Icons.Outlined.Check, null)
+                                            else Spacer(Modifier.size(24.dp))
+                                        },
+                                        onClick = { sortByName = byName; sortMenuOpen = false; resetScroll() },
+                                    )
+                                }
                             }
                         }
                     }
-                    if (entry.hasConflict) Icon(Icons.Outlined.Warning, "Conflicto", tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
-                    if (entry.favorite) Icon(Icons.Outlined.Star, "Favorito", tint = extended.accent, modifier = Modifier.size(24.dp))
+                }
+                if (unsupportedCount > 0) item {
+                    InfoCard(quantityStringResource(R.plurals.vault_unsupported_count, unsupportedCount, unsupportedCount))
+                }
+                if (error != null && shown.isNotEmpty()) item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                    ) {
+                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Outlined.ErrorOutline, null)
+                            Text(error, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (shown.isEmpty()) item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (busy) CircularProgressIndicator(Modifier.size(40.dp))
+                        else Icon(
+                            when {
+                                error != null -> Icons.Outlined.ErrorOutline
+                                hasFilters -> Icons.Outlined.SearchOff
+                                mode == "trash" -> Icons.Outlined.DeleteOutline
+                                mode == "favorites" -> Icons.Outlined.StarOutline
+                                else -> Icons.Outlined.Inventory2
+                            },
+                            null, Modifier.size(48.dp), tint = extended.textSecondary,
+                        )
+                        Text(
+                            s(when {
+                                busy -> R.string.vault_loading
+                                error != null -> R.string.error_title
+                                hasFilters -> R.string.vault_no_results
+                                mode == "trash" -> R.string.vault_trash_empty
+                                mode == "favorites" -> R.string.vault_favorites_empty
+                                else -> R.string.vault_empty_title
+                            }),
+                            style = MaterialTheme.typography.titleLarge,
+                            textAlign = TextAlign.Center, color = extended.textPrimary,
+                        )
+                        Text(
+                            error ?: s(when {
+                                busy -> R.string.vault_loading_hint
+                                hasFilters -> R.string.vault_no_results_hint
+                                mode == "trash" -> R.string.vault_trash_empty_hint
+                                mode == "favorites" -> R.string.vault_favorites_empty_hint
+                                else -> R.string.vault_empty_hint
+                            }),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = extended.textSecondary, textAlign = TextAlign.Center,
+                        )
+                        if (!busy && error == null) {
+                            when {
+                                hasFilters -> FilledTonalButton(onClick = ::clearFilters) { Text(s(R.string.vault_clear_search_filters)) }
+                                mode != "all" -> TextButton(onClick = { mode = "all"; resetScroll() }) { Text(s(R.string.vault_show_all)) }
+                                onCreate != null -> Button(onClick = onCreate) {
+                                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(s(R.string.new_entry))
+                                }
+                            }
+                        }
+                    }
+                }
+                items(shown, key = { it.id }, contentType = { "entry" }) { entry ->
+                    VaultEntryCard(
+                        entry = entry,
+                        iconImages = iconImages,
+                        onClick = { focusManager.clearFocus(); onOpen(entry) },
+                    )
                 }
             }
+        }
+    }
+    if (filtersOpen) VaultFiltersSheet(
+        selectedKind = kind,
+        selectedFolder = folderFilter,
+        folders = folders,
+        folderCounts = folderCounts,
+        onDismiss = { filtersOpen = false },
+        onApply = { nextKind, nextFolder ->
+            kind = nextKind
+            folderFilter = nextFolder
+            filtersOpen = false
+            resetScroll()
+        },
+    )
+}
+
+@Composable
+private fun VaultSearchBar(
+    value: String,
+    activeFilterCount: Int,
+    onValueChange: (String) -> Unit,
+    onOpenFilters: () -> Unit,
+) {
+    val extended = LocalKryptoColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f).height(52.dp),
+            shape = RoundedCornerShape(14.dp),
+            textStyle = MaterialTheme.typography.bodyLarge,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onSearch = {
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }),
+            placeholder = {
+                Text(
+                    s(R.string.vault_search_hint),
+                    color = extended.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = extended.textSecondary)
+            },
+            trailingIcon = if (value.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Outlined.Close, s(R.string.clear_search), tint = extended.textSecondary)
+                    }
+                }
+            } else null,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = extended.accent,
+                unfocusedBorderColor = extended.cardBorder,
+                focusedContainerColor = extended.cardBackground,
+                unfocusedContainerColor = extended.cardBackground,
+                focusedTextColor = extended.textPrimary,
+                unfocusedTextColor = extended.textPrimary,
+                cursorColor = extended.accent,
+            ),
+        )
+        IconButton(onClick = onOpenFilters, modifier = Modifier.size(48.dp)) {
+            BadgedBox(
+                badge = {
+                    if (activeFilterCount > 0) Badge { Text("$activeFilterCount") }
+                },
+            ) {
+                Icon(
+                    Icons.Outlined.Tune,
+                    contentDescription = if (activeFilterCount > 0) {
+                        s(R.string.vault_filters_count, activeFilterCount)
+                    } else s(R.string.vault_filters),
+                    tint = extended.textPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultScopeSelector(
+    selectedMode: String,
+    trashCount: Int,
+    onSelect: (String) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            Triple("all", s(R.string.all_entries), Icons.Outlined.Inventory2),
+            Triple("favorites", s(R.string.favorites), Icons.Outlined.StarOutline),
+            Triple("trash", s(R.string.vault_trash_count, trashCount), Icons.Outlined.DeleteOutline),
+        ).forEach { (id, label, icon) ->
+            VaultScopeChip(
+                selected = selectedMode == id,
+                onClick = { onSelect(id) },
+                label = label,
+                icon = icon,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun VaultScopeChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+) {
+    val extended = LocalKryptoColors.current
+    val contentColor = if (selected) extended.chipSelectedText else extended.textPrimary
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(40.dp).semantics { this.selected = selected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) extended.chipSelectedBackground else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) extended.chipSelectedBackground else extended.cardBorder),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 5.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, Modifier.size(16.dp), tint = if (selected) contentColor else extended.accent)
+            Spacer(Modifier.width(4.dp))
+            Text(
+                label,
+                color = contentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VaultFolderTags(
+    folders: List<List<String>>,
+    folderCounts: Map<List<String>, Int>,
+    selectedFolder: List<String>?,
+    onSelect: (List<String>?) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        VaultFolderTag(
+            label = s(R.string.vault_all_folders_short),
+            count = null,
+            selected = selectedFolder == null,
+            icon = Icons.Outlined.FolderOpen,
+            onClick = { onSelect(null) },
+        )
+        if (folderCounts.containsKey(emptyList()) || selectedFolder?.isEmpty() == true) {
+            VaultFolderTag(
+                label = s(R.string.no_folder),
+                count = folderCounts[emptyList()] ?: 0,
+                selected = selectedFolder?.isEmpty() == true,
+                icon = Icons.Outlined.Folder,
+                onClick = { onSelect(if (selectedFolder?.isEmpty() == true) null else emptyList()) },
+            )
+        }
+        folders.forEach { path ->
+            VaultFolderTag(
+                label = path.joinToString(" / "),
+                count = folderCounts[path] ?: 0,
+                selected = selectedFolder == path,
+                icon = Icons.Outlined.Folder,
+                onClick = { onSelect(if (selectedFolder == path) null else path) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun VaultFolderTag(
+    label: String,
+    count: Int?,
+    selected: Boolean,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    val extended = LocalKryptoColors.current
+    val contentColor = if (selected) extended.chipSelectedText else extended.textPrimary
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.height(36.dp).semantics { this.selected = selected },
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) extended.chipSelectedBackground else extended.cardBackground,
+        border = BorderStroke(1.dp, if (selected) extended.chipSelectedBackground else extended.cardBorder),
+    ) {
+        Row(
+            Modifier.padding(start = 10.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, null, Modifier.size(15.dp), tint = if (selected) contentColor else extended.accent)
+            Text(
+                label,
+                Modifier.widthIn(max = 180.dp),
+                color = contentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (count != null) Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = contentColor.copy(alpha = 0.10f),
+            ) {
+                Text(
+                    "$count",
+                    Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    color = if (selected) contentColor else extended.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultActiveFilterTags(
+    kind: EntryKind?,
+    folder: List<String>?,
+    onClearKind: () -> Unit,
+    onClearFolder: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        kind?.let { current ->
+            InputChip(
+                selected = true,
+                onClick = onClearKind,
+                label = { Text(s(current.title), style = MaterialTheme.typography.labelMedium) },
+                leadingIcon = { Icon(current.icon, null, Modifier.size(16.dp)) },
+                trailingIcon = { Icon(Icons.Outlined.Close, s(R.string.vault_remove_kind_filter), Modifier.size(16.dp)) },
+                modifier = Modifier.height(36.dp),
+            )
+        }
+        folder?.let { path ->
+            InputChip(
+                selected = true,
+                onClick = onClearFolder,
+                label = {
+                    Text(
+                        path.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
+                        Modifier.widthIn(max = 200.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp)) },
+                trailingIcon = { Icon(Icons.Outlined.Close, s(R.string.vault_remove_folder_filter), Modifier.size(16.dp)) },
+                modifier = Modifier.height(36.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun VaultEntryCard(
+    entry: LocalVaultEntry,
+    iconImages: Map<String, android.graphics.Bitmap>,
+    onClick: () -> Unit,
+) {
+    val extended = LocalKryptoColors.current
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = extended.cardBackground,
+        border = BorderStroke(1.dp, extended.cardBorder),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            EntryBadge(
+                entry.badgeKind,
+                appearance = entry.badgeAppearance(iconImages),
+                title = entry.title,
+                size = 44.dp,
+                radius = 12.dp,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    entry.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = extended.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (entry.subtitle.isNotBlank() || entry.folder.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (entry.subtitle.isNotBlank()) Text(
+                            entry.subtitle,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        ) else Spacer(Modifier.weight(1f))
+                        if (entry.folder.isNotEmpty()) VaultEntryFolderTag(entry.folder.joinToString(" / "))
+                    }
+                }
+            }
+            if (entry.hasConflict || entry.favorite) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (entry.hasConflict) Icon(
+                    Icons.Outlined.WarningAmber,
+                    s(R.string.vault_conflict),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                if (entry.favorite) Icon(
+                    Icons.Outlined.Star,
+                    s(R.string.favorites),
+                    tint = extended.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultEntryFolderTag(path: String) {
+    val extended = LocalKryptoColors.current
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = extended.chipSelectedBackground.copy(alpha = 0.65f),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(Icons.Outlined.Folder, null, Modifier.size(12.dp), tint = extended.chipSelectedText)
+            Text(
+                path,
+                Modifier.widthIn(max = 120.dp),
+                color = extended.chipSelectedText,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

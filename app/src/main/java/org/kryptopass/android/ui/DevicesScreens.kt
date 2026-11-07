@@ -31,6 +31,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -93,7 +95,7 @@ fun DevicesScreen(
     var isConnecting by remember { mutableStateOf(false) }
 
     LaunchedEffect(backend, route.page) {
-        if (route.page != Page.DEVICE_LAB || !BuildConfig.DEBUG) return@LaunchedEffect
+        if (route.page != Page.DEVICE_DIAGNOSTICS || !BuildConfig.DEBUG) return@LaunchedEffect
         syntheticTransferAvailability = withContext(Dispatchers.IO) {
             backend?.syntheticKeyTransferAvailability()
         }
@@ -102,13 +104,14 @@ fun DevicesScreen(
     var pendingSasChoices by remember { mutableStateOf<List<SasEmoji>?>(null) }
     var sasDecisionCallback by remember { mutableStateOf<((DeviceSasDecision) -> Unit)?>(null) }
 
-    var syntheticSyncDevice by remember { mutableStateOf<DeviceId?>(null) }
     var deviceToDisconnect by remember { mutableStateOf<PreviewDevice?>(null) }
     var deviceToForget by remember { mutableStateOf<PreviewDevice?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var deviceToRename by remember { mutableStateOf<PreviewDevice?>(null) }
     var newAliasInput by remember { mutableStateOf("") }
 
+    var hostInvitationOpen by remember { mutableStateOf(false) }
+    var hostInvitation by remember { mutableStateOf<String?>(null) }
     var showPairingOptions by remember { mutableStateOf(false) }
     var showScanSheet by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
@@ -375,14 +378,13 @@ fun DevicesScreen(
                 onOpenVault = { actions.open(UiRoute(Page.VAULT)) },
                 onBack = actions.back,
             )
-            Page.DEVICE_LAB -> if (BuildConfig.DEBUG) DeviceLabContent(
+            Page.DEVICE_DIAGNOSTICS -> if (BuildConfig.DEBUG) DeviceDiagnosticsContent(
                 devices = displayDevices,
                 availability = syntheticTransferAvailability,
                 network = networkPrivacyState,
                 available = backend != null,
                 busy = isConnecting,
                 onRelayOnly = { enabled -> updateNetworkPrivacy { it.copy(relayOnly = enabled) } },
-                onSyntheticSync = { syntheticSyncDevice = it.rawDeviceId },
                 onReset = { confirmReset = true },
             )
             else -> LinkedDevicesContent(
@@ -411,6 +413,17 @@ fun DevicesScreen(
         }
     }
 
+    if (hostInvitationOpen) {
+        // A pairing that reached the SAS continues in its dialog; the invitation is spent by then.
+        LaunchedEffect(pendingSasChoices) {
+            if (pendingSasChoices != null) hostInvitationOpen = false
+        }
+        HostInvitationSheet(hostInvitation) {
+            hostInvitationOpen = false
+            backend?.cancel()
+        }
+    }
+
     if (showPairingOptions) {
         PairingSheetFrame("Vincular dispositivo", { showPairingOptions = false }) {
             Text("Abre KryptoPass en tu computadora y elige Vincular dispositivo.", color = extended.textSecondary)
@@ -421,6 +434,20 @@ fun DevicesScreen(
             ActionRow("Ingresar un código", Icons.Outlined.ContentPaste, "Pega el código de invitación") {
                 showPairingOptions = false
                 openManualPairing()
+            }
+            ActionRow("Mostrar mi código", Icons.Outlined.QrCode2, "Otro dispositivo lo escanea para vincularse con este") {
+                showPairingOptions = false
+                withNetwork {
+                    hostInvitationOpen = true
+                    hostInvitation = null
+                    backend?.inviteDevice { code ->
+                        if (code == null) {
+                            if (hostInvitationOpen) showNotice("No se pudo crear la invitación.")
+                            hostInvitationOpen = false
+                        }
+                        hostInvitation = code
+                    }
+                }
             }
             ActionRow("Buscar en la red local", Icons.Outlined.WifiFind, "Encuentra equipos en tu Wi-Fi") {
                 showPairingOptions = false
@@ -548,12 +575,6 @@ fun DevicesScreen(
             }) { Text(if (forget == null) "Borrar todas" else "Olvidar", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmReset = false; deviceToForget = null }) { Text("Cancelar") } },
         )
-    }
-
-    if (BuildConfig.DEBUG && route.page == Page.DEVICE_LAB) {
-        syntheticSyncDevice?.let { deviceId ->
-            SyntheticSyncPanel(deviceId) { syntheticSyncDevice = null }
-        }
     }
 
     // Modal para renombrar alias local del dispositivo
@@ -912,6 +933,34 @@ private fun ManualDevicePairingSheet(
         if (!relayOrigin.isNullOrBlank()) PairingDestination(
             if (host.isNotBlank()) "Si no hay red local: Internet" else "Señalización por Internet", relayOrigin)
         PairingSubmit(code, busy, message, if (reconnect) "Reconectar" else "Emparejar", onPair)
+    }
+}
+
+/** What another device scans to pair with this one. The window is FLAG_SECURE, so no screenshots. */
+@Composable
+private fun HostInvitationSheet(code: String?, onDismiss: () -> Unit) {
+    val colors = LocalKryptoColors.current
+    val qr = remember(code) {
+        code?.let { text ->
+            runCatching {
+                com.journeyapps.barcodescanner.BarcodeEncoder()
+                    .encodeBitmap(text, com.google.zxing.BarcodeFormat.QR_CODE, 720, 720)
+                    .asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    PairingSheetFrame("Mi código de vinculación", onDismiss) {
+        Text(
+            "Escanéalo desde el otro dispositivo. Vale para una vinculación durante 5 minutos, y después los dos comparan los mismos emojis.",
+            color = colors.textSecondary,
+        )
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            if (qr != null) {
+                androidx.compose.foundation.Image(qr, "Código QR de vinculación", Modifier.size(280.dp))
+            } else {
+                CircularProgressIndicator()
+            }
+        }
     }
 }
 

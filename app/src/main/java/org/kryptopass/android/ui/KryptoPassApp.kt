@@ -33,7 +33,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.kryptopass.android.vault.LocalVaultController
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     val context = LocalContext.current
@@ -73,27 +73,25 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         var unavailable = 0
         while (true) {
             if (!vaultController.state.value.busy) {
-                vaultSync.repository(fingerprint) { repository ->
-                    // Null means no ledger yet or the backend is unavailable: back off.
+                vaultSync.repository { repository ->
+                    // Null means this device's identity is unavailable: back off.
                     unavailable = if (repository == null) minOf(unavailable + 1, 4) else 0
-                    if (repository != null && !vaultController.state.value.busy &&
-                        repository.localVaultId != vaultController.syncedVaultId()
-                    ) {
-                        vaultController.attachSyncedRepository(repository)
+                    if (repository != null && !vaultController.state.value.busy && !vaultController.hasVault()) {
+                        vaultController.attachVault(repository)
                     }
                 }
             }
-            delay(if (vaultController.hasSyncedRepository()) 15_000L else 3_000L shl unavailable)
+            delay(if (vaultController.hasVault()) 15_000L else 3_000L shl unavailable)
         }
     }
     // Show revisions that arrive from Desktop while the vault is open.
     LaunchedEffect(vault.unlocked, vault.busy, syncState.lastRoundAtMillis) {
-        if (vault.unlocked && !vault.busy) vaultController.reloadIfLedgerChanged()
+        if (vault.unlocked && !vault.busy) vaultController.reloadIfChanged()
     }
     LaunchedEffect(vault.unlocked) {
         while (vault.unlocked) {
             delay(3_000)
-            vaultController.reloadIfLedgerChanged()
+            vaultController.reloadIfChanged()
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -104,14 +102,19 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         deviceBackend?.setSyntheticKeyTransferForeground(
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
         )
+        deviceBackend?.setHostingForeground(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 android.util.Log.i("KryptoPassVault", "Vault locked: app left the foreground")
                 vaultController.lock()
                 deviceBackend?.setSyntheticKeyTransferForeground(false)
+                deviceBackend?.setHostingForeground(false)
             }
             if (event == Lifecycle.Event.ON_START) {
                 deviceBackend?.setSyntheticKeyTransferForeground(true)
+                deviceBackend?.setHostingForeground(true)
                 if (!vaultController.state.value.ready) vaultController.refresh()
             }
         }
@@ -119,6 +122,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             deviceBackend?.setSyntheticKeyTransferForeground(false)
+            deviceBackend?.setHostingForeground(false)
             vaultController.close()
         }
     }
@@ -272,7 +276,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             Page.TYPE_PICKER -> "Nuevo elemento"
             Page.DEVICES -> "Dispositivos vinculados"
             Page.DEVICE_DETAIL -> s(R.string.device_details)
-            Page.DEVICE_LAB -> s(R.string.device_lab)
+            Page.DEVICE_DIAGNOSTICS -> s(R.string.device_diagnostics)
             Page.SAS_PREVIEW -> s(R.string.sas_preview)
         }
 
@@ -334,7 +338,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 )
             },
             bottomBar = {
-                if (isRoot && route.page != Page.LOCKED) {
+                if (isRoot && route.page != Page.LOCKED && !WindowInsets.isImeVisible) {
                     NavigationBar(
                         containerColor = extended.bottomNavBackground,
                         windowInsets = NavigationBarDefaults.windowInsets,
@@ -370,8 +374,18 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 }
             },
             floatingActionButton = {
-                if (route.page == Page.VAULT && vault.unlocked && !vault.busy) {
-                    KryptoFab(onClick = { realEditorRequest++ })
+                if (route.page == Page.VAULT && vault.unlocked && !vault.busy && !WindowInsets.isImeVisible) {
+                    val expanded by remember {
+                        derivedStateOf { vaultListState.scroll.firstVisibleItemIndex == 0 }
+                    }
+                    ExtendedFloatingActionButton(
+                        onClick = { realEditorRequest++ },
+                        expanded = expanded,
+                        icon = { Icon(Icons.Outlined.Add, contentDescription = if (expanded) null else s(R.string.new_entry)) },
+                        text = { Text(s(R.string.new_entry)) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    )
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -435,7 +449,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             settingsScroll = settingsScroll)
                         Page.DEVICES, Page.DEVICE_DETAIL -> DevicesScreen(route, actions, vaultController,
                             listScroll = deviceListScroll)
-                        Page.DEVICE_LAB -> if (BuildConfig.DEBUG) {
+                        Page.DEVICE_DIAGNOSTICS -> if (BuildConfig.DEBUG) {
                             DevicesScreen(route, actions, vaultController, listScroll = deviceListScroll)
                         } else {
                             PreferencesScreen(UiRoute(Page.SETTINGS), state, actions, settingsScroll = settingsScroll)
@@ -472,7 +486,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             Text("${offeredTransfer.senderLabel} ofrece una clave OpenPGP sintética para guardarla en el almacén aislado de pruebas.")
                             Text("Fingerprint: ${offeredTransfer.fingerprint}")
                             Text("Tamaño: ${offeredTransfer.totalSize} bytes")
-                            Text("Es material secreto de laboratorio. Nunca lo uses con secretos reales.", fontWeight = FontWeight.SemiBold)
+                            Text("Es material de prueba. Nunca lo uses con secretos reales.", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 },

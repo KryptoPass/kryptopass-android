@@ -1,5 +1,10 @@
 package org.kryptopass.android.vault
 
+import org.kryptopass.vault.JsonArray
+import org.kryptopass.vault.JsonObject
+import org.kryptopass.vault.JsonString
+import org.kryptopass.vault.JsonValue
+
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 

@@ -139,11 +139,11 @@ fun PreferencesScreen(
                     ActionRow("Verificación de emojis", Icons.Outlined.EmojiEmotions, "Simular la vista de los siete emojis") {
                         actions.open(UiRoute(Page.SAS_PREVIEW))
                     }
-                    ActionRow("Laboratorio de pairing", Icons.Outlined.Science, "Prueba de Noise y siete emojis con Desktop") {
-                        androidContext.startActivity(Intent().setClassName(androidContext, "org.kryptopass.android.pairing.PairingLabActivity"))
+                    ActionRow("Diagnóstico de vinculación", Icons.Outlined.Science, "Prueba de Noise y siete emojis con Desktop") {
+                        androidContext.startActivity(Intent().setClassName(androidContext, "org.kryptopass.android.pairing.PairingDiagnosticsActivity"))
                     }
                     ActionRow("Pruebas de dispositivos", Icons.Outlined.BugReport, "Claves sintéticas, transporte y mantenimiento") {
-                        actions.open(UiRoute(Page.DEVICE_LAB))
+                        actions.open(UiRoute(Page.DEVICE_DIAGNOSTICS))
                     }
                     ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión") { actions.open(UiRoute(Page.ERROR)) }
                     ActionRow("Bóveda vacía", Icons.Outlined.FolderOpen, "Demostración de estado inicial sin datos") { actions.open(UiRoute(Page.EMPTY)) }

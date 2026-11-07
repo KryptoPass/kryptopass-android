@@ -1,18 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
-        android:maxSdkVersion="36" android:usesPermissionFlags="neverForLocation" />
 
     <application android:usesCleartextTraffic="true" tools:replace="android:usesCleartextTraffic">
         <activity
-            android:name=".pairing.PairingLabActivity"
+            android:name=".pairing.PairingDiagnosticsActivity"
             android:exported="false"
-            android:label="Pairing lab (debug)" />
+            android:label="Diagnóstico de vinculación" />
     </application>
 </manifest>

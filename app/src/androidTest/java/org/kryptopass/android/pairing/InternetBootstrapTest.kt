@@ -22,14 +22,14 @@ import org.kryptopass.devicecore.DeviceId
 class InternetBootstrapTest {
     @Test
     fun internetReconnectPreservesPinnedIdentityAndRoutingFieldsAndCloseClearsOwnedBytes() {
-        val result = DebugPairingBootstrapParser.parse(internetReconnectCode(), NOW_MS)
+        val result = PairingBootstrapParser.parse(internetReconnectCode(), NOW_MS)
         assertTrue("valid Internet reconnect parses", result is BootstrapParseResult.Success)
         val bootstrap = (result as BootstrapParseResult.Success).value
-        assertTrue("Internet reconnect creates a reconnect bootstrap", bootstrap is DebugPairingBootstrap.Reconnect)
-        val reconnect = bootstrap as DebugPairingBootstrap.Reconnect
+        assertTrue("Internet reconnect creates a reconnect bootstrap", bootstrap is PairingBootstrap.Reconnect)
+        val reconnect = bootstrap as PairingBootstrap.Reconnect
 
         try {
-            assertEquals(DebugPairingCarrier.INTERNET_WEBRTC, reconnect.carrier)
+            assertEquals(PairingCarrier.INTERNET_WEBRTC, reconnect.carrier)
             assertEquals(RELAY, reconnect.relayOrigin)
             assertEquals("", reconnect.host)
             assertEquals(0, reconnect.port)
@@ -65,17 +65,17 @@ class InternetBootstrapTest {
         } finally {
             qrBytes.fill(0)
         }
-        val result = DebugPairingBootstrapParser.parse(
+        val result = PairingBootstrapParser.parse(
             internetCode(kind = "pair", data = encodedInvite),
             NOW_MS,
         )
         assertTrue("valid fixed Internet invitation parses", result is BootstrapParseResult.Success)
         val bootstrap = (result as BootstrapParseResult.Success).value
-        assertTrue("pair code creates a pairing bootstrap", bootstrap is DebugPairingBootstrap.Pairing)
-        val pairing = bootstrap as DebugPairingBootstrap.Pairing
+        assertTrue("pair code creates a pairing bootstrap", bootstrap is PairingBootstrap.Pairing)
+        val pairing = bootstrap as PairingBootstrap.Pairing
 
         try {
-            assertEquals(DebugPairingCarrier.INTERNET_WEBRTC, pairing.carrier)
+            assertEquals(PairingCarrier.INTERNET_WEBRTC, pairing.carrier)
             assertEquals(RELAY, pairing.relayOrigin)
             assertEquals("", pairing.host)
             assertEquals(0, pairing.port)
@@ -119,7 +119,7 @@ class InternetBootstrapTest {
                 val route = internetRoute(remoteId, localId)
                 assertTrue("save Internet routing metadata", store.save(route))
 
-                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                val reopened = RecoveryMetadataStore(context, profileName)
                 val remote = DeviceId(remoteId)
                 assertEquals(route, reopened.find(remote, localId))
                 assertEquals(listOf(route), reopened.listForLocalIdentity(localId))
@@ -129,7 +129,7 @@ class InternetBootstrapTest {
 
                 assertTrue("persist explicit human disconnect", reopened.disable(remote, localId))
                 val disabled = route.copy(enabled = false)
-                val reopenedAgain = DebugRecoveryMetadataStore(context, profileName)
+                val reopenedAgain = RecoveryMetadataStore(context, profileName)
                 assertEquals(disabled, reopenedAgain.find(remote, localId))
                 assertEquals(listOf(disabled), reopenedAgain.listForLocalIdentity(localId))
                 assertNull(reopenedAgain.find(remote, otherLocalId))
@@ -160,14 +160,14 @@ class InternetBootstrapTest {
                         .commit(),
                 )
 
-                val expected = DebugRecoveryRoute(
+                val expected = RecoveryRoute(
                     remoteDeviceIdHex = remoteHex,
                     localDeviceIdHex = localHex,
                     host = "192.168.1.44",
                     port = 41_234,
                     durableMode = true,
                 )
-                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                val reopened = RecoveryMetadataStore(context, profileName)
                 val remote = DeviceId(remoteId)
                 assertEquals(expected, reopened.find(remote, localId))
                 assertTrue(reopened.allowsAutomaticResume(remote, localId))
@@ -183,7 +183,7 @@ class InternetBootstrapTest {
     private fun assertMalformed(code: String) {
         assertEquals(
             BootstrapParseResult.Failure(BootstrapFailure.MALFORMED),
-            DebugPairingBootstrapParser.parse(code, NOW_MS),
+            PairingBootstrapParser.parse(code, NOW_MS),
         )
     }
 
@@ -247,10 +247,10 @@ class InternetBootstrapTest {
         }
     }
 
-    private fun withIsolatedStore(block: (Context, String, DebugRecoveryMetadataStore) -> Unit) {
+    private fun withIsolatedStore(block: (Context, String, RecoveryMetadataStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val profileName = "instrumented-test-${UUID.randomUUID()}"
-        val store = DebugRecoveryMetadataStore(context, profileName)
+        val store = RecoveryMetadataStore(context, profileName)
         assertTrue("clear only the unique test profile before use", store.clear())
         try {
             block(context, profileName, store)
@@ -262,7 +262,7 @@ class InternetBootstrapTest {
     private fun recoveryPreferences(context: Context, profileName: String) =
         context.getSharedPreferences("kp_debug_recovery_${profileName.sha256Hex()}", Context.MODE_PRIVATE)
 
-    private fun internetRoute(remoteId: ByteArray, localId: ByteArray): DebugRecoveryRoute = DebugRecoveryRoute(
+    private fun internetRoute(remoteId: ByteArray, localId: ByteArray): RecoveryRoute = RecoveryRoute(
         remoteDeviceIdHex = remoteId.toLowerHex(),
         localDeviceIdHex = localId.toLowerHex(),
         host = "",

@@ -5,6 +5,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -17,6 +22,7 @@ internal fun DevicePrivacyControls(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Privacidad de este teléfono", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
         Text("Se aplica a todos tus dispositivos vinculados.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        BackgroundHostingRow()
         if (state == null) {
             Text("No se pudieron leer los ajustes de conexión.", color = colors.textSecondary)
             return@Column
@@ -40,7 +46,7 @@ internal fun DevicePrivacyControls(
             style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
         Text(connectionPrivacyMessage(state), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         if (state.settings.relayOnly) {
-            Text("Está activo el modo de retransmisión del laboratorio.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Text("Está activo el modo de solo retransmisión.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             DeviceActionButton("Usar conexión automática", Icons.Outlined.Wifi,
                 onClick = { onChange(state.settings.copy(relayOnly = false)) })
         }
@@ -48,14 +54,13 @@ internal fun DevicePrivacyControls(
 }
 
 @Composable
-internal fun DeviceLabContent(
+internal fun DeviceDiagnosticsContent(
     devices: List<PreviewDevice>,
     availability: SyntheticKeyTransferAvailability?,
     network: DeviceNetworkPrivacyState?,
     available: Boolean,
     busy: Boolean,
     onRelayOnly: (Boolean) -> Unit,
-    onSyntheticSync: (PreviewDevice) -> Unit,
     onReset: () -> Unit,
 ) {
     val colors = LocalKryptoColors.current
@@ -64,7 +69,7 @@ internal fun DeviceLabContent(
         SectionTitle("Recepción de clave sintética")
         KryptoCard {
             Text(when {
-                !available -> "Laboratorio no disponible."
+                !available -> "Vinculación no disponible."
                 availability == null -> "Comprobando el almacén de pruebas…"
                 availability.ready -> "Almacén de pruebas preparado."
                 else -> availability.reason ?: "Recepción sintética no disponible."
@@ -74,9 +79,6 @@ internal fun DeviceLabContent(
         if (devices.isEmpty()) {
             Text("Vincula un equipo para iniciar una prueba de sincronización.", color = colors.textSecondary)
         } else {
-            devices.forEach { device ->
-                ActionRow(device.name, Icons.Outlined.Science, "Abrir bóveda sintética") { onSyntheticSync(device) }
-            }
         }
         SectionTitle("Transporte de prueba")
         if (network != null) {
@@ -116,5 +118,36 @@ private fun connectionPrivacyMessage(state: DeviceNetworkPrivacyState): String {
         DeviceNetworkBlockReason.SETTINGS_STORAGE_UNAVAILABLE -> "No se pudieron leer tus preferencias. La conexión por Internet queda en pausa."
         DeviceNetworkBlockReason.INTERNET_UNAVAILABLE, DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE -> "No hay una conexión a Internet disponible."
         else -> "No se pudo comprobar la conexión de red. Internet permanece en pausa."
+    }
+}
+
+/** The choice to keep accepting linked devices with the app closed, behind a visible notification. */
+@Composable
+private fun BackgroundHostingRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val backend = remember { DeviceBackendBridgeProvider.get(context.applicationContext) }
+    var enabled by remember { mutableStateOf(backend.hostsInBackground()) }
+    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Aceptar con la app cerrada", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Tus dispositivos vinculados pueden conectarse. Verás una notificación mientras esté activo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalKryptoColors.current.textSecondary,
+            )
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = { value ->
+                enabled = value
+                if (value && android.os.Build.VERSION.SDK_INT >= 33) {
+                    askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+                backend.setHostsInBackground(value)
+            },
+        )
     }
 }

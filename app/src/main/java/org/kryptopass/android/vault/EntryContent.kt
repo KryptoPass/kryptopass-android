@@ -1,5 +1,7 @@
 package org.kryptopass.android.vault
 
+import org.kryptopass.vault.JsonArray
+
 /** One TOTP configuration, as Desktop stores it. Unknown shapes make the whole entry read-only. */
 data class TotpConfig(
     val secret: String,
@@ -23,14 +25,13 @@ data class IdentityDocument(val id: String, val documentType: String, val number
     override fun toString() = "IdentityDocument(<redacted>)"
 }
 
-/** Content of every kind in Sync format v1 (formato-de-elementos-v1.md). Never log it. */
+/** Content of every kind the phone edits, mapped to template fields by [ItemMapping]. Never log it. */
 sealed class EntryContent {
     abstract val notes: String
 
-    /** [history] is managed by Desktop: preserved as an opaque subtree and never edited here. */
     data class Login(
         val username: String, val password: String, override val notes: String, val urls: List<String>,
-        val totp: TotpConfig?, val history: JsonObject,
+        val totp: TotpConfig?,
     ) : EntryContent()
 
     data class Note(val value: String, override val notes: String) : EntryContent()
@@ -120,178 +121,3 @@ fun EntryContent.displayRows(): List<DisplayRow> = when (this) {
  * Mirrors Desktop: every field must be present, unknown fields and unknown kinds are rejected
  * (null from [decode]) so the entry stays read-only instead of being saved truncated.
  */
-object EntryContentCodec {
-    private const val SCHEMA_VERSION = 1L
-    private val SECURITY = setOf("open", "wep", "wpa", "wpa3")
-    private val TOTP_ALGORITHMS = setOf("sha1", "sha256", "sha512")
-    private val INTEGER = Regex("0|[1-9][0-9]{0,17}")
-
-    /** The decoded content, or null when kind, version or shape is not exactly understood. */
-    fun decode(envelope: JsonValue): EntryContent? = try {
-        val root = envelope as? JsonObject
-        if (root == null || root.fields.keys != setOf("kind", "schemaVersion", "fields")) null
-        else {
-            val version = root.fields.getValue("schemaVersion") as? JsonNumber
-            val fields = root.fields.getValue("fields") as? JsonObject
-            val kind = (root.fields.getValue("kind") as? JsonString)?.value
-            if (version?.raw != SCHEMA_VERSION.toString() || fields == null || kind == null) null
-            else decodeFields(kind, Fields(fields))
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    fun encode(content: EntryContent): JsonObject = obj(
-        "kind" to JsonString(content.kindName),
-        "schemaVersion" to JsonNumber("1"),
-        "fields" to when (content) {
-            is EntryContent.Login -> obj(
-                "username" to str(content.username), "password" to str(content.password),
-                "urls" to strings(content.urls),
-                "totp" to (content.totp?.let(::totpJson) ?: JsonNull),
-                "history" to content.history, "notes" to str(content.notes),
-            )
-            is EntryContent.Note -> obj("value" to str(content.value), "notes" to str(content.notes))
-            is EntryContent.Custom -> obj(
-                "records" to JsonArray(content.records.map {
-                    obj("id" to str(it.id), "key" to str(it.key), "value" to str(it.value),
-                        "multiline" to JsonBool(it.multiline), "concealed" to JsonBool(it.concealed))
-                }),
-                "notes" to str(content.notes),
-            )
-            is EntryContent.Card -> obj(
-                "holder" to str(content.holder), "number" to str(content.number),
-                "expiryMonth" to num(content.expiryMonth), "expiryYear" to num(content.expiryYear),
-                "cvv" to str(content.cvv), "pin" to str(content.pin), "notes" to str(content.notes),
-            )
-            is EntryContent.Totp -> obj("config" to totpJson(content.config), "notes" to str(content.notes))
-            is EntryContent.Identity -> obj(
-                "firstName" to str(content.firstName), "lastName" to str(content.lastName),
-                "documents" to JsonArray(content.documents.map {
-                    obj("id" to str(it.id), "documentType" to str(it.documentType), "number" to str(it.number),
-                        "country" to str(it.country), "expires" to (it.expires?.let(::str) ?: JsonNull))
-                }),
-                "emails" to strings(content.emails), "phones" to strings(content.phones),
-                "address" to str(content.address), "notes" to str(content.notes),
-            )
-            is EntryContent.Wifi -> obj(
-                "ssid" to str(content.ssid), "security" to str(content.security), "password" to str(content.password),
-                "hidden" to JsonBool(content.hidden), "notes" to str(content.notes),
-            )
-            is EntryContent.License -> obj(
-                "product" to str(content.product), "licenseKey" to str(content.licenseKey),
-                "holder" to str(content.holder), "email" to str(content.email), "version" to str(content.version),
-                "purchased" to (content.purchased?.let(::str) ?: JsonNull),
-                "expires" to (content.expires?.let(::str) ?: JsonNull), "notes" to str(content.notes),
-            )
-            is EntryContent.SshKey -> obj(
-                "privateKey" to str(content.privateKey), "passphrase" to str(content.passphrase),
-                "publicKey" to str(content.publicKey), "fingerprint" to str(content.fingerprint),
-                "algorithm" to str(content.algorithm), "user" to str(content.user),
-                "hosts" to strings(content.hosts), "notes" to str(content.notes),
-            )
-        },
-    )
-
-    private fun decodeFields(kind: String, f: Fields): EntryContent? = when (kind) {
-        "login" -> f.exact("username", "password", "notes", "urls", "totp", "history") {
-            val totp = f.value("totp").let { if (it === JsonNull) null else totp(it) }
-            val history = f.value("history") as? JsonObject
-            require(history != null)
-            EntryContent.Login(f.string("username"), f.string("password"), f.string("notes"), f.strings("urls"), totp, history)
-        }
-        "note" -> f.exact("value", "notes") { EntryContent.Note(f.string("value"), f.string("notes")) }
-        "custom" -> f.exact("records", "notes") {
-            EntryContent.Custom(f.objects("records").map { r ->
-                val g = Fields(r)
-                g.exact("id", "key", "value", "multiline", "concealed") {
-                    CustomRecord(g.string("id"), g.string("key"), g.string("value"), g.bool("multiline"), g.bool("concealed"))
-                } ?: throw IllegalArgumentException()
-            }, f.string("notes"))
-        }
-        "card" -> f.exact("holder", "number", "expiryMonth", "expiryYear", "cvv", "pin", "notes") {
-            val month = f.optInt("expiryMonth")
-            require(month == null || month in 1..12)
-            EntryContent.Card(f.string("holder"), f.string("number"), month, f.optInt("expiryYear"),
-                f.string("cvv"), f.string("pin"), f.string("notes"))
-        }
-        "totp" -> f.exact("config", "notes") { EntryContent.Totp(totp(f.value("config")), f.string("notes")) }
-        "identity" -> f.exact("firstName", "lastName", "documents", "emails", "phones", "address", "notes") {
-            EntryContent.Identity(f.string("firstName"), f.string("lastName"), f.objects("documents").map { d ->
-                val g = Fields(d)
-                g.exact("id", "documentType", "number", "country", "expires") {
-                    IdentityDocument(g.string("id"), g.string("documentType"), g.string("number"),
-                        g.string("country"), g.optString("expires"))
-                } ?: throw IllegalArgumentException()
-            }, f.strings("emails"), f.strings("phones"), f.string("address"), f.string("notes"))
-        }
-        "wifi" -> f.exact("ssid", "security", "password", "hidden", "notes") {
-            val security = f.string("security")
-            require(security in SECURITY)
-            EntryContent.Wifi(f.string("ssid"), security, f.string("password"), f.bool("hidden"), f.string("notes"))
-        }
-        "license" -> f.exact("product", "licenseKey", "holder", "email", "version", "purchased", "expires", "notes") {
-            EntryContent.License(f.string("product"), f.string("licenseKey"), f.string("holder"), f.string("email"),
-                f.string("version"), f.optString("purchased"), f.optString("expires"), f.string("notes"))
-        }
-        "ssh-key" -> f.exact("privateKey", "passphrase", "publicKey", "fingerprint", "algorithm", "user", "hosts", "notes") {
-            EntryContent.SshKey(f.string("privateKey"), f.string("passphrase"), f.string("publicKey"),
-                f.string("fingerprint"), f.string("algorithm"), f.string("user"), f.strings("hosts"), f.string("notes"))
-        }
-        else -> null
-    }
-
-    private fun totp(value: JsonValue): TotpConfig {
-        val f = Fields(value as? JsonObject ?: throw IllegalArgumentException())
-        return f.exact("secret", "algorithm", "digits", "period", "issuer", "account", "originalLabel", "extensions") {
-            val algorithm = f.string("algorithm")
-            require(algorithm in TOTP_ALGORITHMS)
-            val extensions = f.value("extensions") as? JsonArray
-            require(extensions != null)
-            TotpConfig(f.string("secret"), algorithm, f.int("digits"), f.int("period"),
-                f.optString("issuer"), f.optString("account"), f.optString("originalLabel"), extensions)
-        } ?: throw IllegalArgumentException()
-    }
-
-    private fun totpJson(c: TotpConfig) = obj(
-        "secret" to str(c.secret), "algorithm" to str(c.algorithm), "digits" to JsonNumber(c.digits.toString()),
-        "period" to JsonNumber(c.period.toString()), "issuer" to (c.issuer?.let(::str) ?: JsonNull),
-        "account" to (c.account?.let(::str) ?: JsonNull), "originalLabel" to (c.originalLabel?.let(::str) ?: JsonNull),
-        "extensions" to c.extensions,
-    )
-
-    private fun obj(vararg pairs: Pair<String, JsonValue>) = JsonObject(linkedMapOf(*pairs))
-    private fun str(v: String) = JsonString(v)
-    private fun strings(v: List<String>) = JsonArray(v.map(::str))
-    private fun num(v: Long?) = v?.let { JsonNumber(it.toString()) } ?: JsonNull
-
-    /** Typed access to one `fields` object; every accessor throws on a wrong type. */
-    private class Fields(private val obj: JsonObject) {
-        fun value(name: String): JsonValue = obj.fields[name] ?: throw IllegalArgumentException()
-        fun string(name: String) = (value(name) as? JsonString)?.value ?: throw IllegalArgumentException()
-        fun optString(name: String) = when (val v = value(name)) {
-            JsonNull -> null
-            is JsonString -> v.value
-            else -> throw IllegalArgumentException()
-        }
-        fun bool(name: String) = (value(name) as? JsonBool)?.value ?: throw IllegalArgumentException()
-        fun int(name: String): Long = intOf(value(name))
-        fun optInt(name: String): Long? = value(name).let { if (it === JsonNull) null else intOf(it) }
-        fun strings(name: String) = (value(name) as? JsonArray)?.items?.map {
-            (it as? JsonString)?.value ?: throw IllegalArgumentException()
-        } ?: throw IllegalArgumentException()
-        fun objects(name: String) = (value(name) as? JsonArray)?.items?.map {
-            it as? JsonObject ?: throw IllegalArgumentException()
-        } ?: throw IllegalArgumentException()
-
-        /** Runs [build] only when the keys are exactly [names]; otherwise the content is unsupported. */
-        fun <T> exact(vararg names: String, build: () -> T): T? =
-            if (obj.fields.keys == names.toSet()) build() else null
-
-        private fun intOf(v: JsonValue): Long {
-            val raw = (v as? JsonNumber)?.raw ?: throw IllegalArgumentException()
-            require(INTEGER.matches(raw))
-            return raw.toLong()
-        }
-    }
-}

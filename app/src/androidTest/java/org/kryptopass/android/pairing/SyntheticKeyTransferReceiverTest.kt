@@ -16,7 +16,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kryptopass.android.ui.SyntheticKeyTransferPhase
-import org.kryptopass.android.vault.SyntheticSyncFixture
 import org.kryptopass.devicecore.DeviceId
 import org.kryptopass.protocol.v1.AbortCode
 import org.kryptopass.protocol.v1.MessageType
@@ -140,30 +139,8 @@ class SyntheticKeyTransferReceiverTest {
         }
     }
 
-    @Test
-    fun validFixtureCompletesOnlyToImportReadyAndCannotSendReceiptYet() = withReceiver { receiver ->
-        val context = receiver.context
-        val fixture = SyntheticSyncFixture.load(context)
-        try {
-            assertEquals(receiver.manifest.fingerprint, fixture.fingerprint)
-            assertEquals(receiver.manifest.totalSize, fixture.size)
-            receiver.offerAndAccept()
-            assertTrue(receiver.actor.onChunk(receiver.chunk(data = fixture.secretKey)))
-
-            val completion = receiver.actor.onComplete(
-                SyntheticKeyComplete(transfer_id = receiver.idBytes()),
-            )
-
-            assertNull("receiving completion does not claim protected persistence", completion)
-            assertEquals(SyntheticKeyTransferPhase.IMPORT_READY, receiver.phase())
-            assertNull("no positive receipt exists before biometric import and persistence", receiver.actor.pollOutbound(receiver.nowNanos))
-        } finally {
-            fixture.clear()
-        }
-    }
-
     private class ReceiverHarness(val context: Context) : AutoCloseable {
-        val manifest = checkNotNull(DebugSyntheticFixtureManifest.load(context)) {
+        val manifest = checkNotNull(SyntheticFixtureManifest.load(context)) {
             "the debug build must contain the machine-local synthetic fixture manifest"
         }
         private val current = true
@@ -172,7 +149,7 @@ class SyntheticKeyTransferReceiverTest {
         private val id = ByteArray(16) { (it + 0x35).toByte() }
         val idHex: String = id.hex()
         val nowNanos: Long = 7_000_000L
-        val actor = DebugSyntheticKeyTransfer(
+        val actor = SyntheticKeyTransfer(
             context = context,
             manifest = manifest,
             peer = DeviceId(peerBytes),
@@ -259,7 +236,7 @@ class SyntheticKeyTransferReceiverTest {
         }
     }
 
-    private fun assertAbort(frame: DebugSyntheticActorFrame?, code: AbortCode) {
+    private fun assertAbort(frame: SyntheticActorFrame?, code: AbortCode) {
         assertNotNull("the receiver rejects the malformed or cancelled transfer", frame)
         assertEquals(MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT, frame?.type)
         assertEquals(code, (frame?.payload as SyntheticKeyAbort).code)

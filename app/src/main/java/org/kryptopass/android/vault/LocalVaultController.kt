@@ -24,7 +24,6 @@ import org.kryptopass.android.vault.storage.OpenPgpKeyRing
 import org.kryptopass.android.vault.storage.ProtectedKeyBlock
 import org.kryptopass.android.vault.storage.StoredOpenPgpIdentity
 import org.kryptopass.android.vault.storage.wipeAll
-import org.kryptopass.android.vault.storage.VaultCiphertextRepository
 import org.kryptopass.openpgp.OpenPgpEngine
 import org.kryptopass.openpgp.OpenPgpException
 import org.kryptopass.openpgp.OpenPgpKeySummary
@@ -64,7 +63,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
     private val context = context.applicationContext
     private val engine = OpenPgpEngine()
     private val keyRing = OpenPgpKeyRing(this.context)
-    private val repository = VaultCiphertextRepository(this.context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(LocalVaultSnapshot())
     val state = mutable.asStateFlow()
@@ -89,16 +87,12 @@ class LocalVaultController(context: Context) : AutoCloseable {
         DefaultKeyPreference.save(context, fingerprint)
     }
 
-    /** A legacy ledger belongs to the first stored key; an adopted one only needs some held key. */
-    private fun repositoryFitsKeys(repository: SyncedVaultRepository): Boolean =
-        if (repository.legacyBinding) identity?.fingerprint == repository.openPgpFingerprint else identities.isNotEmpty()
     /** Keys opened by the last unlock; may omit identities whose passphrase differs. */
     private var unlockedKeys: List<UnlockedOpenPgpKey> = emptyList()
     private var openingKeys: List<UnlockedOpenPgpKey> = emptyList()
     private var stagedKey: ByteArray? = null
-    private var syncedRepository: SyncedVaultRepository? = null
-    private var syncAuthorityCommitted = false
-    @Volatile private var loadedSyncRevisionCount = -1
+    private var vaultRepository: VaultRepository? = null
+    @Volatile private var loadedChangeCount = -1
     @Volatile private var closed = false
     /** Display copies of icon images; never written to disk. */
     private val iconCache = object : LruCache<String, Bitmap>(MAX_ICON_CACHE_BYTES) {
@@ -107,58 +101,23 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     init { refresh() }
 
-    /** Opts this controller into the supplied ledger while it is locked and idle. */
-    fun bindSyncedRepository(repository: SyncedVaultRepository): Boolean = synchronized(boundary) {
-        if (closed || mutable.value.busy || unlockedKeys.isNotEmpty() || !mutable.value.ready) return@synchronized false
-        if (!repositoryFitsKeys(repository)) return@synchronized false
-        val current = syncedRepository
-        if (current != null && current !== repository) return@synchronized false
-        syncedRepository = repository
-        true
-    }
+    /** Whether this device's vault is ready. It needs no other device, only its own identity. */
+    fun hasVault(): Boolean = synchronized(boundary) { vaultRepository != null }
 
-    /** Drops only the controller's optional backend binding; it never removes ledger data. */
-    fun unbindSyncedRepository(): Boolean = synchronized(boundary) {
-        if (closed || mutable.value.busy || unlockedKeys.isNotEmpty() || syncAuthorityCommitted) return@synchronized false
-        syncedRepository = null
-        true
-    }
-
-    fun hasSyncedRepository(): Boolean = synchronized(boundary) { syncedRepository != null }
-
-    /** Opaque ID of the ledger the vault currently reads, or null while none is attached. */
-    fun syncedVaultId(): okio.ByteString? = synchronized(boundary) { syncedRepository?.localVaultId }
-
-    /** Public certificate of the stored identity, for display and export; null without a key. */
+    /** Public certificate of the primary identity, for the UI. */
     fun publicCertificate(): ByteArray? = synchronized(boundary) { identity?.publicCertificate }
 
-    /**
-     * Makes [repository] the vault's authority after the user enabled Sync. When the vault is
-     * unlocked, rows of the local SQLite vault first move into the still empty ledger, so the
-     * Desktop receives them and nothing stays behind in the old store.
-     */
-    fun attachSyncedRepository(repository: SyncedVaultRepository, onAttached: () -> Unit = {}) = operation { epoch ->
-        val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
-        if (!repositoryFitsKeys(repository)) {
-            throw VaultFailure("La bóveda Sync configurada no corresponde a esta clave.")
-        }
+    /** Binds this device's vault and shows it if keys are already open. */
+    fun attachVault(repository: VaultRepository, onAttached: () -> Unit = {}) = operation { epoch ->
         val keys = synchronized(boundary) {
-            val current = syncedRepository
-            if (current != null && current !== repository && current.legacyBinding && repository.legacyBinding) {
-                throw VaultFailure("Ya hay otra bóveda Sync vinculada.")
-            }
-            if (current != null && current !== repository) loadedSyncRevisionCount = -1
-            syncedRepository = repository
+            vaultRepository = repository
+            loadedChangeCount = -1
             unlockedKeys
         }
         if (keys.isNotEmpty()) {
             val projection = withContext(Dispatchers.IO) {
                 ensureCurrent(epoch)
-                if (!repository.hasRevisions() && this@LocalVaultController.repository.listIds().required().isNotEmpty()) {
-                    repository.migrateLegacyVault(this@LocalVaultController.repository, primaryKey(keys, stored))
-                }
-                markSyncAuthorityCommitted(epoch)
-                loadEntries(keys, stored.fingerprint, repository, epoch)
+                loadEntries(keys, repository, epoch)
             }
             synchronized(boundary) {
                 ensureCurrent(epoch)
@@ -173,24 +132,23 @@ class LocalVaultController(context: Context) : AutoCloseable {
     }
 
     /** Rereads the open vault when Sync stored revisions since the last projection. */
-    fun reloadIfLedgerChanged() {
+    fun reloadIfChanged() {
         val selected = synchronized(boundary) {
             if (closed || mutable.value.busy || unlockedKeys.isEmpty()) return
-            syncedRepository ?: return
+            vaultRepository ?: return
         }
         scope.launch {
-            val count = try { withContext(Dispatchers.IO) { selected.revisionCount() } } catch (failure: Exception) {
+            val count = try { withContext(Dispatchers.IO) { selected.changeCount() } } catch (failure: Exception) {
                 android.util.Log.w("KryptoPassVault", "Ledger revision count failed error=${failure.javaClass.simpleName}", failure)
                 return@launch
             }
-            if (count == loadedSyncRevisionCount) return@launch
-            android.util.Log.i("KryptoPassVault", "Ledger changed; reloading vault loaded=$loadedSyncRevisionCount now=$count")
+            if (count == loadedChangeCount) return@launch
+            android.util.Log.i("KryptoPassVault", "Ledger changed; reloading vault loaded=$loadedChangeCount now=$count")
             operation { epoch ->
-                val stored = identity ?: return@operation
                 val keys = synchronized(boundary) { unlockedKeys }.takeIf { it.isNotEmpty() } ?: return@operation
                 val projection = withContext(Dispatchers.IO) {
                     ensureCurrent(epoch)
-                    loadEntries(keys, stored.fingerprint, selected, epoch)
+                    loadEntries(keys, selected, epoch)
                 }
                 synchronized(boundary) {
                     ensureCurrent(epoch)
@@ -207,10 +165,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
     fun refresh() = operation { epoch ->
         val stored = withContext(Dispatchers.IO) { keyRing.readIdentities().required() }
         val summaries = withContext(Dispatchers.Default) { stored.map { summarize(it) } }
-        if (stored.isEmpty()) {
-            val remaining = withContext(Dispatchers.IO) { repository.listIds().required() }
-            if (remaining.isNotEmpty()) throw VaultFailure("Falta la clave de una bóveda existente. No se reemplazará automáticamente.")
-        }
         synchronized(boundary) {
             if (epoch == generation && !closed) {
                 // Rereading the same identities must not hide an open vault: the unlocked keys
@@ -383,43 +337,18 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 keys = withContext(Dispatchers.Default) { openAll(blocks, passphrase) }
             } finally { blocks.wipeAll(); passphrase.fill('\u0000') }
             logPhase("openpgp_key")
-            val selectedSyncRepository = synchronized(boundary) {
+            val selected = synchronized(boundary) {
                 ensureCurrent(epoch)
                 openingKeys = keys
-                syncedRepository
+                vaultRepository
             }
-            val projection = withContext(Dispatchers.IO) {
-                if (selectedSyncRepository == null) {
-                    loadEntries(keys, stored.fingerprint, null, epoch)
-                } else {
-                    try {
-                        ensureCurrent(epoch)
-                        if (selectedSyncRepository.hasRevisions()) {
-                            markSyncAuthorityCommitted(epoch)
-                        } else if (this@LocalVaultController.repository.listIds().required().isNotEmpty()) {
-                            // An adopted ledger starts empty: move the older local rows in once.
-                            keys.firstOrNull { it.fingerprint == stored.fingerprint }?.let { first ->
-                                selectedSyncRepository.migrateLegacyVault(this@LocalVaultController.repository, first)
-                                markSyncAuthorityCommitted(epoch)
-                            }
-                        }
-                        loadEntries(keys, stored.fingerprint, selectedSyncRepository, epoch)
-                    } catch (failure: Exception) {
-                        // A failed Sync read must never silently fall back to a stale SQLite view.
-                        markSyncAuthorityCommitted(epoch)
-                        throw failure
-                    }
-                }
-            }
+            val projection = withContext(Dispatchers.IO) { loadEntries(keys, selected, epoch) }
             logPhase("entries")
             synchronized(boundary) {
                 ensureCurrent(epoch)
                 unlockedKeys.forEach { it.close() }
                 unlockedKeys = keys
                 transferred = true
-                if (selectedSyncRepository != null && projection.entries.isNotEmpty()) {
-                    syncAuthorityCommitted = true
-                }
                 mutable.value = snapshot(
                     unlocked = true,
                     entries = projection.entries,
@@ -496,57 +425,27 @@ class LocalVaultController(context: Context) : AutoCloseable {
     fun save(entry: LocalVaultEntry, iconPng: ByteArray? = null, onSaved: () -> Unit = {}) = operation { epoch ->
         val stored = identity ?: throw VaultFailure("Importa primero tu clave.")
         val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda para guardar.")
-        // An existing entry keeps the key recorded in its envelope; a new one uses the default key.
-        val target = entry.keyFingerprint?.let { wanted ->
-            identities.firstOrNull { it.fingerprint == wanted }
-                ?: throw VaultFailure("Esta credencial usa una clave que este teléfono no tiene.")
-        } ?: defaultIdentity ?: stored
+        val target = defaultIdentity ?: stored
         if (!entry.isEditable) {
             throw VaultFailure(when {
-                entry.isTombstone -> "Esta credencial fue eliminada en una revisión Sync y no se puede editar."
-                entry.hasConflict -> "Hay varias ramas para esta credencial. No se editará hasta resolver el conflicto."
+                entry.hasConflict -> "Este elemento se editó en dos dispositivos a la vez. Resuelve el conflicto antes de cambiarlo."
                 !entry.contentSupported || entry.kind == LocalEntryKind.UNSUPPORTED ->
-                    "Este contenido incluye campos que Android todavía no puede editar; se conserva cifrado sin cambios."
-                else -> "Esta credencial no se puede editar en su estado actual."
+                    entry.unavailableReason ?: "Este elemento no se puede editar en este teléfono."
+                else -> "Este elemento no se puede editar en su estado actual."
             })
         }
-        val selectedSyncRepository = synchronized(boundary) { syncedRepository }
+        val selected = synchronized(boundary) { vaultRepository }
+            ?: throw VaultFailure("La bóveda de este dispositivo aún no está lista. Inténtalo de nuevo.")
         val projection = withContext(Dispatchers.IO) {
             ensureCurrent(epoch)
-            if (selectedSyncRepository != null) {
-                val certificate = target.publicCertificate
-                val targetCertificate = target.publicCertificate
-                try {
-                    synchronized(boundary) { ensureCurrent(epoch) }
-                    val icon = entry.icon
-                    if (icon is VaultIcon.Image && iconPng != null) {
-                        require(VaultIconAssets.sha256Hex(iconPng) == icon.sha256) { "vault_icon_mismatch" }
-                        selectedSyncRepository.writeAsset(iconPng, certificate, target.fingerprint)
-                        VaultIconAssets.decodeForDisplay(iconPng)?.let { iconCache.put(icon.sha256, it) }
-                    }
-                    selectedSyncRepository.save(entry, keys.first(), targetCertificate, target.fingerprint)
-                    synchronized(boundary) { syncAuthorityCommitted = true }
-                } finally {
-                    certificate.fill(0)
-                    targetCertificate.fill(0)
-                }
-            } else {
-                if (entry.icon is VaultIcon.Image) {
-                    throw VaultFailure("Los iconos con imagen necesitan la bóveda sincronizada con Desktop.")
-                }
-                if (entry.revision == Long.MAX_VALUE) throw VaultFailure("La revisión local alcanzó su límite.")
-                val plaintext = LocalVaultEntryCodec.encode(entry, stored.fingerprint)
-                val certificate = stored.publicCertificate
-                val ciphertext = try { engine.encrypt(plaintext, certificate, stored.fingerprint) }
-                    finally { plaintext.fill(0); certificate.fill(0) }
-                try {
-                    synchronized(boundary) {
-                        ensureCurrent(epoch)
-                        repository.put(entry.id, entry.revision.takeIf { it > 0 }, ciphertext).required()
-                    }
-                } finally { ciphertext.fill(0) }
+            val certificates = identities.associate { it.fingerprint to it.publicCertificate }
+            try {
+                selected.save(entry, keys, certificates, target.fingerprint)
+            } finally {
+                certificates.values.forEach { it.fill(0) }
             }
-            loadEntries(keys, stored.fingerprint, selectedSyncRepository, epoch)
+            iconPng?.fill(0)
+            loadEntries(keys, selected, epoch)
         }
         synchronized(boundary) {
             ensureCurrent(epoch)
@@ -557,50 +456,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
             )
         }
         onSaved()
-    }
-
-    /**
-     * Explicitly migrates current legacy rows into the bound empty ledger. The caller must first
-     * unlock through the normal Keystore/biometric flow; this operation prompts for nothing new.
-     */
-    fun migrateLegacyVaultToSync(onMigrated: (LegacyVaultMigrationResult) -> Unit = {}) = operation { epoch ->
-        val selectedSyncRepository = synchronized(boundary) { syncedRepository }
-            ?: throw VaultFailure("Configura primero un destino Sync para migrar la bóveda.")
-        val stored = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
-        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda antes de migrarla.")
-        val key = primaryKey(keys, stored)
-        val result = withContext(Dispatchers.IO) {
-            ensureCurrent(epoch)
-            try {
-                if (selectedSyncRepository.hasRevisions()) markSyncAuthorityCommitted(epoch)
-                selectedSyncRepository.migrateLegacyVault(repository, key).also {
-                    markSyncAuthorityCommitted(epoch)
-                }
-            } catch (failure: Exception) {
-                // A concurrent Sync commit, or an unreadable target, must not re-enable the backup.
-                val targetHasRevisions = try {
-                    selectedSyncRepository.hasRevisions()
-                } catch (_: Exception) {
-                    true
-                }
-                if (targetHasRevisions) markSyncAuthorityCommitted(epoch)
-                throw failure
-            }
-        }
-        val projection = withContext(Dispatchers.IO) {
-            ensureCurrent(epoch)
-            loadEntries(keys, stored.fingerprint, selectedSyncRepository, epoch)
-        }
-        synchronized(boundary) {
-            ensureCurrent(epoch)
-            syncAuthorityCommitted = true
-            mutable.value = snapshot(
-                entries = projection.entries,
-                unsupportedEntryCount = projection.unsupportedEntryCount,
-                iconImages = projection.icons,
-            )
-        }
-        onMigrated(result)
     }
 
     /**
@@ -627,24 +482,18 @@ class LocalVaultController(context: Context) : AutoCloseable {
                     openingKeys = listOf(opened)
                     unlockedKeys + opened
                 }
-                val selectedSyncRepository = synchronized(boundary) { syncedRepository }
-                val projection = if (selectedSyncRepository != null || keys.any { it.fingerprint == primary.fingerprint }) {
-                    withContext(Dispatchers.IO) { loadEntries(keys, primary.fingerprint, selectedSyncRepository, epoch) }
-                } else null
+                val selected = synchronized(boundary) { vaultRepository }
+                val projection = withContext(Dispatchers.IO) { loadEntries(keys, selected, epoch) }
                 synchronized(boundary) {
                     ensureCurrent(epoch)
                     unlockedKeys = keys
                     transferred = true
-                    mutable.value = if (projection != null) {
-                        snapshot(
+                    mutable.value = snapshot(
                             unlocked = true,
                             entries = projection.entries,
                             unsupportedEntryCount = projection.unsupportedEntryCount,
                             iconImages = projection.icons,
-                        )
-                    } else {
-                        snapshot(unlocked = true)
-                    }
+                    )
                 }
             } finally {
                 synchronized(boundary) { if (openingKeys.any { it === key }) openingKeys = emptyList() }
@@ -684,12 +533,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
             unlockedKeys.forEach { it.close() }
             unlockedKeys = emptyList()
             iconCache.evictAll()
-            // Only a legacy ledger depends on a key: its ID was derived from the first one. An adopted
-            // ledger has an opaque ID, so removing any key leaves the binding and its data alone.
-            val bound = syncedRepository
-            if (bound != null && bound.legacyBinding && bound.openPgpFingerprint != stored.firstOrNull()?.fingerprint) {
-                syncedRepository = null
-            }
             mutable.value = LocalVaultSnapshot(ready = true, key = summaries.firstOrNull(), keys = summaries)
         }
         onRemoved()
@@ -714,7 +557,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
     override fun close() {
         lock()
         synchronized(boundary) { closed = true }
-        scope.coroutineContext[Job]?.invokeOnCompletion { repository.close() }
         scope.cancel()
     }
 
@@ -724,109 +566,37 @@ class LocalVaultController(context: Context) : AutoCloseable {
         val icons: Map<String, Bitmap> = emptyMap(),
     )
 
-    /**
-     * Decrypts and decodes the icon images the visible entries reference. Assets have their own
-     * memory budget (the LRU cache) and never count against the vault's open limit. A missing or
-     * invalid asset only falls back to the automatic icon.
-     */
-    private fun loadIcons(
-        entries: List<LocalVaultEntry>,
-        keys: List<UnlockedOpenPgpKey>,
-        repository: SyncedVaultRepository,
-        epoch: Long,
-    ): Map<String, Bitmap> {
-        val wanted = entries.asSequence()
-            .filter { !it.isTombstone }
-            .mapNotNull { (it.icon as? VaultIcon.Image)?.sha256 }
-            .distinct()
-            .toList()
-        var missing = 0
-        for (sha in wanted) {
-            ensureCurrent(epoch)
-            if (iconCache.get(sha) != null) continue
-            val png = try {
-                repository.readAsset(sha, keys)
-            } catch (failure: Exception) {
-                android.util.Log.w(
-                    "KryptoPassIcons",
-                    "Icon asset read failed reason=${failure.message ?: failure.javaClass.simpleName}",
-                )
-                null
-            }
-            if (png == null) {
-                missing++
-                continue
-            }
-            val bitmap = try {
-                VaultIconAssets.decodeForDisplay(png)
-            } catch (failure: Exception) {
-                android.util.Log.w("KryptoPassIcons", "Icon decode failed reason=${failure.message}")
-                null
-            }
-            if (bitmap == null) missing++ else iconCache.put(sha, bitmap)
-        }
-        if (wanted.isNotEmpty()) {
-            android.util.Log.i("KryptoPassIcons", "Icons loaded wanted=${wanted.size} missing=$missing")
-        }
-        return wanted.mapNotNull { sha -> iconCache.get(sha)?.let { sha to it } }.toMap()
-    }
-
-    /** Names and key IDs of every held identity (public data), for precise "why closed" reasons. */
+    /** Names of every held identity (public data), for precise "why closed" reasons. */
     private fun heldKeyInfos(): List<HeldKeyInfo> = identities.map { stored ->
-        val certificate = stored.publicCertificate
-        try {
-            val name = mutable.value.keys.firstOrNull { it.fingerprint == stored.fingerprint }
-                ?.userIds?.firstOrNull()?.substringBefore('<')?.trim()?.takeIf { it.isNotEmpty() }
-                ?: "…" + stored.fingerprint.takeLast(8)
-            HeldKeyInfo(stored.fingerprint, name, engine.certificateKeyIds(certificate))
-        } finally { certificate.fill(0) }
+        val name = mutable.value.keys.firstOrNull { it.fingerprint == stored.fingerprint }
+            ?.userIds?.firstOrNull()?.substringBefore('<')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "…" + stored.fingerprint.takeLast(8)
+        HeldKeyInfo(stored.fingerprint, name)
     }
 
     private fun loadEntries(
         keys: List<UnlockedOpenPgpKey>,
-        fingerprint: String,
-        selectedSyncRepository: SyncedVaultRepository?,
+        selected: VaultRepository?,
         epoch: Long,
     ): VaultProjection {
         ensureCurrent(epoch)
-        if (selectedSyncRepository != null) {
-            SyncActivity.reloadStarted()
-            return try {
-                loadedSyncRevisionCount = selectedSyncRepository.revisionCount()
-                // listEntries checks twice per record; the last projection's size estimates the total.
-                val estimate = mutable.value.entries.size.takeIf { it > 0 } ?: loadedSyncRevisionCount
-                var checks = 0
-                val projection = selectedSyncRepository.listEntries(keys, mutable.value.entries, heldKeys = heldKeyInfos()) {
-                    ensureCurrent(epoch)
-                    checks++
-                    if (checks % 50 == 0) SyncActivity.reloadProgress(checks / 2, estimate)
-                }
-                val icons = loadIcons(projection.entries, keys, selectedSyncRepository, epoch)
-                SyncActivity.reloadFinished(projection.entries.size)
-                VaultProjection(projection.entries, projection.unsupportedContentCount, icons)
-            } catch (failure: Exception) {
-                SyncActivity.reloadFinished(mutable.value.entries.size)
-                throw failure
-            }
-        }
-        // The legacy SQLite vault predates multi-key support: it only holds the primary identity.
-        val key = keys.firstOrNull { it.fingerprint == fingerprint }
-            ?: throw VaultFailure("La clave principal no se abrió con esa contraseña.")
-        var total = 0L
-        val entries = repository.listIds().required().map { info ->
-            ensureCurrent(epoch)
-            val stored = repository.get(info.recordId).required()
-                ?: throw VaultFailure("La bóveda cambió durante la lectura. Vuelve a desbloquearla.")
-            val ciphertext = stored.ciphertext
-            val plaintext = try { engine.decrypt(ciphertext, key) } finally { ciphertext.fill(0) }
-            try {
+        if (selected == null) return VaultProjection(emptyList(), 0)
+        SyncActivity.reloadStarted()
+        return try {
+            loadedChangeCount = selected.changeCount()
+            val estimate = mutable.value.entries.size.takeIf { it > 0 } ?: loadedChangeCount
+            var checks = 0
+            val projection = selected.listEntries(keys, heldKeyInfos()) {
                 ensureCurrent(epoch)
-                total += plaintext.size
-                if (total > MAX_OPEN_BYTES) throw VaultFailure("La bóveda supera el límite de memoria de esta versión.")
-                LocalVaultEntryCodec.decode(plaintext, info.recordId, info.revision, fingerprint)
-            } finally { plaintext.fill(0) }
+                checks++
+                if (checks % 50 == 0) SyncActivity.reloadProgress(checks, estimate)
+            }
+            SyncActivity.reloadFinished(projection.entries.size)
+            VaultProjection(projection.entries, projection.unreadableCount)
+        } catch (failure: Exception) {
+            SyncActivity.reloadFinished(mutable.value.entries.size)
+            throw failure
         }
-        return VaultProjection(entries, entries.count { !it.contentSupported })
     }
 
     private fun operation(passphrase: CharArray = CharArray(0), body: suspend (Long) -> Unit) {
@@ -883,12 +653,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     private fun ensureCurrent(epoch: Long) {
         if (epoch != generation || closed) throw CancellationException("vault_session_ended")
-    }
-
-    private fun markSyncAuthorityCommitted(epoch: Long) {
-        synchronized(boundary) {
-            if (epoch == generation && !closed) syncAuthorityCommitted = true
-        }
     }
 
     /**
@@ -1054,11 +818,11 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     private fun safeMessage(failure: Exception): String = when (failure) {
         is VaultFailure -> failure.safeMessage
-        is SyncedVaultFailure -> failure.safeMessage
+        is VaultFailureMessage -> failure.safeMessage
         is SyncException -> when (failure.code) {
-            SyncError.HEAD_CONFLICT -> "Este elemento cambió en otro dispositivo. Recarga y vuelve a intentarlo."
+            SyncError.COLLISION -> "Este elemento cambió en otro dispositivo. Recarga y vuelve a intentarlo."
             SyncError.UNKNOWN_AUTHOR, SyncError.INVALID_SIGNATURE -> "La revisión no pertenece a un dispositivo autorizado."
-            SyncError.VAULT_MISMATCH -> "La bóveda Sync configurada no corresponde a esta clave."
+            SyncError.INVALID_STORE -> "La bóveda Sync configurada no corresponde a esta clave."
             SyncError.LIMIT_EXCEEDED -> "La bóveda supera un límite de esta versión."
             else -> "No se pudo verificar o guardar una revisión Sync."
         }

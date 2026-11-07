@@ -26,7 +26,7 @@ test:
 
 # Reejecuta las suites del backend aunque Gradle tenga resultados en caché.
 test-backend:
-    ./gradlew :core-protocol:test --rerun :sync-core:test --rerun :pairing-lab:test --rerun :device-core:test --rerun :openpgp-core:test --rerun :app:testDebugUnitTest --rerun
+    ./gradlew :core-protocol:test --rerun :sync-core:test --rerun :peers:test --rerun :device-core:test --rerun :openpgp-core:test --rerun :app:testDebugUnitTest --rerun
 
 check:
     ./gradlew lintDebug
@@ -43,18 +43,8 @@ test-sync:
 test-sync-session:
     ./gradlew :sync-core:test --tests '*.SyncSessionTest' --rerun
 
-verify-sync-interop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    sync_desktop_repo="$(realpath ../kryptopass-desktop)"
-    just --justfile "$sync_desktop_repo/justfile" sync-interop-host
-    sync_metadata="$(cargo metadata --manifest-path "$sync_desktop_repo/Cargo.toml" --no-deps --format-version 1)"
-    sync_target="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$sync_metadata")"
-    KP_RUST_SYNC_INTEROP_HOST="$sync_target/debug/examples/sync_interop" ./gradlew :sync-core:rustInteropTest --rerun
-    KP_RUST_SYNC_INTEROP_HOST="$sync_target/debug/examples/sync_interop" ./gradlew :sync-core:sessionRustInteropTest --rerun
-
 verify-sync:
-    ./gradlew :core-protocol:check :sync-core:check :pairing-lab:check :device-core:check :openpgp-core:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:compileReleaseKotlin :app:mergeReleaseAssets
+    ./gradlew :core-protocol:check :sync-core:check :peers:check :device-core:check :openpgp-core:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:compileReleaseKotlin :app:mergeReleaseAssets
 
 # Perfil SQLite aislado: instala sin limpiar ni desinstalar la app existente.
 test-sync-storage device:
@@ -71,18 +61,18 @@ test-sync-storage device:
     fi
 
 test-security:
-    ./gradlew :core-protocol:test :pairing-lab:test :app:testDebugUnitTest
+    ./gradlew :core-protocol:test :peers:test :app:testDebugUnitTest
 
 verify-security:
-    ./gradlew :core-protocol:check :pairing-lab:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+    ./gradlew :core-protocol:check :peers:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
 # Real OpenPGP interoperability uses synthetic keys in isolated GnuPG homes.
 verify-local-vault:
-    ./gradlew :core-protocol:check :pairing-lab:check :device-core:check :openpgp-core:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileReleaseKotlin
+    ./gradlew :core-protocol:check :peers:check :device-core:check :openpgp-core:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileReleaseKotlin
 
 # Privacy policy, recovery and SDP regression checks; no changes to device settings.
 verify-network-privacy:
-    ./gradlew :core-protocol:check :pairing-lab:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:compileReleaseKotlin
+    ./gradlew :core-protocol:check :peers:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:compileReleaseKotlin
 
 # Installs in place and runs isolated policy/routing regressions, preserving the user's trust/vault.
 test-network-privacy device:
@@ -124,19 +114,9 @@ test-vault-sync device:
     vault_sync_pattern='OK \([1-9][0-9]* tests?\)'
     if [[ ! "$vault_sync_output" =~ $vault_sync_pattern || "$vault_sync_output" == *'FAILURES!!!'* || "$vault_sync_output" == *'INSTRUMENTATION_FAILED'* ]]; then exit 1; fi
 
-# Prueba real Kotlin JVM ↔ Snow Rust; falla si el host no puede compilar o arrancar.
-verify-desktop-pairing:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    desktop_repo="$(realpath ../kryptopass-desktop)"
-    cargo build --manifest-path "$desktop_repo/Cargo.toml" -p kp-pairing-lab --bin pairing-interop-host
-    metadata="$(cargo metadata --manifest-path "$desktop_repo/Cargo.toml" --no-deps --format-version 1)"
-    target_path="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$metadata")"
-    just test-desktop-pairing "$target_path/debug/pairing-interop-host"
-
 # Prueba un host ya compilado sin competir con otros builds del workspace Rust.
 test-desktop-pairing host:
-    KP_RUST_INTEROP_HOST={{ quote(host) }} ./gradlew :pairing-lab:desktopInteropTest --rerun
+    KP_RUST_INTEROP_HOST={{ quote(host) }} ./gradlew :peers:desktopInteropTest --rerun
 
 # Suite completa en un emulador elegido; no usa connectedDebugAndroidTest,
 # que puede seleccionar otros dispositivos y desinstalar la aplicación.

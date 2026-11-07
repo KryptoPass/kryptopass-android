@@ -32,19 +32,19 @@ import org.kryptopass.core.protocol.PairingRole
 import org.kryptopass.core.protocol.ProtocolLimits
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.core.protocol.SessionCodec
-import org.kryptopass.pairinglab.EstablishedSession
-import org.kryptopass.pairinglab.LabIdentity
-import org.kryptopass.pairinglab.LabPublicIdentity
-import org.kryptopass.pairinglab.LabTransportFrame
-import org.kryptopass.pairinglab.LocalApproval
-import org.kryptopass.pairinglab.LocalDecision
-import org.kryptopass.pairinglab.PairingLabCancellation
-import org.kryptopass.pairinglab.PairingLabClient
-import org.kryptopass.pairinglab.PairingLabException
-import org.kryptopass.pairinglab.PairingLabErrorCode
-import org.kryptopass.pairinglab.PairingLabTransport
-import org.kryptopass.pairinglab.PairingLabTransportError
-import org.kryptopass.pairinglab.PairingLabTransportException
+import org.kryptopass.peers.EstablishedSession
+import org.kryptopass.peers.DeviceIdentity
+import org.kryptopass.peers.PublicIdentity
+import org.kryptopass.peers.TransportFrame
+import org.kryptopass.peers.LocalApproval
+import org.kryptopass.peers.LocalDecision
+import org.kryptopass.peers.PairingCancellation
+import org.kryptopass.peers.PairingClient
+import org.kryptopass.peers.PairingException
+import org.kryptopass.peers.PairingErrorCode
+import org.kryptopass.peers.PairingTransport
+import org.kryptopass.peers.PairingTransportError
+import org.kryptopass.peers.PairingTransportException
 import org.kryptopass.protocol.v1.MessageType
 import org.kryptopass.protocol.v1.NoiseHandshake
 import org.kryptopass.protocol.v1.PairingComplete
@@ -63,14 +63,14 @@ class PairingCoreRuntimeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val localProfile = newTrustProfile(context, "local")
         val peerProfile = newTrustProfile(context, "peer")
-        val localIdentity = LabIdentity.generate()
-        val peerIdentity = LabIdentity.generate()
+        val localIdentity = DeviceIdentity.generate()
+        val peerIdentity = DeviceIdentity.generate()
         val localPublic = localIdentity.publicIdentity()
         val peerPublic = peerIdentity.publicIdentity()
         val localDeviceId = localPublic.deviceId()
         val peerDeviceId = peerPublic.deviceId()
-        val localTrust = DebugTrustRepository(context, localProfile, localDeviceId)
-        val peerTrust = DebugTrustRepository(context, peerProfile, peerDeviceId)
+        val localTrust = TrustRepository(context, localProfile, localDeviceId)
+        val peerTrust = TrustRepository(context, peerProfile, peerDeviceId)
         var executor: ExecutorService? = null
         var pairLink: MemoryLink? = null
         var reconnectLink: MemoryLink? = null
@@ -123,7 +123,7 @@ class PairingCoreRuntimeTest {
             )
             val peerPairFuture = executor.submit<PairingPeerResult> { peer.run() }
             val localPairFuture = executor.submit<EstablishedSession> {
-                PairingLabClient(localIdentity).pair(
+                PairingClient(localIdentity).pair(
                     invitation = checkNotNull(invitation),
                     sessionId = checkNotNull(pairSessionId),
                     transport = checkNotNull(pairLink).left,
@@ -133,7 +133,7 @@ class PairingCoreRuntimeTest {
                         localApprovalRequested.countDown()
                         localDecision
                     },
-                    cancellation = PairingLabCancellation(),
+                    cancellation = PairingCancellation(),
                     timeoutMillis = CLIENT_TIMEOUT_MILLIS,
                 )
             }
@@ -184,10 +184,10 @@ class PairingCoreRuntimeTest {
             assertEquals(listOf(localPublic), peerTrust.listAuthorizedPeers())
 
             // Fresh repository instances prove that the two profile-bound SQLite pins survive reopen.
-            val reopenedLocalTrust = DebugTrustRepository(context, localProfile, localDeviceId).also {
+            val reopenedLocalTrust = TrustRepository(context, localProfile, localDeviceId).also {
                 it.validateExistingProfile()
             }
-            val reopenedPeerTrust = DebugTrustRepository(context, peerProfile, peerDeviceId).also {
+            val reopenedPeerTrust = TrustRepository(context, peerProfile, peerDeviceId).also {
                 it.validateExistingProfile()
             }
             assertEquals(listOf(peerPublic), reopenedLocalTrust.listAuthorizedPeers())
@@ -235,12 +235,12 @@ class PairingCoreRuntimeTest {
             )
             val reconnectPeerFuture = executor.submit<PairingPeerResult> { reconnectPeer.run() }
             val reconnectFuture = executor.submit<EstablishedSession> {
-                PairingLabClient(localIdentity).reconnect(
+                PairingClient(localIdentity).reconnect(
                     expectedPeer = peerPublic,
                     sessionId = checkNotNull(reconnectSessionId),
                     transport = checkNotNull(reconnectLink).left,
                     trust = reopenedLocalTrust,
-                    cancellation = PairingLabCancellation(),
+                    cancellation = PairingCancellation(),
                     timeoutMillis = CLIENT_TIMEOUT_MILLIS,
                 )
             }
@@ -275,19 +275,19 @@ class PairingCoreRuntimeTest {
             val forgottenSessionId = freshSessionId()
             try {
                 val failure = try {
-                    PairingLabClient(localIdentity).reconnect(
+                    PairingClient(localIdentity).reconnect(
                         expectedPeer = peerPublic,
                         sessionId = forgottenSessionId,
                         transport = observedTransport,
                         trust = reopenedLocalTrust,
-                        cancellation = PairingLabCancellation(),
+                        cancellation = PairingCancellation(),
                         timeoutMillis = CLIENT_TIMEOUT_MILLIS,
                     )
                     error("reconnect unexpectedly repaired a forgotten peer pin")
-                } catch (error: PairingLabException) {
+                } catch (error: PairingException) {
                     error
                 }
-                assertEquals(PairingLabErrorCode.IDENTITY_MISMATCH, failure.code)
+                assertEquals(PairingErrorCode.IDENTITY_MISMATCH, failure.code)
                 assertEquals("a forgotten-peer reconnect is rejected before network I/O", 0, observedTransport.sendCount.get())
                 assertTrue(reopenedLocalTrust.listAuthorizedPeers().isEmpty())
                 assertEquals(listOf(localPublic), reopenedPeerTrust.listAuthorizedPeers())
@@ -310,8 +310,8 @@ class PairingCoreRuntimeTest {
             peerDeviceId.fill(0)
             localIdentity.close()
             peerIdentity.close()
-            assertTrue(DebugTrustRepository.resetInstrumentedTest(context, localProfile))
-            assertTrue(DebugTrustRepository.resetInstrumentedTest(context, peerProfile))
+            assertTrue(TrustRepository.resetInstrumentedTest(context, localProfile))
+            assertTrue(TrustRepository.resetInstrumentedTest(context, peerProfile))
         }
     }
 
@@ -333,12 +333,12 @@ class PairingCoreRuntimeTest {
 
     private fun newTrustProfile(context: android.content.Context, name: String): ProfileId {
         val suffix = "$name-${UUID.randomUUID().toString().replace("-", "")}"
-        val parsed = ProfileId.parse(DebugPairingIdentityStore.TEST_PROFILE_PREFIX + suffix)
+        val parsed = ProfileId.parse(PairingIdentityStore.TEST_PROFILE_PREFIX + suffix)
         val profile = when (parsed) {
             is SecurityResult.Success -> parsed.value
             is SecurityResult.Failure -> error("generated isolated trust profile id is invalid")
         }
-        assertTrue("test profile cleanup is restricted to its unique id", DebugTrustRepository.resetInstrumentedTest(context, profile))
+        assertTrue("test profile cleanup is restricted to its unique id", TrustRepository.resetInstrumentedTest(context, profile))
         return profile
     }
 
@@ -360,13 +360,13 @@ class PairingCoreRuntimeTest {
     private fun freshSessionId(): ByteArray = ByteArray(16).also(java.security.SecureRandom()::nextBytes)
 
     private class NoisePeerSimulator(
-        private val identity: LabIdentity,
-        private val expectedRemoteIdentity: LabIdentity,
+        private val identity: DeviceIdentity,
+        private val expectedRemoteIdentity: DeviceIdentity,
         private val mode: PairingMode,
         private val invitation: PairingInvitation?,
         private val sessionId: ByteArray,
-        private val transport: PairingLabTransport,
-        private val trust: DebugTrustRepository,
+        private val transport: PairingTransport,
+        private val trust: TrustRepository,
         private val remoteDecision: CompletableFuture<LocalDecision>?,
         private val approvalRequested: CountDownLatch,
         private val sasObserved: AtomicReference<List<SasEmoji>?>,
@@ -677,7 +677,7 @@ class PairingCoreRuntimeTest {
         }
     }
 
-    private class CountingTransport(private val delegate: PairingLabTransport) : PairingLabTransport {
+    private class CountingTransport(private val delegate: PairingTransport) : PairingTransport {
         val sendCount = AtomicInteger()
 
         override fun send(channel: Channel, frame: ByteArray, timeoutMillis: Long) {
@@ -685,7 +685,7 @@ class PairingCoreRuntimeTest {
             delegate.send(channel, frame, timeoutMillis)
         }
 
-        override fun receive(timeoutMillis: Long): LabTransportFrame? = delegate.receive(timeoutMillis)
+        override fun receive(timeoutMillis: Long): TransportFrame? = delegate.receive(timeoutMillis)
 
         override fun cancel() = delegate.cancel()
 
@@ -708,13 +708,13 @@ class PairingCoreRuntimeTest {
         @Volatile
         private var state = State.OPEN
 
-        val left: PairingLabTransport = Endpoint(fromLeft = true)
-        val right: PairingLabTransport = Endpoint(fromLeft = false)
+        val left: PairingTransport = Endpoint(fromLeft = true)
+        val right: PairingTransport = Endpoint(fromLeft = false)
 
-        private inner class Endpoint(private val fromLeft: Boolean) : PairingLabTransport {
+        private inner class Endpoint(private val fromLeft: Boolean) : PairingTransport {
             override fun send(channel: Channel, frame: ByteArray, timeoutMillis: Long) {
                 if (frame.isEmpty() || frame.size > ProtocolLimits.MAX_FRAME_SIZE) {
-                    throw PairingLabTransportException(PairingLabTransportError.FRAME_TOO_LARGE)
+                    throw PairingTransportException(PairingTransportError.FRAME_TOO_LARGE)
                 }
                 if (state != State.OPEN) throw terminalError()
                 val bytes = frame.copyOf()
@@ -726,7 +726,7 @@ class PairingCoreRuntimeTest {
                     if (!accepted || state != State.OPEN) {
                         if (accepted && outgoing(fromLeft).remove(item)) queued = false
                         throw if (state == State.OPEN) {
-                            PairingLabTransportException(PairingLabTransportError.TIMEOUT)
+                            PairingTransportException(PairingTransportError.TIMEOUT)
                         } else {
                             terminalError()
                         }
@@ -734,20 +734,20 @@ class PairingCoreRuntimeTest {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     if (outgoing(fromLeft).remove(item)) queued = false
-                    throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+                    throw PairingTransportException(PairingTransportError.CANCELLED)
                 } finally {
                     if (!queued) bytes.fill(0)
                 }
             }
 
-            override fun receive(timeoutMillis: Long): LabTransportFrame? {
+            override fun receive(timeoutMillis: Long): TransportFrame? {
                 val incoming = incoming(fromLeft)
                 if (state != State.OPEN && incoming.isEmpty()) throw terminalError()
                 val item = try {
                     incoming.poll(timeoutMillis.coerceAtLeast(0), TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    throw PairingLabTransportException(PairingLabTransportError.CANCELLED)
+                    throw PairingTransportException(PairingTransportError.CANCELLED)
                 } ?: run {
                     if (state != State.OPEN) throw terminalError()
                     return null
@@ -756,7 +756,7 @@ class PairingCoreRuntimeTest {
                 item as Item.Frame
                 return try {
                     if (state == State.CANCELLED) throw terminalError()
-                    LabTransportFrame(item.channel, item.bytes)
+                    TransportFrame(item.channel, item.bytes)
                 } finally {
                     item.bytes.fill(0)
                 }
@@ -791,8 +791,8 @@ class PairingCoreRuntimeTest {
 
         private fun incoming(fromLeft: Boolean): ArrayBlockingQueue<Item> = if (fromLeft) rightToLeft else leftToRight
 
-        private fun terminalError() = PairingLabTransportException(
-            if (state == State.CANCELLED) PairingLabTransportError.CANCELLED else PairingLabTransportError.CLOSED,
+        private fun terminalError() = PairingTransportException(
+            if (state == State.CANCELLED) PairingTransportError.CANCELLED else PairingTransportError.CLOSED,
         )
     }
 
@@ -806,8 +806,8 @@ class PairingCoreRuntimeTest {
         private const val SESSION_WAIT_SECONDS = 24L
         private const val CLEANUP_WAIT_SECONDS = 3L
 
-        private fun decodeRecordSeed(identity: LabIdentity): ByteArray {
-            // LabIdentity exposes only its opaque KPID record. This synthetic responder fixture extracts
+        private fun decodeRecordSeed(identity: DeviceIdentity): ByteArray {
+            // DeviceIdentity exposes only its opaque KPID record. This synthetic responder fixture extracts
             // its throwaway X25519 seed for Torann, then wipes the exported record and seed after use.
             val record = identity.exportRecord()
             return try {

@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.LocalVaultController
-import org.kryptopass.android.vault.SyncedVaultRepository
+import org.kryptopass.android.vault.VaultRepository
 import org.kryptopass.devicecore.DeviceConnectionStatus
 import org.kryptopass.devicecore.DeviceId
 
@@ -34,7 +34,6 @@ internal fun VaultSyncSettings(
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var retrying by remember { mutableStateOf(false) }
-    var confirmResync by remember { mutableStateOf(false) }
     var unlockingKey by remember { mutableStateOf<String?>(null) }
     val activity = remember(context) { context.fragmentActivity() }
     val authenticate: AuthenticateVault = { crypto -> authenticateVault(activity, crypto) }
@@ -91,26 +90,12 @@ internal fun VaultSyncSettings(
                     val phase = status?.phase.orEmpty()
                     when {
                         working -> DeviceStateHeader("Aplicando cambio", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
-                        phase == VaultSyncPhases.PEER_CHANGED -> {
-                            DeviceStateHeader(VaultSyncPhases.PEER_CHANGED, Icons.Outlined.SyncProblem, DeviceTone.ACCENT,
-                                "Tu bóveda anterior se conserva en este teléfono.")
-                            DeviceActionButton("Aceptar y sincronizar", Icons.Outlined.Sync, enabled = !working,
-                                primary = true, onClick = {
-                                    working = true
-                                    error = null
-                                    bridge.acceptVaultChange(deviceId) { done ->
-                                        working = false
-                                        if (done == null) error = "No se pudo aceptar. Inténtalo de nuevo."
-                                        refreshTick++
-                                    }
-                                })
-                        }
                         retrying -> DeviceStateHeader("Reintentando…", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
-                        !connected -> DeviceStateHeader("Sin conexión con Desktop",
+                        !connected -> DeviceStateHeader("Sin conexión con el dispositivo",
                             Icons.Outlined.CloudOff, DeviceTone.NEUTRAL, "Se reintenta sola al reconectar.")
                         phase == VaultSyncPhases.DESKTOP_NOT_ENABLED -> DeviceStateHeader(
-                            "Desktop sin sincronización", Icons.Outlined.Devices, DeviceTone.ACCENT,
-                            VaultSyncPhases.DESKTOP_NOT_ENABLED + " Actívala en Desktop: Dispositivos → este teléfono → Sincronización.")
+                            "El otro dispositivo no sincroniza", Icons.Outlined.Devices, DeviceTone.ACCENT,
+                            VaultSyncPhases.DESKTOP_NOT_ENABLED + " Actívala allí: Dispositivos → este teléfono → Sincronización.")
                         phase == VaultSyncPhases.WAITING_RESPONSE || phase == VaultSyncPhases.WAITING_DESKTOP ->
                             DeviceStateHeader(VaultSyncPhases.WAITING_RESPONSE, Icons.Outlined.CloudSync, DeviceTone.NEUTRAL, busy = true)
                         false -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
@@ -136,19 +121,12 @@ internal fun VaultSyncSettings(
                             }
                         }
                     })
-                    if (phase != "Sincronizada" && phase != "Sincronizando…" && phase != VaultSyncPhases.PEER_CHANGED) {
+                    if (phase != "Sincronizada" && phase != "Sincronizando…") {
                         DeviceActionButton("Reintentar", Icons.Outlined.Refresh, enabled = !working && !retrying,
                             tone = DeviceTone.ACCENT, onClick = {
                                 retrying = true
                                 bridge.retry(deviceId) { refreshTick++ }
                             })
-                    }
-                    if (phase != VaultSyncPhases.PEER_CHANGED) {
-                        DeviceActionButton("Resincronizar", Icons.Outlined.Sync, enabled = !working,
-                            onClick = { confirmResync = true })
-                        Text("Vuelve a adoptar el vínculo de Desktop y descarga todo de nuevo. Los elementos creados " +
-                            "solo en este teléfono se conservan en el ledger anterior, sin borrarse.",
-                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 else -> {
@@ -162,24 +140,9 @@ internal fun VaultSyncSettings(
                           gate.requestUnlock("Desbloquea la bóveda para activar la sincronización") {
                             working = true
                             error = null
-                            bridge.prepare(deviceId, fingerprint) { prepared ->
-                                if (prepared == null) {
-                                    working = false
-                                    error = "No se pudo activar. Comprueba que el equipo sigue vinculado."
-                                    return@prepare
-                                }
-                                val repository = prepared.repository
-                                if (repository == null) {
-                                    // The computer announces the vault; nothing to attach yet.
-                                    bridge.activate(deviceId, fingerprint)
-                                    working = false
-                                    refreshTick++
-                                } else vaultController.attachSyncedRepository(repository) {
-                                    bridge.activate(deviceId, fingerprint)
-                                    working = false
-                                    refreshTick++
-                                }
-                            }
+                            bridge.activate(deviceId)
+                            working = false
+                            refreshTick++
                           }
                         })
                 }
@@ -204,14 +167,14 @@ internal fun VaultSyncSettings(
                     }
                 }
                 if (vault.unlocked) {
-                    val opened = vault.entries.count { it.unavailableReason == null && !it.isTombstone }
+                    val opened = vault.entries.count { it.unavailableReason == null }
                     val locked = vault.entries.count {
                         it.unavailableReason?.let { reason ->
-                            reason.startsWith(SyncedVaultRepository.LOCKED_REASON_PREFIX) ||
-                                reason == SyncedVaultRepository.MAYBE_LOCKED_REASON
+                            reason.startsWith(VaultRepository.LOCKED_REASON_PREFIX) ||
+                                reason == VaultRepository.MAYBE_LOCKED_REASON
                         } == true
                     }
-                    val foreign = vault.entries.count { it.unavailableReason == SyncedVaultRepository.FOREIGN_KEY_REASON_TEXT }
+                    val foreign = vault.entries.count { it.unavailableReason == VaultRepository.FOREIGN_KEY_REASON_TEXT }
                     Text("$opened elementos abiertos · $locked bloqueados por una clave · " +
                         "$foreign con claves que este teléfono no tiene", style = MaterialTheme.typography.bodySmall)
                 }
@@ -224,26 +187,6 @@ internal fun VaultSyncSettings(
                 }
             }
         }
-    }
-    if (confirmResync) {
-        ConfirmDialog(
-            "¿Resincronizar con Desktop?",
-            "Se vuelve a adoptar el vínculo de Desktop y se descarga todo de nuevo. Los elementos creados solo en " +
-                "este teléfono se conservan en el ledger anterior, sin borrarse.",
-            "Resincronizar",
-            onDismiss = { confirmResync = false },
-            onConfirm = {
-                confirmResync = false
-                gate.requestUnlock("Desbloquea la bóveda para volver a sincronizar") {
-                    working = true
-                    bridge?.resync(deviceId) { done ->
-                        working = false
-                        if (done == null) error = "No se pudo resincronizar. Inténtalo de nuevo."
-                        refreshTick++
-                    }
-                }
-            },
-        )
     }
     unlockingKey?.let { fingerprint ->
         UnlockPassphraseDialog(

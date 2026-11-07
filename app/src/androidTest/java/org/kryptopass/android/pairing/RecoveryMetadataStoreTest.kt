@@ -27,7 +27,7 @@ class RecoveryMetadataStoreTest {
                 val route = routeFor(remoteId, localId)
                 assertTrue("save authenticated route metadata", store.save(route))
 
-                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                val reopened = RecoveryMetadataStore(context, profileName)
                 val remote = DeviceId(remoteId)
                 assertEquals(route, reopened.find(remote, localId))
                 assertEquals(listOf(route), reopened.listForLocalIdentity(localId))
@@ -56,7 +56,7 @@ class RecoveryMetadataStoreTest {
                 assertNull(store.find(remote, localId))
                 assertTrue("record explicit disconnect without an endpoint", store.disable(remote, localId))
 
-                val expectedTombstone = DebugRecoveryRoute(
+                val expectedTombstone = RecoveryRoute(
                     remoteDeviceIdHex = remoteId.toLowerHex(),
                     localDeviceIdHex = localId.toLowerHex(),
                     host = "",
@@ -64,7 +64,7 @@ class RecoveryMetadataStoreTest {
                     durableMode = false,
                     enabled = false,
                 )
-                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                val reopened = RecoveryMetadataStore(context, profileName)
                 assertEquals(expectedTombstone, reopened.find(remote, localId))
                 assertEquals(listOf(expectedTombstone), reopened.listForLocalIdentity(localId))
                 assertFalse(reopened.find(remote, localId)?.enabled ?: true)
@@ -81,7 +81,7 @@ class RecoveryMetadataStoreTest {
             val remoteId = fixtureId(0x59)
             try {
                 val peer = DeviceId(remoteId)
-                val savedInternetRoute = DebugRecoveryRoute(
+                val savedInternetRoute = RecoveryRoute(
                     remoteDeviceIdHex = remoteId.toLowerHex(),
                     localDeviceIdHex = localId.toLowerHex(),
                     host = "",
@@ -99,7 +99,7 @@ class RecoveryMetadataStoreTest {
                 assertTrue("save the previously authenticated Internet route", store.save(savedInternetRoute))
                 assertTrue("save the new authenticated LAN route", store.save(discoveredTrustedLanRoute))
 
-                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                val reopened = RecoveryMetadataStore(context, profileName)
                 assertEquals(discoveredTrustedLanRoute, reopened.find(peer, localId))
                 assertEquals(
                     "the earlier authenticated Internet route remains available as fallback",
@@ -145,8 +145,8 @@ class RecoveryMetadataStoreTest {
                 assertTrue(storeA.save(routeA2))
                 assertTrue(storeB.save(routeB))
 
-                val reopenedA = DebugRecoveryMetadataStore(context, profileA)
-                val reopenedB = DebugRecoveryMetadataStore(context, profileB)
+                val reopenedA = RecoveryMetadataStore(context, profileA)
+                val reopenedB = RecoveryMetadataStore(context, profileB)
                 assertTrue("forget one peer", reopenedA.remove(sharedPeer))
                 assertNull(reopenedA.find(sharedPeer, localA))
                 assertEquals(routeA2, reopenedA.find(DeviceId(otherRemote), localA))
@@ -198,7 +198,7 @@ class RecoveryMetadataStoreTest {
                         .commit(),
                 )
 
-                val reopened = DebugRecoveryMetadataStore(context, profileName)
+                val reopened = RecoveryMetadataStore(context, profileName)
                 val corruptJsonId = DeviceId(corruptJsonPeer)
                 assertNull(reopened.find(corruptJsonId, localId))
                 assertFalse(reopened.allowsAutomaticResume(corruptJsonId, localId))
@@ -234,10 +234,10 @@ class RecoveryMetadataStoreTest {
             }
         }
 
-    private fun withIsolatedProfile(block: (Context, String, DebugRecoveryMetadataStore) -> Unit) {
+    private fun withIsolatedProfile(block: (Context, String, RecoveryMetadataStore) -> Unit) {
         val context = targetContext()
         val profileName = newTestProfileName()
-        val store = DebugRecoveryMetadataStore(context, profileName)
+        val store = RecoveryMetadataStore(context, profileName)
         assertTrue("clear only the unique test profile before use", store.clear())
         try {
             block(context, profileName, store)
@@ -247,13 +247,13 @@ class RecoveryMetadataStoreTest {
     }
 
     private fun withTwoIsolatedProfiles(
-        block: (Context, String, DebugRecoveryMetadataStore, String, DebugRecoveryMetadataStore) -> Unit,
+        block: (Context, String, RecoveryMetadataStore, String, RecoveryMetadataStore) -> Unit,
     ) {
         val context = targetContext()
         val profileA = newTestProfileName()
         val profileB = newTestProfileName()
-        val storeA = DebugRecoveryMetadataStore(context, profileA)
-        val storeB = DebugRecoveryMetadataStore(context, profileB)
+        val storeA = RecoveryMetadataStore(context, profileA)
+        val storeB = RecoveryMetadataStore(context, profileB)
         assertTrue("clear only the first unique test profile before use", storeA.clear())
         assertTrue("clear only the second unique test profile before use", storeB.clear())
         try {
@@ -279,7 +279,7 @@ class RecoveryMetadataStoreTest {
         localId: ByteArray,
         host: String = "192.168.1.44",
         port: Int = 41_234,
-    ): DebugRecoveryRoute = DebugRecoveryRoute(
+    ): RecoveryRoute = RecoveryRoute(
         remoteDeviceIdHex = remoteId.toLowerHex(),
         localDeviceIdHex = localId.toLowerHex(),
         host = host,

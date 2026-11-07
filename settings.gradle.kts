@@ -17,8 +17,10 @@ dependencyResolutionManagement {
 rootProject.name = "kryptopass-android"
 include(":app")
 include(":core-protocol")
-include(":pairing-lab")
+include(":peers")
 include(":device-core")
 include(":openpgp-core")
 include(":keyring-core")
 include(":sync-core")
+include(":vault-core")
+include(":vault-store")

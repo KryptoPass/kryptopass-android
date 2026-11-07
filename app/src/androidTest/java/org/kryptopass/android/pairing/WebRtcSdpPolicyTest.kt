@@ -57,7 +57,7 @@ class WebRtcSdpPolicyTest {
     fun relayOnlyOfferRedactsInterfaceAndRelatedAddressesAndDropsDirectCandidates() =
         withInternetTransport { transport ->
             val network = syntheticNetwork(0x6b700101)
-            val capture = DebugInternetNetworkCapture(
+            val capture = InternetNetworkCapture(
                 generation = 7,
                 network = network,
                 networkIgnoreMask = 0,
@@ -99,7 +99,7 @@ class WebRtcSdpPolicyTest {
     @Test
     fun relayOnlyOfferWithNoRelayCandidateFailsWithoutDirectFallback() =
         withInternetTransport { transport ->
-            val capture = DebugInternetNetworkCapture(
+            val capture = InternetNetworkCapture(
                 generation = 8,
                 network = syntheticNetwork(0x6b700102),
                 networkIgnoreMask = 0,
@@ -168,11 +168,11 @@ class WebRtcSdpPolicyTest {
         )
     }
 
-    private fun withInternetTransport(block: (DebugWebRtcTransport) -> Unit) {
+    private fun withInternetTransport(block: (WebRtcTransport) -> Unit) {
         val roomId = ByteArray(32) { index -> (0x41 + index).toByte() }
         val localDeviceId = ByteArray(32) { index -> (0x61 + index).toByte() }
         val transport = try {
-            DebugWebRtcTransport.forInternetReconnect(
+            WebRtcTransport.forInternetReconnect(
                 testContext(),
                 RELAY,
                 roomId,
@@ -189,10 +189,10 @@ class WebRtcSdpPolicyTest {
         }
     }
 
-    private fun withLanTransport(block: (DebugWebRtcTransport) -> Unit) {
+    private fun withLanTransport(block: (WebRtcTransport) -> Unit) {
         val sessionId = ByteArray(16) { index -> (0x21 + index).toByte() }
         val transport = try {
-            DebugWebRtcTransport(
+            WebRtcTransport(
                 testContext(),
                 "192.168.1.44",
                 41_234,
@@ -208,13 +208,13 @@ class WebRtcSdpPolicyTest {
         }
     }
 
-    private fun sanitize(transport: DebugWebRtcTransport, sdp: String): String? =
+    private fun sanitize(transport: WebRtcTransport, sdp: String): String? =
         invokePrivate(transport, "sanitizeLocalOfferSdp", sdp) as? String
 
-    private fun isSafe(transport: DebugWebRtcTransport, sdp: String): Boolean =
+    private fun isSafe(transport: WebRtcTransport, sdp: String): Boolean =
         invokePrivate(transport, "isSafeDataOnlySdp", sdp) as Boolean
 
-    private fun parseAnswer(transport: DebugWebRtcTransport, sdp: String): String =
+    private fun parseAnswer(transport: WebRtcTransport, sdp: String): String =
         checkNotNull(
             invokePrivate(
                 transport,
@@ -223,7 +223,7 @@ class WebRtcSdpPolicyTest {
             ) as? String,
         )
 
-    private fun allowedCandidate(transport: DebugWebRtcTransport, candidate: String): Boolean =
+    private fun allowedCandidate(transport: WebRtcTransport, candidate: String): Boolean =
         invokePrivate(transport, "isAllowedCandidate", candidate) as Boolean
 
     private fun syntheticNetwork(netId: Int): Network =
@@ -236,7 +236,7 @@ class WebRtcSdpPolicyTest {
         override fun getApplicationContext(): Context = this
     }
 
-    private fun invokePrivate(transport: DebugWebRtcTransport, name: String, value: String): Any? {
+    private fun invokePrivate(transport: WebRtcTransport, name: String, value: String): Any? {
         val method = transport.javaClass.getDeclaredMethod(name, String::class.java)
         method.isAccessible = true
         return method.invoke(transport, value)

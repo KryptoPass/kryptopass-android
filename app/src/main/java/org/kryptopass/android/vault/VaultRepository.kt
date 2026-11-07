@@ -1,0 +1,216 @@
+package org.kryptopass.android.vault
+
+import java.util.UUID
+import org.kryptopass.openpgp.OpenPgpEngine
+import org.kryptopass.openpgp.OpenPgpErrorCode
+import org.kryptopass.openpgp.OpenPgpException
+import org.kryptopass.openpgp.OpenPgpRecipient
+import org.kryptopass.openpgp.UnlockedOpenPgpKey
+import org.kryptopass.sync.SyncIdentity
+import org.kryptopass.vault.ItemEdit
+import org.kryptopass.vault.ItemIcon
+import org.kryptopass.vault.ItemState
+import org.kryptopass.vault.OpenedItem
+import org.kryptopass.vault.Vault
+import org.kryptopass.vault.VaultCipher
+import org.kryptopass.vault.VaultException
+import org.kryptopass.vault.VaultProjection
+import org.kryptopass.vault.VaultStore
+
+/** Sanitized error intended for the vault UI. */
+class VaultFailureMessage(val safeMessage: String) : Exception("vault_operation_failed") {
+    override fun toString(): String = "VaultFailureMessage([redacted])"
+}
+
+/** What the vault screen shows. */
+class VaultEntries(entries: List<LocalVaultEntry>, val unreadableCount: Int) {
+    val entries: List<LocalVaultEntry> = java.util.Collections.unmodifiableList(ArrayList(entries))
+
+    override fun toString(): String = "VaultEntries(count=${entries.size}, unreadable=$unreadableCount)"
+}
+
+/** Public facts about one held key, used only to explain items that stay closed. */
+class HeldKeyInfo(val fingerprint: String, val name: String)
+
+/**
+ * The application layer of the vault on this device: the phone's equivalent of Desktop's `kp-app`.
+ * It joins the vault use cases (`vault-core`), the store (`vault-store`) and the keys, and needs
+ * nothing from any other device. Calls block; callers run them off the main thread.
+ */
+class VaultRepository(
+    private val store: VaultStore,
+    private val identity: SyncIdentity,
+    private val engine: OpenPgpEngine = OpenPgpEngine(),
+) {
+    @Volatile private var lastProjection: VaultProjection? = null
+
+    /** Grows when this device or a Sync session stores an object. */
+    fun changeCount(): Int = store.objectCount()
+
+    private fun vault(keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) =
+        Vault(store, KeysCipher(engine, keys, certificates), identity)
+
+    /** Opens every item the open keys read; the rest are listed as closed, with their reason. */
+    fun listEntries(
+        keys: List<UnlockedOpenPgpKey>,
+        heldKeys: List<HeldKeyInfo> = emptyList(),
+        ensureActive: () -> Unit = {},
+    ): VaultEntries {
+        val projection = vault(keys, emptyMap()).open(lastProjection, ensureActive)
+        lastProjection = projection
+        val open = keys.map { it.fingerprint }.toSet()
+        val folders = projection.folders.associateBy { it.id }
+        fun path(folder: UUID?): List<String> {
+            val names = ArrayList<String>()
+            var current = folder
+            val seen = HashSet<UUID>()
+            while (current != null && seen.add(current)) {
+                val known = folders[current] ?: break
+                names.add(0, known.state.name)
+                current = known.state.parent
+            }
+            return names
+        }
+        val entries = ArrayList<LocalVaultEntry>(projection.items.size + projection.opaque.size)
+        projection.items.mapTo(entries) { item ->
+            ItemMapping.toEntry(item, path(item.state.folder), item.recipients.firstOrNull { it in open })
+        }
+        for (item in projection.opaque) {
+            val blocked = heldKeys.filter { it.fingerprint in item.recipients && it.fingerprint !in open }
+            val reason = if (blocked.isNotEmpty()) {
+                LOCKED_REASON_PREFIX + " desbloquea la clave de " + blocked.joinToString(", ") { it.name }
+            } else {
+                FOREIGN_KEY_REASON
+            }
+            entries += LocalVaultEntry(
+                id = item.id.toString(),
+                revision = 0,
+                title = if (blocked.isNotEmpty()) "Clave bloqueada" else "No legible en este dispositivo",
+                kind = LocalEntryKind.UNSUPPORTED,
+                notes = reason,
+                expectedSyncHeads = item.heads,
+                contentSupported = false,
+                hasConflict = item.heads.size > 1,
+                unavailableReason = reason,
+            )
+        }
+        return VaultEntries(entries, projection.opaque.size)
+    }
+
+    /**
+     * Writes [entry]: an edit of what it was opened from, or a new item for [defaultKey]. An edit
+     * stays encrypted to all the item's recipients, so it needs each one's certificate.
+     */
+    fun save(
+        entry: LocalVaultEntry,
+        keys: List<UnlockedOpenPgpKey>,
+        certificates: Map<String, ByteArray>,
+        defaultKey: String,
+    ) = guarded {
+        val vault = vault(keys, certificates)
+        val content = entry.content ?: legacyContent(entry)
+        if (entry.expectedSyncHeads.isEmpty()) {
+            vault.create(
+                ItemState(
+                    title = entry.title,
+                    folder = null,
+                    favorite = entry.favorite,
+                    trashed = entry.trashed,
+                    template = ItemMapping.templateOf(entry.kind),
+                    icon = chosenIcon(entry.icon),
+                ),
+                ItemMapping.document(entry.kind, content, null),
+                listOf(defaultKey),
+            )
+            return@guarded
+        }
+        val opened = vault.open(lastProjection).items.firstOrNull { it.id.toString() == entry.id }
+            ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        vault.update(
+            ItemEdit(
+                id = opened.id,
+                expectedHeads = entry.expectedSyncHeads,
+                title = entry.title,
+                favorite = entry.favorite,
+                trashed = entry.trashed,
+                changeIcon = entry.icon != ItemMapping.iconOf(opened.state.icon),
+                icon = chosenIcon(entry.icon),
+                document = ItemMapping.document(entry.kind, content, opened.document),
+            ),
+        )
+    }
+
+    /** Deletes an item for good on every device it reaches. */
+    fun delete(entry: LocalVaultEntry, keys: List<UnlockedOpenPgpKey>) = guarded {
+        vault(keys, emptyMap()).remove(UUID.fromString(entry.id), entry.expectedSyncHeads)
+    }
+
+    private fun legacyContent(entry: LocalVaultEntry): EntryContent = when (entry.kind) {
+        LocalEntryKind.LOGIN -> EntryContent.Login(entry.username, entry.password, entry.notes, entry.urls, null)
+        LocalEntryKind.NOTE -> EntryContent.Note(entry.value, entry.notes)
+        else -> throw VaultFailureMessage("Este contenido no se puede guardar en esta versión.")
+    }
+
+    private fun chosenIcon(icon: VaultIcon?): ItemIcon? = when (icon) {
+        is VaultIcon.Theme -> ItemIcon.Theme(icon.name)
+        is VaultIcon.Image -> throw VaultFailureMessage(
+            "Los iconos con imagen todavía no se pueden guardar. Elige un icono del tema o el automático.",
+        )
+        else -> null
+    }
+
+    private inline fun guarded(block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: VaultException) {
+            android.util.Log.w("KryptoPassVault", "Vault write refused code=${failure.code}")
+            throw VaultFailureMessage(
+                when (failure.code) {
+                    VaultException.Code.STALE ->
+                        "Este elemento cambió mientras lo editabas. Ábrelo de nuevo para no perder esos cambios."
+                    VaultException.Code.CONFLICTED ->
+                        "Este elemento se editó en dos dispositivos a la vez. Resuelve el conflicto antes de cambiarlo."
+                    VaultException.Code.MISSING_CERTIFICATE ->
+                        "Este elemento también está cifrado para una clave cuyo certificado no está en este teléfono."
+                    VaultException.Code.NOT_READABLE ->
+                        "Este elemento está cifrado para una clave que no está abierta en este teléfono."
+                    VaultException.Code.NOT_FOUND -> "Este elemento ya no existe."
+                    else -> "No se pudo guardar el elemento."
+                },
+            )
+        }
+    }
+
+    companion object {
+        const val LOCKED_REASON_PREFIX = "Bloqueada:"
+        const val MAYBE_LOCKED_REASON = "Puede que necesite desbloquear una clave."
+        const val FOREIGN_KEY_REASON_TEXT = "Cifrado con una clave que este teléfono no tiene."
+        private const val FOREIGN_KEY_REASON = FOREIGN_KEY_REASON_TEXT
+    }
+}
+
+/** Encrypts with the certificates held here and decrypts with whichever open key is a recipient. */
+private class KeysCipher(
+    private val engine: OpenPgpEngine,
+    private val keys: List<UnlockedOpenPgpKey>,
+    private val certificates: Map<String, ByteArray>,
+) : VaultCipher {
+    override fun encrypt(plaintext: ByteArray, recipients: List<String>): ByteArray {
+        val wanted = recipients.map { fingerprint ->
+            val certificate = certificates[fingerprint] ?: throw VaultException(VaultException.Code.MISSING_CERTIFICATE)
+            OpenPgpRecipient(certificate, fingerprint)
+        }
+        return engine.encrypt(plaintext, wanted)
+    }
+
+    override fun decrypt(ciphertext: ByteArray): ByteArray? {
+        for (key in keys) {
+            try {
+                return engine.decrypt(ciphertext, key)
+            } catch (failure: OpenPgpException) {
+                if (failure.code != OpenPgpErrorCode.WRONG_RECIPIENT) throw failure
+            }
+        }
+        return null
+    }
+}

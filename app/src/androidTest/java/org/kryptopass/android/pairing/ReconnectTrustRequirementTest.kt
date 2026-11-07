@@ -19,8 +19,8 @@ import org.junit.runner.RunWith
 import org.kryptopass.android.security.ProfileId
 import org.kryptopass.android.security.SecurityResult
 import org.kryptopass.core.protocol.SasEmoji
-import org.kryptopass.pairinglab.LabIdentity
-import org.kryptopass.pairinglab.LocalDecision
+import org.kryptopass.peers.DeviceIdentity
+import org.kryptopass.peers.LocalDecision
 
 /** Public-controller regressions for reconnects after a profile reset or peer revocation. */
 @RunWith(AndroidJUnit4::class)
@@ -29,35 +29,35 @@ class ReconnectTrustRequirementTest {
     fun missingProfileRejectsValidLanReconnectWithoutCreatingIdentityOrTrustAndRemainsVisible() =
         withIsolatedProfile("absent") { context, profileId ->
             val ui = RecordingUi()
-            val controller = DebugPairingController(
+            val controller = PairingController(
                 context = context,
                 ui = ui,
                 instrumentedTestProfile = profileId,
             )
             try {
-                assertEquals("initial profile lookup may report its legitimate absence", PairingLabUiStatus.NO_PROFILE, ui.awaitTerminal())
+                assertEquals("initial profile lookup may report its legitimate absence", PairingUiStatus.NO_PROFILE, ui.awaitTerminal())
 
                 val deviceBytes = DEVICE_ID_HEX.decodeHex()
                 try {
                     val code = validLanReconnectCode(deviceBytes)
                     val preview = controller.inspectInvitation(code)
                     assertTrue("the controller accepts this as a LAN reconnect QR", preview?.reconnect == true)
-                    assertEquals(PairingLabUiStatus.NEEDS_PAIRING, connectAndAwaitResult(controller, ui, code))
-                    assertEquals(PairingLabUiStatus.NEEDS_PAIRING, connectAndAwaitResult(controller, ui, code))
+                    assertEquals(PairingUiStatus.NEEDS_PAIRING, connectAndAwaitResult(controller, ui, code))
+                    assertEquals(PairingUiStatus.NEEDS_PAIRING, connectAndAwaitResult(controller, ui, code))
                 } finally {
                     deviceBytes.fill(0)
                 }
 
                 assertEquals(
-                    DebugProfileState.ABSENT,
-                    successfulValue(DebugPairingIdentityStore(context).profileState(profileId)),
+                    ProfileState.ABSENT,
+                    successfulValue(PairingIdentityStore(context).profileState(profileId)),
                 )
                 val probeId = ByteArray(32) { (it + 1).toByte() }
                 try {
-                    val trust = DebugTrustRepository(context, profileId, probeId)
+                    val trust = TrustRepository(context, profileId, probeId)
                     assertTrue(
                         "a reconnect rejection must not create the profile's trust database",
-                        runCatching { trust.validateExistingProfile() }.exceptionOrNull() is DebugTrustStoreException,
+                        runCatching { trust.validateExistingProfile() }.exceptionOrNull() is TrustStoreException,
                     )
                 } finally {
                     probeId.fill(0)
@@ -73,12 +73,12 @@ class ReconnectTrustRequirementTest {
     @Test
     fun reconnectForForgottenPeerRejectsWithoutReplacingIdentityOrStartingSession() =
         withIsolatedProfile("forgotten") { context, profileId ->
-            val store = DebugPairingIdentityStore(context)
-            val localIdentity = LabIdentity.generate()
-            val forgottenPeer = LabIdentity.generate()
+            val store = PairingIdentityStore(context)
+            val localIdentity = DeviceIdentity.generate()
+            val forgottenPeer = DeviceIdentity.generate()
             val localIdBytes: ByteArray
             val peerIdBytes: ByteArray
-            val trust: DebugTrustRepository
+            val trust: TrustRepository
             try {
                 val localPublic = localIdentity.publicIdentity()
                 val peerPublic = forgottenPeer.publicIdentity()
@@ -86,7 +86,7 @@ class ReconnectTrustRequirementTest {
                 peerIdBytes = peerPublic.deviceId()
                 assertTrue("create the isolated profile identity", store.createNew(profileId, localIdentity) is SecurityResult.Success)
 
-                trust = DebugTrustRepository(context, profileId, localIdBytes)
+                trust = TrustRepository(context, profileId, localIdBytes)
                 trust.prepare()
                 trust.commitTrustedPeer(peerPublic)
                 assertTrue("fixture first has an authorized peer", trust.lookupTrustedPeer(peerIdBytes) != null)
@@ -102,19 +102,19 @@ class ReconnectTrustRequirementTest {
             }
 
             val ui = RecordingUi()
-            val controller = DebugPairingController(
+            val controller = PairingController(
                 context = context,
                 ui = ui,
                 instrumentedTestProfile = profileId,
             )
             try {
-                assertEquals("controller loads the existing isolated profile", PairingLabUiStatus.PROFILE_READY, ui.awaitTerminal())
+                assertEquals("controller loads the existing isolated profile", PairingUiStatus.PROFILE_READY, ui.awaitTerminal())
                 val code = validLanReconnectCode(peerIdBytes)
                 val preview = controller.inspectInvitation(code)
                 assertTrue("the controller accepts this as a LAN reconnect QR", preview?.reconnect == true)
 
-                assertEquals(PairingLabUiStatus.NEEDS_PAIRING, connectAndAwaitResult(controller, ui, code))
-                assertEquals(DebugProfileState.EXISTS, successfulValue(store.profileState(profileId)))
+                assertEquals(PairingUiStatus.NEEDS_PAIRING, connectAndAwaitResult(controller, ui, code))
+                assertEquals(ProfileState.EXISTS, successfulValue(store.profileState(profileId)))
                 assertNull("failed reconnect cannot restore the revoked peer", trust.lookupTrustedPeer(peerIdBytes))
                 assertTrue("the controller's refreshed device list stays empty", controller.devicesSnapshot()?.devices?.isEmpty() == true)
                 assertEquals(0, ui.sasRequestCount.get())
@@ -141,10 +141,10 @@ class ReconnectTrustRequirementTest {
         }
 
     private fun connectAndAwaitResult(
-        controller: DebugPairingController,
+        controller: PairingController,
         ui: RecordingUi,
         code: String,
-    ): PairingLabUiStatus {
+    ): PairingUiStatus {
         controller.connect(code = code, reconnect = true)
         return ui.awaitConnectResult()
     }
@@ -155,15 +155,15 @@ class ReconnectTrustRequirementTest {
     ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val suffix = "$name-${UUID.randomUUID().toString().replace("-", "")}"
-        val profileId = when (val parsed = ProfileId.parse(DebugPairingIdentityStore.TEST_PROFILE_PREFIX + suffix)) {
+        val profileId = when (val parsed = ProfileId.parse(PairingIdentityStore.TEST_PROFILE_PREFIX + suffix)) {
             is SecurityResult.Success -> parsed.value
             is SecurityResult.Failure -> error("generated test profile id is invalid")
         }
-        assertTrue("test profile pre-cleanup is restricted to its unique prefix", DebugPairingTestReset.reset(context, suffix))
+        assertTrue("test profile pre-cleanup is restricted to its unique prefix", PairingTestReset.reset(context, suffix))
         try {
             block(context, profileId)
         } finally {
-            assertTrue("test profile cleanup is restricted to its unique prefix", DebugPairingTestReset.reset(context, suffix))
+            assertTrue("test profile cleanup is restricted to its unique prefix", PairingTestReset.reset(context, suffix))
         }
     }
 
@@ -188,11 +188,11 @@ class ReconnectTrustRequirementTest {
         substring(index * 2, index * 2 + 2).toInt(16).toByte()
     }
 
-    private class RecordingUi : DebugPairingController.Ui {
-        private val statuses = LinkedBlockingQueue<PairingLabUiStatus>()
+    private class RecordingUi : PairingController.Ui {
+        private val statuses = LinkedBlockingQueue<PairingUiStatus>()
         val sasRequestCount = AtomicInteger()
 
-        override fun onStatus(status: PairingLabUiStatus) {
+        override fun onStatus(status: PairingUiStatus) {
             statuses.offer(status)
         }
 
@@ -201,11 +201,11 @@ class ReconnectTrustRequirementTest {
             return CompletableFuture.completedFuture(LocalDecision.REJECT)
         }
 
-        fun awaitTerminal(): PairingLabUiStatus = awaitStatus(TERMINAL_STATUSES)
+        fun awaitTerminal(): PairingUiStatus = awaitStatus(TERMINAL_STATUSES)
 
-        fun awaitConnectResult(): PairingLabUiStatus = awaitStatus(CONNECT_RESULT_STATUSES)
+        fun awaitConnectResult(): PairingUiStatus = awaitStatus(CONNECT_RESULT_STATUSES)
 
-        private fun awaitStatus(terminals: Set<PairingLabUiStatus>): PairingLabUiStatus {
+        private fun awaitStatus(terminals: Set<PairingUiStatus>): PairingUiStatus {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (true) {
                 val remaining = deadline - System.nanoTime()
@@ -217,28 +217,28 @@ class ReconnectTrustRequirementTest {
             }
         }
 
-        private val observed = ArrayList<PairingLabUiStatus>()
+        private val observed = ArrayList<PairingUiStatus>()
     }
 
     private companion object {
         const val DEVICE_ID_HEX = "d2b4b7adfdb0633ea90962c4595baf0f16e74e44ba651142baf16377550b732f"
         val TERMINAL_STATUSES = setOf(
-            PairingLabUiStatus.NO_PROFILE,
-            PairingLabUiStatus.PROFILE_READY,
-            PairingLabUiStatus.PROFILE_ERROR,
-            PairingLabUiStatus.TRUST_ERROR,
-            PairingLabUiStatus.TRUSTED,
-            PairingLabUiStatus.RECONNECTED,
-            PairingLabUiStatus.REJECTED,
-            PairingLabUiStatus.EXPIRED,
-            PairingLabUiStatus.CANCELLED,
-            PairingLabUiStatus.TIMED_OUT,
-            PairingLabUiStatus.INVALID_CODE,
-            PairingLabUiStatus.WRONG_DEVICE,
-            PairingLabUiStatus.NEEDS_PAIRING,
-            PairingLabUiStatus.FAILED,
-            PairingLabUiStatus.CONNECTION_ERROR,
+            PairingUiStatus.NO_PROFILE,
+            PairingUiStatus.PROFILE_READY,
+            PairingUiStatus.PROFILE_ERROR,
+            PairingUiStatus.TRUST_ERROR,
+            PairingUiStatus.TRUSTED,
+            PairingUiStatus.RECONNECTED,
+            PairingUiStatus.REJECTED,
+            PairingUiStatus.EXPIRED,
+            PairingUiStatus.CANCELLED,
+            PairingUiStatus.TIMED_OUT,
+            PairingUiStatus.INVALID_CODE,
+            PairingUiStatus.WRONG_DEVICE,
+            PairingUiStatus.NEEDS_PAIRING,
+            PairingUiStatus.FAILED,
+            PairingUiStatus.CONNECTION_ERROR,
         )
-        val CONNECT_RESULT_STATUSES = TERMINAL_STATUSES - PairingLabUiStatus.PROFILE_READY
+        val CONNECT_RESULT_STATUSES = TERMINAL_STATUSES - PairingUiStatus.PROFILE_READY
     }
 }

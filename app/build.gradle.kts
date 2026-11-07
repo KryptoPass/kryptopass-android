@@ -17,7 +17,8 @@ android {
 
     defaultConfig {
         applicationId = "org.kryptopass.android"
-        minSdk = 23
+        // SQLite's strict open parameters, which the vault store relies on, need API 28.
+        minSdk = 28
         targetSdk = 37
         versionCode = 4
         versionName = "0.1.0"
@@ -78,11 +79,6 @@ tasks.matching { it.name == "preDebugBuild" }.configureEach {
     dependsOn(prepareSyntheticSyncDebugAssets)
 }
 
-// The debug pairing backend uses strict SQLite OpenParams policy available from API28.
-// Release keeps the application's existing API23 baseline.
-androidComponents {
-    beforeVariants(selector().withBuildType("debug")) { variant -> variant.minSdk = 28 }
-}
 
 
 dependencies {
@@ -91,6 +87,8 @@ dependencies {
     implementation(project(":openpgp-core"))
     implementation(project(":keyring-core"))
     implementation(project(":sync-core"))
+    implementation(project(":vault-core"))
+    implementation(project(":vault-store"))
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.appcompat)
@@ -103,9 +101,9 @@ dependencies {
     implementation(libs.zxcvbn)
     implementation(libs.onetimepassword)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(project(":pairing-lab"))
-    debugImplementation("io.github.webrtc-sdk:android:150.7871.01")
-    debugImplementation("com.squareup.okhttp3:okhttp:5.5.0")
+    implementation(project(":peers"))
+    implementation("io.github.webrtc-sdk:android:150.7871.01")
+    implementation("com.squareup.okhttp3:okhttp:5.5.0")
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)

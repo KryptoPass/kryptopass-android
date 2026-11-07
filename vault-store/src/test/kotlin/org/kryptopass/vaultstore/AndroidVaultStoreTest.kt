@@ -1,0 +1,240 @@
+package org.kryptopass.vaultstore
+
+import android.app.Application
+import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import okio.ByteString
+import org.junit.After
+import org.junit.Before
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.kryptopass.sync.ApplyOutcome
+import org.kryptopass.sync.Batch
+import org.kryptopass.sync.Clock
+import org.kryptopass.sync.Deletion
+import org.kryptopass.sync.MemorySyncStore
+import org.kryptopass.sync.RecordKind
+import org.kryptopass.sync.SyncException
+import org.kryptopass.sync.SyncSession
+import org.kryptopass.sync.TestIdentity
+import org.kryptopass.sync.TestTrust
+import org.kryptopass.sync.Version
+import org.kryptopass.sync.blobHash
+import org.kryptopass.sync.bytes
+import org.kryptopass.sync.filled
+import org.kryptopass.sync.runRound
+import org.kryptopass.vault.VaultException
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** The store refuses the main thread, so everything here runs on a worker. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [RealFilesOs::class])
+class AndroidVaultStoreTest {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val context: Application get() = RuntimeEnvironment.getApplication()
+    private val author = TestIdentity(1, 2)
+    private val elsewhere = filled(32, 0x99)
+    private val key = filled(20, 0xe1)
+
+    /** The store checks it owns its directory, so the app's uid has to be the real one here. */
+    @Before
+    fun actAsTheFileOwner() {
+        org.robolectric.shadows.ShadowProcess.setUid(android.system.Os.lstat(context.noBackupFilesDir.absolutePath).st_uid)
+    }
+
+    @After
+    fun stop() {
+        worker.shutdownNow()
+    }
+
+    private fun <T> onWorker(block: () -> T): T = try {
+        worker.submit(Callable(block)).get()
+    } catch (failure: ExecutionException) {
+        throw failure.cause ?: failure
+    }
+
+    private fun <T> withStore(block: (AndroidVaultStore) -> T): T = onWorker {
+        AndroidVaultStore.open(context).use(block)
+    }
+
+    private fun version(
+        record: Int,
+        id: Int,
+        parents: List<Int> = emptyList(),
+        content: ByteString = "content $id".toByteArray().bytes(),
+    ): Pair<Version, ByteString> = Version.sign(
+        RecordKind.ITEM, filled(16, record), filled(16, id), parents.map { filled(16, it) },
+        Clock(1_000L + id, 0), listOf(key), filled(32, id), blobHash(content), emptyList(), author,
+    ) to content
+
+    private fun batch(vararg objects: Pair<Version, ByteString>) =
+        Batch(versions = objects.map { it.first }, blobs = objects.map { it.second }.distinct())
+
+    @Test
+    fun theMainThreadIsRefused() {
+        assertThrows(SyncException::class.java) { AndroidVaultStore.open(context) }
+    }
+
+    @Test
+    fun versionsReadBackByteForByteWithTheirSignature() = withStore { store ->
+        val (signed, content) = version(1, 1)
+        assertEquals(ApplyOutcome(1, 0), store.apply(batch(signed to content), elsewhere))
+        val read = store.version(signed.versionId)!!
+        read.verify(author.publicIdentity)
+        assertEquals(signed.hash(), read.hash())
+        assertEquals(content, store.blob(signed.contentHash!!))
+        assertEquals(1, store.objectCount())
+    }
+
+    @Test
+    fun dataSurvivesClosingAndOpening() {
+        val (signed, content) = version(1, 1)
+        withStore { it.apply(batch(signed to content), elsewhere) }
+        withStore { store ->
+            assertNotNull(store.version(signed.versionId))
+            assertEquals(content, store.blob(signed.contentHash!!))
+            assertEquals(setOf(signed.recordId), store.sharedRecords(elsewhere))
+        }
+    }
+
+    @Test
+    fun aBlobLargerThanARowComesBackWhole() = withStore { store ->
+        val large = ByteArray(200 * 1024) { (it % 251).toByte() }.bytes()
+        val (signed, content) = version(1, 1, content = large)
+        store.apply(batch(signed to content), elsewhere)
+        assertEquals(large, store.blob(signed.contentHash!!))
+    }
+
+    @Test
+    fun applyingTheSameBatchTwiceChangesNothing() = withStore { store ->
+        val objects = batch(version(1, 1))
+        store.apply(objects, elsewhere)
+        assertEquals(ApplyOutcome(0, 1), store.apply(objects, elsewhere))
+        assertEquals(1, store.objectCount())
+    }
+
+    @Test
+    fun headsFollowEditsAndConflictsStaySideBySide() = withStore { store ->
+        val base = version(1, 1)
+        store.apply(batch(base), elsewhere)
+        assertEquals(listOf(filled(16, 1)), store.heads(filled(16, 1)))
+        store.apply(batch(version(1, 2, listOf(1)), version(1, 3, listOf(1))), elsewhere)
+        assertEquals(setOf(filled(16, 2), filled(16, 3)), store.heads(filled(16, 1)).toSet())
+    }
+
+    @Test
+    fun aLocalWriteOnStaleHeadsWritesNothing() = withStore { store ->
+        val base = version(1, 1)
+        store.apply(batch(base), elsewhere)
+        val (edit, content) = version(1, 2, listOf(1))
+        store.appendLocal(edit, listOf(content), listOf(filled(16, 1)))
+        assertEquals(listOf(filled(16, 2)), store.heads(filled(16, 1)))
+
+        val (late, lateContent) = version(1, 3, listOf(1))
+        assertThrows(VaultException::class.java) {
+            store.appendLocal(late, listOf(lateContent), listOf(filled(16, 1)))
+        }
+        assertNull(store.version(filled(16, 3)))
+        assertNull(store.blob(late.contentHash!!))
+    }
+
+    @Test
+    fun aDeletionPurgesTheRecordAndItsBlobsForGood() = withStore { store ->
+        val old = version(1, 1)
+        store.apply(batch(old), elsewhere)
+        val mark = Deletion.sign(RecordKind.ITEM, filled(16, 1), Clock(9_000, 0), listOf(key), author)
+        store.apply(Batch(deletions = listOf(mark)), elsewhere)
+
+        assertNull(store.version(filled(16, 1)))
+        assertNull(store.blob(old.first.contentHash!!))
+        assertNotNull(store.deletion(filled(16, 1)))
+        assertEquals(ApplyOutcome(0, 1), store.apply(batch(old), elsewhere))
+        assertNull(store.version(filled(16, 1)))
+    }
+
+    @Test
+    fun aSharedBlobOutlivesTheDeletionOfOneOfItsRecords() = withStore { store ->
+        val shared = "same bytes".toByteArray().bytes()
+        val first = version(1, 1, content = shared)
+        val second = version(2, 2, content = shared)
+        store.apply(batch(first, second), elsewhere)
+        val mark = Deletion.sign(RecordKind.ITEM, filled(16, 1), Clock(9_000, 0), listOf(key), author)
+        store.apply(Batch(deletions = listOf(mark)), elsewhere)
+        assertEquals(shared, store.blob(blobHash(shared)))
+    }
+
+    @Test
+    fun aFullRoundWorksAgainstThisStore() {
+        val bobId = TestIdentity(3, 4)
+        val bob = MemorySyncStore()
+        val theirs = version(2, 3)
+        bob.apply(batch(theirs), elsewhere)
+        withStore { store ->
+            store.apply(batch(version(1, 1), version(1, 2, listOf(1))), elsewhere)
+            val trust = TestTrust(author.publicIdentity, bobId.publicIdentity)
+            val a = SyncSession(
+                SyncSession.Binding(
+                    store, trust, author.publicIdentity.deviceId, bobId.publicIdentity.deviceId,
+                    bobId.publicIdentity, listOf(key),
+                ),
+            )
+            val b = SyncSession(
+                SyncSession.Binding(
+                    bob, trust, bobId.publicIdentity.deviceId, author.publicIdentity.deviceId,
+                    author.publicIdentity, listOf(key),
+                ),
+            )
+            runRound(a, b)
+            assertEquals(a.diagnostics(), SyncSession.State.COMPLETE, a.state)
+            assertEquals(b.diagnostics(), SyncSession.State.COMPLETE, b.state)
+            assertEquals(3, store.objectCount())
+            assertEquals(3, bob.objectCount())
+            assertEquals(theirs.second, store.blob(theirs.first.contentHash!!))
+        }
+    }
+
+    @Test
+    fun aDamagedFileIsRefusedAndKept() {
+        val file = File(context.noBackupFilesDir, "kryptopass-vault-v2/vault.db")
+        withStore { it.apply(batch(version(1, 1)), elsewhere) }
+        val garbage = ByteArray(8192) { 0x5a }
+        file.writeBytes(garbage)
+        assertThrows(Exception::class.java) { withStore { it.objectCount() } }
+        assertTrue("the file stays for recovery", file.isFile)
+        assertTrue(file.readBytes().contentEquals(garbage))
+    }
+
+    @Test
+    fun theFilesAreOnlyForThisApp() {
+        withStore { it.objectCount() }
+        val directory = File(context.noBackupFilesDir, "kryptopass-vault-v2")
+        fun mode(file: File) = android.system.Os.lstat(file.path).st_mode and 0x1ff
+        assertEquals(0x1c0, mode(directory))
+        assertEquals(0x180, mode(File(directory, "vault.db")))
+    }
+
+    @Test
+    fun aFileOthersCanReadIsRefused() {
+        withStore { it.objectCount() }
+        val directory = File(context.noBackupFilesDir, "kryptopass-vault-v2")
+        android.system.Os.chmod(directory.path, 0x1ff)
+        assertThrows(SyncException::class.java) { withStore { it.objectCount() } }
+    }
+
+    @Test
+    fun aClosedStoreRefusesWork() = onWorker {
+        val store = AndroidVaultStore.open(context)
+        store.close()
+        assertThrows(Exception::class.java) { store.objectCount() }
+        Unit
+    }
+}

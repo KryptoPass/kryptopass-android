@@ -77,6 +77,11 @@ enum class OpenPgpErrorCode(val safeMessage: String) {
     DECRYPTION_FAILED("The OpenPGP decryption operation failed."),
 }
 
+/** A public certificate to encrypt to, with the primary fingerprint it must have. */
+class OpenPgpRecipient(val certificate: ByteArray, val fingerprint: String) {
+    override fun toString(): String = "OpenPgpRecipient(<redacted>)"
+}
+
 /** An OpenPGP operation failure with no provider details or key material in its message. */
 class OpenPgpException(val code: OpenPgpErrorCode) : Exception(code.safeMessage) {
     override fun toString(): String = "OpenPgpException(code=$code)"
@@ -239,26 +244,34 @@ class OpenPgpEngine {
         plaintext: ByteArray,
         recipientCertificate: ByteArray,
         expectedFingerprint: String,
-    ): ByteArray {
+    ): ByteArray = encrypt(plaintext, listOf(OpenPgpRecipient(recipientCertificate, expectedFingerprint)))
+
+    /** Encrypts for exactly [recipients], each checked against its expected fingerprint. */
+    fun encrypt(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray {
         if (plaintext.size > MAX_PLAINTEXT_BYTES) {
             throw OpenPgpException(OpenPgpErrorCode.PLAINTEXT_TOO_LARGE)
         }
-        val recipient = parsePublicCertificate(recipientCertificate)
-        val info = validateSupportedCertificate(recipient)
-        val expected = normalizeFingerprint(expectedFingerprint)
-        val actual = info.fingerprint.fingerprint.uppercase(Locale.ROOT)
-        if (expected != actual) {
-            throw OpenPgpException(OpenPgpErrorCode.FINGERPRINT_MISMATCH)
-        }
-        if (!info.isUsableForEncryption) {
-            throw OpenPgpException(OpenPgpErrorCode.RECIPIENT_NOT_ENCRYPTION_CAPABLE)
+        if (recipients.isEmpty()) throw OpenPgpException(OpenPgpErrorCode.RECIPIENT_NOT_ENCRYPTION_CAPABLE)
+        val certificates = recipients.map { wanted ->
+            val recipient = parsePublicCertificate(wanted.certificate)
+            val info = validateSupportedCertificate(recipient)
+            val expected = normalizeFingerprint(wanted.fingerprint)
+            val actual = info.fingerprint.fingerprint.uppercase(Locale.ROOT)
+            if (expected != actual) {
+                throw OpenPgpException(OpenPgpErrorCode.FINGERPRINT_MISMATCH)
+            }
+            if (!info.isUsableForEncryption) {
+                throw OpenPgpException(OpenPgpErrorCode.RECIPIENT_NOT_ENCRYPTION_CAPABLE)
+            }
+            recipient
         }
 
         val plaintextCopy = plaintext.copyOf()
         val output = WipingBoundedBuffer(MAX_CIPHERTEXT_BYTES)
         var encryptionStream: OutputStream? = null
         return try {
-            val encryptionOptions = EncryptionOptions.get(api).addRecipient(recipient)
+            val encryptionOptions = EncryptionOptions.get(api)
+            certificates.forEach { encryptionOptions.addRecipient(it) }
             encryptionOptions.overrideEncryptionMechanism(
                 MessageEncryptionMechanism.integrityProtected(SymmetricKeyAlgorithm.AES_256.algorithmId),
             )

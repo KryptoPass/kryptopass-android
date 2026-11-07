@@ -1,6 +1,5 @@
 package org.kryptopass.android.vault
 
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -8,56 +7,24 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Draft to content mapping and validation, checked against the shared Desktop vectors. */
+/** Draft to content mapping and validation. */
 class EntryDraftTest {
-    private fun envelope(name: String): JsonObject {
-        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
-        while (dir != null) {
-            val file = File(dir, "fixtures/content-vectors-v1.json")
-            if (file.isFile) {
-                val root = JsonTree.parse(file.readText(Charsets.UTF_8)) as JsonObject
-                val vector = (root.fields.getValue("vectors") as JsonArray).items
-                    .map { it as JsonObject }.first { (it.fields.getValue("name") as JsonString).value == name }
-                return vector.fields.getValue("envelope") as JsonObject
-            }
-            dir = dir.parentFile
-        }
-        error("fixtures not found")
-    }
-
-    private fun shape(value: JsonValue): Any = when (value) {
-        is JsonObject -> value.fields.mapValues { shape(it.value) }
-        is JsonArray -> "array"
-        else -> value::class.simpleName.orEmpty()
-    }
-
     private fun login(title: String = "t", username: String = "ada", password: String = "pw",
         urls: List<String> = emptyList(), totp: String = "", notes: String = "") =
         EntryDraft(LocalEntryKind.LOGIN, title, username, password, urls, notes = notes, totpInput = totp)
 
-    @Test fun createdLoginHasTheVectorShape() {
-        val check = EntryDraftRules.check(login())
-        assertTrue(check.valid)
-        assertEquals(shape(envelope("login-minimal")), shape(EntryContentCodec.encode(check.content!!)))
+    @Test fun aPlainSecretMakesADefaultTotp() {
+        val content = EntryDraftRules.check(login(totp = " jbswy3dpehpk3pxp ")).content as EntryContent.Login
+        val totp = content.totp!!
+        assertEquals("JBSWY3DPEHPK3PXP", totp.secret)
+        assertEquals(6L, totp.digits)
+        assertEquals(30L, totp.period)
+        assertEquals("sha1", totp.algorithm)
     }
 
-    @Test fun createdNoteHasTheVectorShape() {
+    @Test fun aNoteKeepsItsBody() {
         val check = EntryDraftRules.check(EntryDraft(LocalEntryKind.NOTE, "n", body = "# hi", notes = "x"))
         assertTrue(check.valid)
-        assertEquals(shape(envelope("note")), shape(EntryContentCodec.encode(check.content!!)))
-    }
-
-    @Test fun plainSecretMakesADefaultTotpWithTheVectorShape() {
-        val check = EntryDraftRules.check(login(totp = " jbswy3dpehpk3pxp "))
-        assertTrue(check.valid)
-        val encoded = EntryContentCodec.encode(check.content!!)
-        val totp = ((encoded.fields.getValue("fields") as JsonObject).fields.getValue("totp")) as JsonObject
-        val expected = ((envelope("login-complete").fields.getValue("fields") as JsonObject).fields.getValue("totp")) as JsonObject
-        assertEquals(expected.fields.keys, totp.fields.keys)
-        assertEquals(JsonString("JBSWY3DPEHPK3PXP"), totp.fields["secret"])
-        assertEquals(JsonNumber("6"), totp.fields["digits"])
-        assertEquals(JsonNumber("30"), totp.fields["period"])
-        assertEquals(JsonString("sha1"), totp.fields["algorithm"])
     }
 
     @Test fun otpauthUriIsParsedLikeDesktop() {
@@ -92,8 +59,8 @@ class EntryDraftTest {
         assertEquals(listOf("https://b.test", "https://a.test"), content.urls)
     }
 
-    @Test fun editingKeepsHistoryAndUnchangedTotp() {
-        val base = EntryContentCodec.decode(envelope("login-complete")) as EntryContent.Login
+    @Test fun editingKeepsAnUnchangedTotpAndCanRemoveIt() {
+        val base = EntryDraftRules.check(login(password = "secret", totp = "JBSWY3DPEHPK3PXP")).content as EntryContent.Login
         val draft = EntryDraft(
             LocalEntryKind.LOGIN, "t", "new-user", base.password, base.urls, notes = base.notes,
             totpInput = TotpInput.format(base.totp!!), base = base,
@@ -101,10 +68,7 @@ class EntryDraftTest {
         val saved = EntryDraftRules.check(draft).content as EntryContent.Login
         assertEquals("new-user", saved.username)
         assertEquals(base.totp, saved.totp)
-        assertEquals(base.history, saved.history)
-        val removed = EntryDraftRules.check(draft.copy(totpInput = "")).content as EntryContent.Login
-        assertNull(removed.totp)
-        assertEquals(base.history, removed.history)
+        assertNull((EntryDraftRules.check(draft.copy(totpInput = "")).content as EntryContent.Login).totp)
         assertFalse(draft.differsFrom(draft))
         assertNotNull(saved.notes)
     }

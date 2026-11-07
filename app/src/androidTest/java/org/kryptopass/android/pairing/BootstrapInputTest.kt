@@ -18,14 +18,14 @@ class BootstrapInputTest {
         val code = lanPairCode(EXPIRES_AT_MS.toULong())
         assertTrue("the fixed pairing vector fits the public input bound", code.length <= MAX_BOOTSTRAP_CHARS)
 
-        val result = DebugPairingBootstrapParser.parse(code, NOW_MS)
+        val result = PairingBootstrapParser.parse(code, NOW_MS)
         assertTrue("valid LAN invitation parses", result is BootstrapParseResult.Success)
         val bootstrap = (result as BootstrapParseResult.Success).value
-        assertTrue("pair code creates a pairing bootstrap", bootstrap is DebugPairingBootstrap.Pairing)
-        val pairing = bootstrap as DebugPairingBootstrap.Pairing
+        assertTrue("pair code creates a pairing bootstrap", bootstrap is PairingBootstrap.Pairing)
+        val pairing = bootstrap as PairingBootstrap.Pairing
 
         try {
-            assertEquals(DebugPairingCarrier.LAN_WEBRTC, pairing.carrier)
+            assertEquals(PairingCarrier.LAN_WEBRTC, pairing.carrier)
             assertEquals(HOST, pairing.host)
             assertEquals(PORT, pairing.port)
             assertBytesEqual(SESSION_ID, pairing.copySessionId())
@@ -43,14 +43,14 @@ class BootstrapInputTest {
     @Test
     fun lanReconnectParsesStrictJsonAndCloseClearsSessionAndExpectedDeviceId() {
         val code = lanReconnectCode()
-        val result = DebugPairingBootstrapParser.parse(code, NOW_MS)
+        val result = PairingBootstrapParser.parse(code, NOW_MS)
         assertTrue("valid LAN reconnect parses", result is BootstrapParseResult.Success)
         val bootstrap = (result as BootstrapParseResult.Success).value
-        assertTrue("reconnect code creates a reconnect bootstrap", bootstrap is DebugPairingBootstrap.Reconnect)
-        val reconnect = bootstrap as DebugPairingBootstrap.Reconnect
+        assertTrue("reconnect code creates a reconnect bootstrap", bootstrap is PairingBootstrap.Reconnect)
+        val reconnect = bootstrap as PairingBootstrap.Reconnect
 
         try {
-            assertEquals(DebugPairingCarrier.LAN_WEBRTC, reconnect.carrier)
+            assertEquals(PairingCarrier.LAN_WEBRTC, reconnect.carrier)
             assertEquals(HOST, reconnect.host)
             assertEquals(PORT, reconnect.port)
             assertBytesEqual(SESSION_ID, reconnect.copySessionId())
@@ -88,14 +88,14 @@ class BootstrapInputTest {
         val expired = lanPairCode(EXPIRES_AT_MS.toULong())
         assertEquals(
             BootstrapParseResult.Failure(BootstrapFailure.EXPIRED),
-            DebugPairingBootstrapParser.parse(expired, EXPIRES_AT_MS),
+            PairingBootstrapParser.parse(expired, EXPIRES_AT_MS),
         )
     }
 
     private fun assertMalformed(code: String) {
         assertEquals(
             BootstrapParseResult.Failure(BootstrapFailure.MALFORMED),
-            DebugPairingBootstrapParser.parse(code, NOW_MS),
+            PairingBootstrapParser.parse(code, NOW_MS),
         )
     }
 

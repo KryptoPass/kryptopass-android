@@ -42,6 +42,6 @@ adb -s "$device" shell am start -n "$package/org.kryptopass.android.MainActivity
 
 cd -- "$desktop_root"
 QT_FORCE_STDERR_LOGGING=1 \
-    RUST_LOG=info,kryptopass_lan=debug,kryptopass_pairing_lab=debug,kryptopass_devices=debug \
+    RUST_LOG=info,kryptopass_lan=debug,kryptopass_peers=debug,kryptopass_devices=debug \
     setsid nohup just run > "$desktop_log" 2>&1 < /dev/null &
 printf 'Android abierto; Desktop arrancando. Log: %s\n' "$desktop_log"

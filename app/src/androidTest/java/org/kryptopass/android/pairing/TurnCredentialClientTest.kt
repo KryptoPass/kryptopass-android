@@ -17,7 +17,7 @@ class TurnCredentialClientTest {
         val origin = ORIGIN.toByteArray(StandardCharsets.US_ASCII)
         val device = ByteArray(32) { it.toByte() }
         val nonce = ByteArray(32) { (0xa0 + it).toByte() }
-        val message = DebugTurnCredentialClient.makeSigningMessage(origin, device, 1_792_340_000L, nonce)
+        val message = TurnCredentialClient.makeSigningMessage(origin, device, 1_792_340_000L, nonce)
         try {
             assertEquals(SIGNING_MESSAGE_HEX, message.toLowerHex())
         } finally {
@@ -37,7 +37,7 @@ class TurnCredentialClientTest {
             "https://127.0.0.1",
         )
         for (origin in acceptedHttps) {
-            assertTrue("canonical HTTPS origin is accepted", DebugTurnBrokerConfig.isCanonicalOrigin(origin))
+            assertTrue("canonical HTTPS origin is accepted", TurnBrokerConfig.isCanonicalOrigin(origin))
         }
 
         val rejected = listOf(
@@ -55,30 +55,30 @@ class TurnCredentialClientTest {
             "https://signal.kryptopass.org.",
         )
         for (origin in rejected) {
-            assertFalse("noncanonical or insecure origin is rejected", DebugTurnBrokerConfig.isCanonicalOrigin(origin))
+            assertFalse("noncanonical or insecure origin is rejected", TurnBrokerConfig.isCanonicalOrigin(origin))
         }
 
         assertTrue(
             "explicit test mode accepts HTTP on a loopback host with a non-default port",
-            DebugTurnBrokerConfig.isCanonicalOrigin("http://127.0.0.1:8080", allowLocalHttpForTests = true),
+            TurnBrokerConfig.isCanonicalOrigin("http://127.0.0.1:8080", allowLocalHttpForTests = true),
         )
         assertTrue(
             "explicit test mode accepts HTTP localhost with a port",
-            DebugTurnBrokerConfig.isCanonicalOrigin("http://localhost:8080", allowLocalHttpForTests = true),
+            TurnBrokerConfig.isCanonicalOrigin("http://localhost:8080", allowLocalHttpForTests = true),
         )
         assertFalse(
             "test-only HTTP still rejects non-loopback hosts",
-            DebugTurnBrokerConfig.isCanonicalOrigin("http://example.org:8080", allowLocalHttpForTests = true),
+            TurnBrokerConfig.isCanonicalOrigin("http://example.org:8080", allowLocalHttpForTests = true),
         )
         assertFalse(
             "test-only HTTP still rejects the default port",
-            DebugTurnBrokerConfig.isCanonicalOrigin("http://127.0.0.1:80", allowLocalHttpForTests = true),
+            TurnBrokerConfig.isCanonicalOrigin("http://127.0.0.1:80", allowLocalHttpForTests = true),
         )
     }
 
     @Test
     fun parserAcceptsValidResponseAndAllOfficialTurnUrls() {
-        val parsed = DebugTurnCredentialClient.parseResponse(
+        val parsed = TurnCredentialClient.parseResponse(
             response(
                 expiresAt = NOW + 3_600,
                 servers = listOf(server(OFFICIAL_URLS)),
@@ -170,13 +170,13 @@ class TurnCredentialClientTest {
 
         val username = "fixture-user-token-do-not-print"
         val password = "fixture-password-token-do-not-print"
-        val parsed = DebugTurnCredentialClient.parseResponse(
+        val parsed = TurnCredentialClient.parseResponse(
             response(NOW + 3_600, listOf(server(listOf(OFFICIAL_URLS[0]), username, password))),
             NOW,
         )
         assertTrue("redaction fixture parses", parsed != null)
         val result = parsed ?: return
-        val bundle = DebugInternetIceBundle.credentials(
+        val bundle = InternetIceBundle.credentials(
             result.servers,
             relayOnly = false,
             expiresAtEpochSeconds = result.expiresAt,
@@ -188,13 +188,13 @@ class TurnCredentialClientTest {
     }
 
     private fun assertAccepted(expiresAt: Long, message: String) =
-        assertTrue(message, DebugTurnCredentialClient.parseResponse(response(expiresAt), NOW) != null)
+        assertTrue(message, TurnCredentialClient.parseResponse(response(expiresAt), NOW) != null)
 
     private fun assertAccepted(json: String, message: String) =
-        assertTrue(message, DebugTurnCredentialClient.parseResponse(json, NOW) != null)
+        assertTrue(message, TurnCredentialClient.parseResponse(json, NOW) != null)
 
     private fun assertRejected(json: String, message: String) =
-        assertFalse(message, DebugTurnCredentialClient.parseResponse(json, NOW) != null)
+        assertFalse(message, TurnCredentialClient.parseResponse(json, NOW) != null)
 
     private fun response(
         expiresAt: Long,

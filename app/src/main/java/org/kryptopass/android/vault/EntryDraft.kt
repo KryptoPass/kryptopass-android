@@ -19,7 +19,7 @@ class EntryDraft(
     val notes: String = "",
     /** Secret or otpauth URI as typed; empty means no TOTP. */
     val totpInput: String = "",
-    /** The decoded content being edited, whose history and unchanged TOTP are preserved. */
+    /** The decoded content being edited, whose unchanged TOTP is preserved. */
     val base: EntryContent? = null,
     /** Kind-specific fields for the non-login/note editors. */
     val details: EntryContent? = null,
@@ -114,7 +114,7 @@ object EntryDraftRules {
             LocalEntryKind.UNSUPPORTED -> { errors["kind"] = "Este tipo todavía no se puede editar en el teléfono."; null }
         }
         if (errors.isEmpty() && content != null &&
-            JsonTree.write(EntryContentCodec.encode(content)).toByteArray(Charsets.UTF_8).size > EntryDraft.MAX_CONTENT_BYTES
+            ItemMapping.encodedSize(content) > EntryDraft.MAX_CONTENT_BYTES
         ) errors["notes"] = "El elemento supera 1 MiB."
         return DraftCheck(errors, if (errors.isEmpty()) content else null)
     }
@@ -134,10 +134,7 @@ object EntryDraftRules {
             errors["totp"] = failure.message.orEmpty()
             null
         }
-        val history = base?.history ?: JsonObject(linkedMapOf(
-            "events" to JsonArray(emptyList()), "versions" to JsonArray(emptyList()),
-        ))
-        return EntryContent.Login(draft.username, draft.password, draft.notes, urls, totp, history)
+        return EntryContent.Login(draft.username, draft.password, draft.notes, urls, totp)
     }
 
     private const val MAX_CARD_HOLDER = 1024

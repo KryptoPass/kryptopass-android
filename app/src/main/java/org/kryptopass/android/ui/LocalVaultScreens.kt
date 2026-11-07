@@ -145,6 +145,7 @@ fun LocalVaultScreen(
         RealVaultList(
             snapshot.entries, snapshot.unsupportedEntryCount, snapshot.busy, snapshot.error,
             onOpen = { openDetail(it.id) },
+            onCreate = { chooseKind = true },
             iconImages = snapshot.iconImages,
             listState = vaultListState,
         )

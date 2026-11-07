@@ -15,6 +15,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         DeviceBackendBridgeProvider.get(applicationContext)?.resumeConnections()
+        org.kryptopass.android.pairing.HostingService.applyChoice(applicationContext)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

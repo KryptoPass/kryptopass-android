@@ -2,7 +2,6 @@ package org.kryptopass.android.ui
 
 import android.content.Context
 import org.kryptopass.android.vault.AuthenticateVault
-import org.kryptopass.android.BuildConfig
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.devicecore.DeviceId
 import org.kryptopass.devicecore.DeviceSnapshot
@@ -153,6 +152,13 @@ interface DeviceBackendBridge {
     fun reconnectRequiresLanPermission(deviceId: DeviceId): Boolean = true
     /** Resumes enabled connections without requesting permission or creating an identity. */
     fun resumeConnections()
+    /** This device hosts known peers while the app is on screen. */
+    fun setHostingForeground(foreground: Boolean) = Unit
+    /** Issues an invitation for another device; null means it could not be issued. */
+    fun inviteDevice(onInvitation: (String?) -> Unit) = onInvitation(null)
+    /** The user's choice to keep accepting known peers with the app closed. */
+    fun hostsInBackground(): Boolean = false
+    fun setHostsInBackground(enabled: Boolean) = Unit
     fun forgetDevice(deviceId: DeviceId)
     fun resetProfile()
     fun cancel()
@@ -166,14 +172,6 @@ interface DeviceBackendBridge {
 }
 
 object DeviceBackendBridgeProvider {
-    fun get(context: Context): DeviceBackendBridge? {
-        if (!BuildConfig.DEBUG || android.os.Build.VERSION.SDK_INT < 28) return null
-        return try {
-            val clazz = Class.forName("org.kryptopass.android.pairing.DebugDeviceBackendBridge")
-            val ctor = clazz.getConstructor(Context::class.java)
-            ctor.newInstance(context.applicationContext) as DeviceBackendBridge
-        } catch (_: Exception) {
-            null
-        }
-    }
+    fun get(context: Context): DeviceBackendBridge =
+        org.kryptopass.android.pairing.PairingDeviceBackendBridge(context.applicationContext)
 }
