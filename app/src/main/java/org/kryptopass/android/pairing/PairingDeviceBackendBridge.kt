@@ -173,7 +173,7 @@ class PairingDeviceBackendBridge(context: Context) : DeviceBackendBridge {
     override fun resumeConnections() = owner.resumeConnections()
 
     override fun setHostingForeground(foreground: Boolean) = owner.setHostingForeground(foreground)
-    override fun inviteDevice(onInvitation: (String?) -> Unit) = owner.inviteDevice(onInvitation)
+    override fun inviteDevice(onState: (org.kryptopass.android.ui.HostInvitationState) -> Unit) = owner.inviteDevice(onState)
     override fun hostsInBackground(): Boolean = HostingService.isEnabled(appContext)
     override fun setHostsInBackground(enabled: Boolean) = HostingService.setEnabled(appContext, enabled)
 

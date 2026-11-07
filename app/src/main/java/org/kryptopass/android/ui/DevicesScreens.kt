@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,8 +109,10 @@ fun DevicesScreen(
     var deviceToRename by remember { mutableStateOf<PreviewDevice?>(null) }
     var newAliasInput by remember { mutableStateOf("") }
 
-    var hostInvitationOpen by remember { mutableStateOf(false) }
-    var hostInvitation by remember { mutableStateOf<String?>(null) }
+    // One invitation at a time: its handle cancels only it, and its state drives the sheet.
+    var hostInvitation by remember { mutableStateOf<HostInvitation?>(null) }
+    var hostInvitationState by remember { mutableStateOf<HostInvitationState?>(null) }
+    DisposableEffect(Unit) { onDispose { hostInvitation?.cancel() } }
     var showPairingOptions by remember { mutableStateOf(false) }
     var showScanSheet by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
@@ -411,15 +414,32 @@ fun DevicesScreen(
         }
     }
 
-    if (hostInvitationOpen) {
-        // A pairing that reached the SAS continues in its dialog; the invitation is spent by then.
-        LaunchedEffect(pendingSasChoices) {
-            if (pendingSasChoices != null) hostInvitationOpen = false
+    fun startHostInvitation() {
+        hostInvitation?.cancel()
+        hostInvitationState = HostInvitationState.Preparing
+        var handle: HostInvitation? = null
+        handle = backend?.inviteDevice { state ->
+            // States of an invitation the user already closed or replaced are ignored.
+            if (hostInvitation !== handle) return@inviteDevice
+            hostInvitationState = state
+            if (state.terminal) hostInvitation = null
+            when (state) {
+                HostInvitationState.Paired -> { hostInvitationState = null; showNotice("Dispositivo vinculado.") }
+                HostInvitationState.Cancelled -> hostInvitationState = null
+                else -> Unit
+            }
         }
-        HostInvitationSheet(hostInvitation) {
-            hostInvitationOpen = false
-            backend?.cancel()
-        }
+        hostInvitation = handle
+        if (handle == null) hostInvitationState = null
+    }
+    fun closeHostInvitation() {
+        hostInvitation?.cancel()
+        hostInvitation = null
+        hostInvitationState = null
+    }
+    // While emojis are compared, the SAS dialog owns the screen; the sheet returns for the result.
+    hostInvitationState?.takeIf { it != HostInvitationState.Verifying }?.let { state ->
+        HostInvitationSheet(state, onRetry = ::startHostInvitation, onDismiss = ::closeHostInvitation)
     }
 
     if (showPairingOptions) {
@@ -435,17 +455,7 @@ fun DevicesScreen(
             }
             ActionRow("Mostrar mi código", Icons.Outlined.QrCode2, "Otro dispositivo lo escanea para vincularse con este") {
                 showPairingOptions = false
-                withNetwork {
-                    hostInvitationOpen = true
-                    hostInvitation = null
-                    backend?.inviteDevice { code ->
-                        if (code == null) {
-                            if (hostInvitationOpen) showNotice("No se pudo crear la invitación.")
-                            hostInvitationOpen = false
-                        }
-                        hostInvitation = code
-                    }
-                }
+                withNetwork { startHostInvitation() }
             }
             ActionRow("Buscar en la red local", Icons.Outlined.WifiFind, "Encuentra equipos en tu Wi-Fi") {
                 showPairingOptions = false
@@ -936,28 +946,80 @@ private fun ManualDevicePairingSheet(
 
 /** What another device scans to pair with this one. The window is FLAG_SECURE, so no screenshots. */
 @Composable
-private fun HostInvitationSheet(code: String?, onDismiss: () -> Unit) {
+private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val colors = LocalKryptoColors.current
+    val code = (state as? HostInvitationState.Ready)?.code
     val qr = remember(code) {
-        code?.let { text ->
-            runCatching {
-                InvitationQrActivity.encode(text, 720).asImageBitmap()
-            }.getOrNull()
-        }
+        code?.let { text -> runCatching { InvitationQrActivity.encode(text, 720).asImageBitmap() }.getOrNull() }
     }
     PairingSheetFrame("Mi código de vinculación", onDismiss) {
-        Text(
-            "Escanéalo desde el otro dispositivo. Vale para una vinculación durante 5 minutos, y después los dos comparan los mismos emojis.",
-            color = colors.textSecondary,
-        )
-        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-            if (qr != null) {
-                androidx.compose.foundation.Image(qr, "Código QR de vinculación", Modifier.size(280.dp))
-            } else {
-                CircularProgressIndicator()
+        when (state) {
+            HostInvitationState.Preparing -> {
+                Text("Preparando el código…", color = colors.textSecondary)
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                DeviceActionButton("Cancelar", Icons.Outlined.Close, onClick = onDismiss)
             }
+            is HostInvitationState.Ready -> {
+                var remaining by remember(state.expiresAtMillis) { mutableLongStateOf(0L) }
+                LaunchedEffect(state.expiresAtMillis) {
+                    while (true) {
+                        remaining = ((state.expiresAtMillis - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                        if (remaining == 0L) break
+                        delay(1000)
+                    }
+                }
+                Text(
+                    "Escanéalo desde el otro dispositivo. Después los dos comparan los mismos emojis.",
+                    color = colors.textSecondary,
+                )
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    if (qr != null) {
+                        androidx.compose.foundation.Image(qr, "Código QR de vinculación", Modifier.size(280.dp))
+                    } else {
+                        Text("No se pudo dibujar el código.", color = colors.textSecondary)
+                    }
+                }
+                Text(
+                    "Caduca en %d:%02d".format(remaining / 60, remaining % 60),
+                    color = colors.textSecondary,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+                DeviceActionButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss)
+            }
+            HostInvitationState.Connecting, HostInvitationState.Verifying -> {
+                Text("Conectando con el otro dispositivo…", color = colors.textSecondary)
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                DeviceActionButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss)
+            }
+            HostInvitationState.Expired -> HostInvitationEnded("El código caducó sin que nadie lo usara.", onRetry, onDismiss)
+            is HostInvitationState.Failed -> HostInvitationEnded(hostInvitationFailureText(state.reason), onRetry, onDismiss)
+            // Paired and Cancelled close the sheet before it renders.
+            HostInvitationState.Paired, HostInvitationState.Cancelled -> Unit
         }
     }
+}
+
+@Composable
+private fun HostInvitationEnded(message: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    val colors = LocalKryptoColors.current
+    Text(message, color = colors.textSecondary)
+    DeviceActionButton("Generar otro código", Icons.Outlined.Refresh, onClick = onRetry)
+    DeviceActionButton("Cerrar", Icons.Outlined.Close, onClick = onDismiss)
+}
+
+private fun hostInvitationFailureText(reason: HostInvitationFailure): String = when (reason) {
+    HostInvitationFailure.BUSY -> "Hay otra vinculación en curso. Termínala o cancélala e inténtalo de nuevo."
+    HostInvitationFailure.NO_NETWORK -> "No hay red local ni conexión a Internet para publicar el código."
+    HostInvitationFailure.PROFILE -> "No se pudo cargar la identidad de este teléfono."
+    HostInvitationFailure.TRUST -> "No se pudo abrir la lista de dispositivos de confianza."
+    HostInvitationFailure.CONNECTION -> "Se perdió la conexión con el otro dispositivo."
+    HostInvitationFailure.REJECTED -> "La vinculación se rechazó: los emojis no coincidieron o se canceló en el otro dispositivo."
+    HostInvitationFailure.UNAVAILABLE -> "La vinculación no está disponible en esta versión."
 }
 
 @Composable

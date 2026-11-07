@@ -45,11 +45,41 @@ class TrustRepository(
         }
     }
 
+    /**
+     * Validates the trust store of an existing identity. If the database file is missing, it is
+     * recreated empty: an empty store trusts no device, so this never grants access, and every
+     * peer must pair again with the SAS. Orphan sidecars of a missing database are discarded.
+     */
+    fun validateOrRecreateMissing() = synchronized(LOCK) {
+        val file = databaseFile()
+        if (!file.exists()) {
+            val orphans = listOf("-wal", "-shm", "-journal").map { File(file.path + it) }.filter { it.exists() }
+            android.util.Log.w(
+                "KryptoPassPairing",
+                "Trust store missing for existing identity; recreating empty orphanSidecars=${orphans.size}",
+            )
+            if (orphans.any { !it.delete() }) {
+                android.util.Log.w("KryptoPassPairing", "Trust store recreate failed step=delete-sidecars")
+                throw TrustStoreException()
+            }
+            prepare()
+            android.util.Log.i("KryptoPassPairing", "Trust store recreated empty")
+            return@synchronized
+        }
+        validateExistingProfile()
+    }
+
     /** Opens and validates an existing profile database without creating or repairing it. */
     fun validateExistingProfile() = synchronized(LOCK) {
         try {
             openExistingValidated(databaseFile()).close()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            val file = databaseFile()
+            android.util.Log.w(
+                "KryptoPassPairing",
+                "Trust validation failed step=$storageStep exists=${file.exists()} sidecar=${sidecarExists(file)} " +
+                    "(${error.javaClass.simpleName})",
+            )
             throw TrustStoreException()
         }
     }
@@ -399,6 +429,7 @@ class TrustRepository(
         }
 
     private fun validateFilesystemRecord(file: File) {
+        storageStep = "validate-filesystem"
         validateDirectory()
         val stat = checkedRegularFile(file) ?: throw TrustStoreException()
         if (stat.st_size !in MIN_DATABASE_BYTES.toLong()..MAX_DATABASE_BYTES.toLong()) {

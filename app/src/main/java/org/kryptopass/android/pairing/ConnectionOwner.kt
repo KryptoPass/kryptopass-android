@@ -73,7 +73,7 @@ class ConnectionOwner private constructor(context: Context) : AutoCloseable {
     fun resumeConnections() = controller.resumeConnections()
     fun setHostingForeground(foreground: Boolean) = controller.setHostingForeground(foreground)
     fun setHostingKeepAlive(keepAlive: Boolean) = controller.setHostingKeepAlive(keepAlive)
-    fun inviteDevice(onInvitation: (String?) -> Unit) = controller.inviteDevice(onInvitation)
+    fun inviteDevice(onState: (org.kryptopass.android.ui.HostInvitationState) -> Unit) = controller.inviteDevice(onState)
     fun devicesSnapshot(): DeviceSnapshot? = controller.devicesSnapshot()
     fun networkPrivacyState(): DeviceNetworkPrivacyState = controller.networkPrivacyState()
     fun observeNetworkPrivacy(observer: (DeviceNetworkPrivacyState) -> Unit): AutoCloseable =

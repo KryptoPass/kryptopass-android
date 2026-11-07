@@ -36,6 +36,9 @@ import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.storage.OpenPgpKeyStoreProfile
 import org.kryptopass.android.vault.storage.OpenPgpKeyRing
 import org.kryptopass.android.ui.DeviceInvitationPreview
+import org.kryptopass.android.ui.HostInvitation
+import org.kryptopass.android.ui.HostInvitationFailure
+import org.kryptopass.android.ui.HostInvitationState
 import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import org.kryptopass.android.ui.DeviceNetworkPrivacyState
 import org.kryptopass.android.ui.DeviceNetworkBlockReason
@@ -1670,23 +1673,7 @@ class PairingController(
         postOperationStatus(op, PairingUiStatus.LOADING_PROFILE)
         worker.execute {
             try {
-                val status = when (val result = identityStore.profileState(profileId)) {
-                    is SecurityResult.Failure -> PairingUiStatus.PROFILE_ERROR
-                    is SecurityResult.Success -> when (result.value) {
-                        ProfileState.ABSENT -> { profileAbsent = true; PairingUiStatus.NO_PROFILE }
-                        ProfileState.EXISTS -> when (val loaded = identityStore.loadExisting(profileId)) {
-                            is SecurityResult.Success -> {
-                                try {
-                                    prepareTrust(loaded.value)
-                                } finally {
-                                    loaded.value.close()
-                                }
-                            }
-                            is SecurityResult.Failure -> PairingUiStatus.PROFILE_ERROR
-                        }
-                    }
-                }
-                profileReady = status == PairingUiStatus.PROFILE_READY
+                val status = settledProfileStatus()
                 if (!profileReady) synchronized(operationLock) { resumeRequested = false }
                 finishOperation(op, status)
             } catch (_: Exception) {
@@ -1697,6 +1684,33 @@ class PairingController(
                 clearOperation(op)
             }
         }
+    }
+
+    /** Reads the profile's real state from disk and updates [profileReady]; never creates anything. */
+    private fun settledProfileStatus(): PairingUiStatus {
+        val status = try {
+            when (val result = identityStore.profileState(profileId)) {
+                is SecurityResult.Failure -> PairingUiStatus.PROFILE_ERROR
+                is SecurityResult.Success -> when (result.value) {
+                    ProfileState.ABSENT -> { profileAbsent = true; PairingUiStatus.NO_PROFILE }
+                    ProfileState.EXISTS -> when (val loaded = identityStore.loadExisting(profileId)) {
+                        is SecurityResult.Success -> {
+                            try {
+                                prepareTrust(loaded.value)
+                            } finally {
+                                loaded.value.close()
+                            }
+                        }
+                        is SecurityResult.Failure -> PairingUiStatus.PROFILE_ERROR
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            android.util.Log.w("KryptoPassPairing", "Profile status read failed reason=${error.javaClass.simpleName}")
+            PairingUiStatus.PROFILE_ERROR
+        }
+        profileReady = status == PairingUiStatus.PROFILE_READY
+        return status
     }
 
     /** Legacy explicit setup; first pairing can also prepare a genuinely absent identity. */
@@ -1857,7 +1871,7 @@ class PairingController(
                 if (profileState == ProfileState.ABSENT) {
                     trust.prepare()
                 } else {
-                    trust.validateExistingProfile()
+                    trust.validateOrRecreateMissing()
                 }
                 refreshDeviceDirectory(trust)
                 profileReady = true
@@ -2200,18 +2214,26 @@ class PairingController(
     }
 
     /**
-     * Issues an invitation and waits for the device that answers it. [onInvitation] receives the
-     * text to show as a QR code, or null if it could not be issued. Trust still takes the SAS.
+     * Issues one invitation and waits for the device that answers it. Every state, including a
+     * single terminal one, reaches [onState] on the main thread. The handle cancels this
+     * invitation only, never another session. When the invitation ends without pairing, the
+     * global status returns to the profile's real state: an invitation failure is reported to
+     * its caller, not left behind as a broken device list. Trust still takes the SAS.
      */
-    fun inviteDevice(onInvitation: (String?) -> Unit) {
+    fun inviteDevice(onState: (HostInvitationState) -> Unit): HostInvitation {
+        val reporter = InvitationReporter(onState)
         val op = beginBusyOperation()
         if (op == null) {
-            mainHandler.post { onInvitation(null) }
-            return
+            android.util.Log.w("KryptoPassPairing", "Invitation refused reason=busy")
+            reporter.emit(HostInvitationState.Failed(HostInvitationFailure.BUSY))
+            return HostInvitation { }
         }
+        reporter.emit(HostInvitationState.Preparing)
         cancelActiveDurableAttempt(disableIntent = false)
         postOperationStatus(op, PairingUiStatus.CONNECTING)
         worker.execute {
+            var outcome: HostInvitationState = HostInvitationState.Failed(HostInvitationFailure.CONNECTION)
+            var stage = "drain"
             var identity: DeviceIdentity? = null
             var transport: WebRtcTransport? = null
             var established: EstablishedSession? = null
@@ -2224,8 +2246,10 @@ class PairingController(
             try {
                 awaitDurableRecoveryDrain(op)
                 requireActive(op)
+                stage = "identity"
                 identity = loadOrCreateIdentity()
                 val trust = trustRepository(checkNotNull(identity))
+                stage = "listen"
                 val guest = CompletableFuture<Pair<HostNegotiation, String?>>()
                 val offerGuest = { candidate: HostNegotiation, origin: String? ->
                     if (!guest.complete(candidate to origin)) runCatching { candidate.close() }
@@ -2241,11 +2265,18 @@ class PairingController(
                             candidate.awaitRelayGuest(INVITATION_LIFETIME_MILLIS) { true }
                             candidate.announceSession(sessionId)
                             offerGuest(candidate, DEFAULT_RELAY_ORIGIN)
+                        }.onFailure {
+                            android.util.Log.i("KryptoPassPairing", "Invitation relay wait ended reason=${it.javaClass.simpleName}")
                         }
                     }, "kp-invite-relay").apply { isDaemon = true }.start()
                     DEFAULT_RELAY_ORIGIN
                 }
-                if (lan == null && relay == null) throw PairingTransportException(PairingTransportError.IO)
+                android.util.Log.i("KryptoPassPairing", "Invitation routes lan=${lan != null} relay=${relay != null}")
+                if (lan == null && relay == null) {
+                    outcome = HostInvitationState.Failed(HostInvitationFailure.NO_NETWORK)
+                    throw PairingTransportException(PairingTransportError.IO)
+                }
+                stage = "encode"
                 val qr = hosted.invitation.toQrBytes()
                 val code = try {
                     PairingBootstrapText.encode(
@@ -2254,7 +2285,9 @@ class PairingController(
                 } finally {
                     qr.fill(0)
                 }
-                mainHandler.post { onInvitation(code) }
+                requireActive(op)
+                reporter.emit(HostInvitationState.Ready(code, System.currentTimeMillis() + INVITATION_LIFETIME_MILLIS))
+                stage = "await-guest"
                 val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(INVITATION_LIFETIME_MILLIS)
                 var arrived: Pair<HostNegotiation, String?>? = null
                 while (arrived == null) {
@@ -2264,9 +2297,16 @@ class PairingController(
                 }
                 negotiation = arrived.first
                 waiting.remove(negotiation)
+                // The code is spent: stop the other route's listener right away.
+                waiting.forEach { runCatching { it.close() } }
+                waiting.clear()
+                android.util.Log.i("KryptoPassPairing", "Invitation answered route=${if (arrived.second == null) "lan" else "relay"}")
+                reporter.emit(HostInvitationState.Connecting)
+                stage = "transport"
                 transport = openHostTransport(op, arrived.first, arrived.second, checkNotNull(identity))
                 transport.connect(SESSION_TIMEOUT_MS)
                 requireActive(op)
+                stage = "pairing"
                 val session = PairingClient(checkNotNull(identity)).hostPairing(
                     hosted = hosted,
                     sessionId = sessionId,
@@ -2275,9 +2315,13 @@ class PairingController(
                     approval = sasApproval(op),
                     cancellation = op.cancellation,
                     timeoutMillis = SESSION_TIMEOUT_MS,
-                    listener = hostStateListener(op),
+                    listener = PairingListener { state ->
+                        onState(op, state)
+                        if (state == PairingState.AWAITING_LOCAL_APPROVAL) reporter.emit(HostInvitationState.Verifying)
+                    },
                 )
                 established = session
+                stage = "install"
                 ensurePersistedTrustMatches(trust, session.peer)
                 if (installSession(op, session, trust, recoveryHost = null)) {
                     established = null
@@ -2290,14 +2334,22 @@ class PairingController(
                             peer.fill(0)
                         }
                     }
-                    finishOperation(op, PairingUiStatus.TRUSTED)
+                    outcome = HostInvitationState.Paired
                 } else {
-                    finishOperation(op, PairingUiStatus.CANCELLED)
+                    outcome = HostInvitationState.Cancelled
                 }
             } catch (failure: Exception) {
-                android.util.Log.w("KryptoPassPairing", "Invitation failed reason=${failure.javaClass.simpleName}")
-                finishOperation(op, hostFailureStatus(failure))
-                mainHandler.post { onInvitation(null) }
+                val previous = outcome
+                outcome = when {
+                    op.cancellation.isCancelled || op.finished.get() || closed.get() -> HostInvitationState.Cancelled
+                    previous is HostInvitationState.Failed && previous.reason == HostInvitationFailure.NO_NETWORK -> previous
+                    else -> invitationOutcome(failure)
+                }
+                android.util.Log.w(
+                    "KryptoPassPairing",
+                    "Invitation failed stage=$stage reason=${failure.javaClass.simpleName} " +
+                        "code=${(failure as? PairingException)?.code} outcome=$outcome",
+                )
             } finally {
                 op.pendingApproval?.complete(LocalDecision.CANCEL)
                 op.uiApproval?.complete(LocalDecision.CANCEL)
@@ -2310,7 +2362,57 @@ class PairingController(
                 op.transport = null
                 waiting.forEach { runCatching { it.close() } }
                 negotiation?.let { runCatching { it.close() } }
+                val settled = if (outcome == HostInvitationState.Paired) PairingUiStatus.TRUSTED else settledProfileStatus()
+                synchronized(operationLock) {
+                    op.finished.set(true)
+                    op.terminalStatus = settled
+                }
                 clearOperation(op)
+                android.util.Log.i("KryptoPassPairing", "Invitation finished stage=$stage outcome=$outcome status=${settled.name}")
+                reporter.emit(outcome)
+            }
+        }
+        return HostInvitation { cancelInvitation(op) }
+    }
+
+    /** Cancels [op] only if it is still the running invitation; a late cancel is a no-op. */
+    private fun cancelInvitation(op: Operation) {
+        val owned = synchronized(operationLock) {
+            if (operation !== op || op.finished.get()) return@synchronized false
+            op.finished.set(true)
+            op.terminalStatus = PairingUiStatus.CANCELLED
+            postStatus(PairingUiStatus.CLOSING)
+            true
+        }
+        android.util.Log.i("KryptoPassPairing", "Invitation cancel requested active=$owned")
+        if (!owned) return
+        op.cancellation.cancel()
+        op.pendingApproval?.complete(LocalDecision.CANCEL)
+        op.uiApproval?.complete(LocalDecision.CANCEL)
+        op.transport?.cancel()
+    }
+
+    private fun invitationOutcome(failure: Exception): HostInvitationState = when (hostFailureStatus(failure)) {
+        PairingUiStatus.CANCELLED -> HostInvitationState.Cancelled
+        PairingUiStatus.EXPIRED -> HostInvitationState.Expired
+        PairingUiStatus.REJECTED -> HostInvitationState.Failed(HostInvitationFailure.REJECTED)
+        PairingUiStatus.TRUST_ERROR -> HostInvitationState.Failed(HostInvitationFailure.TRUST)
+        PairingUiStatus.PROFILE_ERROR -> HostInvitationState.Failed(HostInvitationFailure.PROFILE)
+        else -> HostInvitationState.Failed(HostInvitationFailure.CONNECTION)
+    }
+
+    /** Delivers invitation states on the main thread; nothing passes the first terminal state. */
+    private inner class InvitationReporter(private val sink: (HostInvitationState) -> Unit) {
+        private val finished = AtomicBoolean(false)
+        private var delivered = false // main thread only
+
+        fun emit(state: HostInvitationState) {
+            if (finished.get() || (state.terminal && !finished.compareAndSet(false, true))) return
+            android.util.Log.i("KryptoPassPairing", "Invitation state=$state")
+            mainHandler.post {
+                if (delivered) return@post
+                if (state.terminal) delivered = true
+                sink(state)
             }
         }
     }
@@ -2375,6 +2477,16 @@ class PairingController(
                         created.close()
                         throw TrustStoreException()
                     }
+                    // Same as the guest path: a new identity always gets its trust store, or the
+                    // half-created profile fails validation on every later load (TRUST_ERROR).
+                    try {
+                        trustRepository(created).prepare()
+                    } catch (error: Exception) {
+                        android.util.Log.w("KryptoPassPairing", "Host profile trust prepare failed reason=${error.javaClass.simpleName}")
+                        created.close()
+                        throw TrustStoreException()
+                    }
+                    android.util.Log.i("KryptoPassPairing", "Host profile created with trust store")
                     profileAbsent = false
                     created
                 }
@@ -2651,7 +2763,7 @@ class PairingController(
         createTrustIfAbsent: Boolean = false,
     ): PairingUiStatus = try {
         val trust = trustRepository(identity)
-        if (createTrustIfAbsent) trust.prepare() else trust.validateExistingProfile()
+        if (createTrustIfAbsent) trust.prepare() else trust.validateOrRecreateMissing()
         refreshDeviceDirectory(trust)
         PairingUiStatus.PROFILE_READY
     } catch (_: TrustStoreException) {

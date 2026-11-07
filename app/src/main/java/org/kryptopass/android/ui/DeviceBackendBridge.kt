@@ -20,6 +20,49 @@ enum class DeviceSasDecision {
     CANCEL,
 }
 
+/** Why a "show my code" invitation ended without pairing. */
+enum class HostInvitationFailure {
+    /** Another pairing operation owns the controller. */
+    BUSY,
+    /** Neither the local network nor the relay could be reached. */
+    NO_NETWORK,
+    PROFILE,
+    TRUST,
+    CONNECTION,
+    REJECTED,
+    UNAVAILABLE,
+}
+
+/**
+ * Lifecycle of one "show my code" invitation. Delivered on the main thread, in order, and
+ * always ending in exactly one terminal state; nothing is delivered after it.
+ */
+sealed interface HostInvitationState {
+    val terminal: Boolean get() = false
+
+    data object Preparing : HostInvitationState
+    /** [code] is the QR text; it is a secret and must never be logged. */
+    data class Ready(val code: String, val expiresAtMillis: Long) : HostInvitationState {
+        override fun toString() = "Ready(expiresAtMillis=$expiresAtMillis)"
+    }
+    /** A device answered the invitation; the code is spent. */
+    data object Connecting : HostInvitationState
+    /** Both sides compare emojis; the SAS dialog owns the screen. */
+    data object Verifying : HostInvitationState
+    data object Paired : HostInvitationState { override val terminal get() = true }
+    data object Expired : HostInvitationState { override val terminal get() = true }
+    data object Cancelled : HostInvitationState { override val terminal get() = true }
+    data class Failed(val reason: HostInvitationFailure) : HostInvitationState {
+        override val terminal get() = true
+    }
+}
+
+/** Handle for one invitation. Cancelling is idempotent and never touches other sessions. */
+fun interface HostInvitation : AutoCloseable {
+    fun cancel()
+    override fun close() = cancel()
+}
+
 enum class SyntheticKeyTransferPhase {
     OFFERED,
     RECEIVING,
@@ -154,8 +197,11 @@ interface DeviceBackendBridge {
     fun resumeConnections()
     /** This device hosts known peers while the app is on screen. */
     fun setHostingForeground(foreground: Boolean) = Unit
-    /** Issues an invitation for another device; null means it could not be issued. */
-    fun inviteDevice(onInvitation: (String?) -> Unit) = onInvitation(null)
+    /** Issues an invitation for another device and reports its lifecycle through [onState]. */
+    fun inviteDevice(onState: (HostInvitationState) -> Unit): HostInvitation {
+        onState(HostInvitationState.Failed(HostInvitationFailure.UNAVAILABLE))
+        return HostInvitation { }
+    }
     /** The user's choice to keep accepting known peers with the app closed. */
     fun hostsInBackground(): Boolean = false
     fun setHostsInBackground(enabled: Boolean) = Unit
