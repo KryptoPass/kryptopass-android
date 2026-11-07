@@ -112,7 +112,7 @@ nativa autorizada.
 ```text
 app/            → aplicación Android, UI Compose y laboratorio debug
 core-protocol/  → contrato Protobuf compartido con Desktop
-pairing-lab/    → Noise/SAS y transporte de laboratorio
+peers/    → Noise/SAS y transporte de laboratorio
 device-core/    → directorio y sesión de dispositivos
 openpgp-core/   → API OpenPGP local
 keyring-core/   → operaciones tipadas sobre el llavero

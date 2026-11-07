@@ -76,3 +76,29 @@ Los comandos y resultados finales se registran en
 `android-security-progress.md`. El APK debug se genera en
 `app/build/outputs/apk/debug/app-debug.apk`. No se instaló en teléfonos ni se
 abrieron datos privados durante esta revisión.
+
+## Segunda pasada — búsqueda y navegación de la bóveda real
+
+Se compacta la cabecera para dar más espacio a las entradas. El buscador queda
+fuera de la lista desplazable. Todos, Favoritos y Papelera siguen visibles;
+los tipos y las carpetas pasan a una hoja de filtros con búsqueda de rutas,
+conteos y selección «Sin carpeta». La selección es un borrador: cerrar la hoja
+la descarta y «Aplicar filtros» actualiza la lista. Las etiquetas de filtros
+activos permiten quitar cada restricción por separado. El filtro de carpeta
+sigue siendo exacto y el orden A–Z respeta el idioma del sistema.
+
+La acción Buscar del teclado lo cierra. Mientras el teclado está abierto se
+ocultan las opciones secundarias, la navegación inferior y el botón flotante,
+para mantener espacio para los resultados. Al abrir un detalle se retira el
+foco del buscador; la posición de la lista se conserva al volver. Una búsqueda,
+filtro u orden elegidos explícitamente sí llevan al principio de la lista.
+
+Las tarjetas usan texto secundario más legible y dejan dos líneas para usuario
+y ruta. El estado vacío ofrece «Nuevo elemento» y distingue carga, error,
+ausencia de resultados, favoritos y papelera. El botón flotante muestra su
+nombre al principio y se contrae al desplazarse. Se mantienen los colores de
+Material 3, el almacenamiento y las autorizaciones existentes.
+
+Compilación, lint y límites de esta segunda pasada se registran en
+`android-security-progress.md`. La revisión visual y de TalkBack en un
+dispositivo sigue pendiente; las capturas antiguas no demuestran estos cambios.

@@ -1905,3 +1905,36 @@ No se escribieron ni ejecutaron tests ni instrumentación. Faltan la revisión
 visual en hardware, TalkBack, escalado de fuentes, IME y los flujos manuales
 con datos existentes. La compilación no valida la biometría, Keystore ni la
 seguridad de producción.
+
+
+## 2026-10-25 — Bóveda Android: búsqueda fija y filtros agrupados
+
+La cabecera de la bóveda real conserva la búsqueda al desplazarse y reúne tipo
+y carpeta en `VaultFiltersSheet`. La hoja permite buscar rutas, ver conteos,
+elegir «Sin carpeta», descartar el borrador o aplicar ambos filtros. Las
+etiquetas activas se pueden quitar por separado. Se mantiene el filtro exacto
+de carpeta y la posición al volver del detalle; una búsqueda, filtro u orden
+elegidos explícitamente llevan al principio de la lista. A–Z usa el idioma
+observable de la configuración, sin leer el locale global durante composición.
+
+El buscador compartido usa acción Buscar para cerrar el teclado y mejora el
+contraste de su borde. Con el IME abierto se retiran controles secundarios,
+navegación inferior y botón flotante para dejar espacio a resultados. Las
+tarjetas tienen subtítulos más legibles y rutas de hasta dos líneas. Carga,
+error, búsqueda vacía y bóveda vacía tienen estados distintos; esta última
+ofrece crear un elemento mediante el selector real existente. El botón
+flotante muestra «Nuevo elemento» al inicio y se contrae al desplazarse.
+
+Verificación final de esta pasada:
+
+- `just build`: **BUILD SUCCESSFUL**, APK debug actualizado.
+- `just check`: **BUILD SUCCESSFUL**; lint sin errores. Los avisos y sugerencias
+  permanecen en `app/build/reports/lint-results-debug.html`, sin suprimir reglas.
+- `git diff --check`: aprobado.
+- APK: `141738659` bytes; SHA-256
+  `1b65a37ce34b57b4dbaca305de7b368e44624eea62996dcf84f5ef0a4ad51782`.
+
+No se escribieron ni ejecutaron tests o instrumentación ni se instaló en
+teléfonos. La comprobación visual en dispositivo, teclado, TalkBack, rotación
+y fuente ampliada sigue pendiente. Las capturas anteriores son referencia,
+no evidencia visual de esta entrega. No se modificó el backend ni el protocolo.

@@ -33,7 +33,7 @@ logs. Cerrar la pantalla Android cancela el proceso y limpia los buffers propios
 ## Límites
 
 - La lógica Android sigue 100% Kotlin, sin Rust. El SDK nativo WebRTC fue
-  autorizado como dependencia por el usuario. `pairing-lab` usa Torann 0.3.1 **solo en debug**;
+  autorizado como dependencia por el usuario. `peers` usa Torann 0.3.1 **solo en debug**;
   esta pantalla requiere Android 13 / API 33+. La app conserva minSdk 23.
 - El perfil `emulator-pairing-test-v1` cifra su identidad KPID con AES-256-GCM
   y Android Keystore sin biometría, únicamente en debug y con aviso visible.

@@ -141,3 +141,20 @@ Petición del usuario (2026-10-24), pendiente: la transferencia de la identidad
 OpenPGP debe ser bidireccional (también teléfono → Desktop). Se implementará
 después de validar Sync de la bóveda real. Lo que falta está en
 docs/key-provisioning-flow.md, sección «Pendiente: transferencia bidireccional».
+
+Petición del usuario (2026-11-05), sustituye lo anterior donde choque: Android es
+un igual de Desktop, nunca su cliente. Identidad y bóveda propias, sin depender de
+ningún otro dispositivo; mismas capas que Desktop con prácticas de Android
+(`sync-core`, `vault-core`, `vault-store`, capa de aplicación, `peers`, UI). Debe
+poder invitar y aceptar conexiones: siempre con la app abierta y, si el usuario lo
+activa, con un servicio en primer plano con notificación. Pendiente: sacar el
+backend de `src/debug` y el rol de anfitrión. Ver docs/sync-contract.md.
+
+Petición del usuario (2026-11-05), sustituye lo anterior donde choque: la
+transferencia de claves privadas es una característica de la aplicación, no una
+función de debug; no se limita por tipo de build y debe ser segura por sí misma
+(confirmación local, aceptación, contraseña y biometría, almacén create-only).
+El módulo `pairing-lab` pasa a llamarse `peers`, como `kp-peers` en Desktop: la
+palabra «lab» no va, tampoco en disco (`peers-v1`). Estamos en desarrollo: un
+cambio de formato o de ruta se resuelve volviendo a vincular, sin migraciones. Ante una instrucción vieja de este
+archivo que parezca chocar con el producto, preguntar al usuario.

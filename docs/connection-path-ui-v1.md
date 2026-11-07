@@ -71,7 +71,7 @@ no contiene endpoints, SDP ni credenciales.
 
 ## API Kotlin y Compose
 
-El módulo JVM `pairing-lab` define `LabConnectionInfo(route, family)`,
+El módulo JVM `peers` define `LabConnectionInfo(route, family)`,
 `LabConnectionRoute { LOCAL, DIRECT, TURN }` y
 `LabConnectionFamily { UNKNOWN, IPV4, IPV6, MIXED }`.
 `PairingLabTransport.connectionInfo()` es opcional y devuelve null por defecto;
