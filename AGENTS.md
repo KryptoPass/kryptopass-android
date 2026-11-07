@@ -43,16 +43,17 @@ de peticiones, en `docs/historial-peticiones.md`.
 - No hay datos en producción. Un cambio de formato o de ruta se resuelve
   volviendo a vincular, sin migraciones; avísalo en el commit como
   `BREAKING CHANGE`.
-- Instalar actualiza en sitio: no desinstalar ni limpiar datos salvo petición
-  del usuario.
+- Se puede desinstalar, reinstalar o limpiar los datos de la app (Android y
+  Desktop) siempre que haga falta para probar.
 
 ## Identidad, confianza y claves
 
 - Ninguna identidad se vuelve confiable por parsing, descubrimiento, una bandera
   de UI o una confirmación remota sin aprobación humana local (Noise + SAS).
 - La identidad inicial se prepara al confirmar el emparejamiento de una
-  invitación válida si no existe identidad ni trust residual. Nunca se regenera
-  material privado existente o corrupto ni se repara trust faltante.
+  invitación válida si no existe identidad. Nunca se regenera material privado
+  existente o corrupto. Si falta el trust de una identidad existente, se recrea
+  vacío (no autoriza a nadie) y se registra en el log.
 - Borrar una vinculación no borra la bóveda ni las claves OpenPGP.
 - La transferencia de claves privadas es una función de la app, no de debug.
   Exige confirmación local en el emisor, aceptación en el teléfono, contraseña y
