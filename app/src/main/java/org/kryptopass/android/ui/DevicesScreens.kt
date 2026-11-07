@@ -8,8 +8,6 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -159,8 +157,8 @@ fun DevicesScreen(
         if (!requireLanAccess || networkPermission == null || ContextCompat.checkSelfPermission(context, networkPermission) == PackageManager.PERMISSION_GRANTED) action()
         else { pendingNetworkAction = action; permissionLauncher.launch(networkPermission) }
     }
-    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val contents = result.contents?.trim()
+    val qrLauncher = rememberLauncherForActivityResult(InvitationQrActivity.Scan()) { result ->
+        val contents = result?.trim()
         if (contents != null) {
             val preview = if (contents.length in 1..4096) backend?.inspectInvitation(contents) else null
             if (preview != null) {
@@ -195,10 +193,7 @@ fun DevicesScreen(
     }
     fun scanQr() {
         if (Build.VERSION.SDK_INT < 24) { showNotice("Utiliza el código manual en esta versión de Android."); return }
-        qrLauncher.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            .setPrompt("Escanea el QR de Dispositivos en Desktop")
-            .setBeepEnabled(false).setBarcodeImageEnabled(false)
-            .setOrientationLocked(true).setCaptureActivity(InvitationQrActivity::class.java))
+        qrLauncher.launch("Escanea el QR de Dispositivos en Desktop")
     }
 
     // Conectar ciclo de vida con el backend
@@ -946,9 +941,7 @@ private fun HostInvitationSheet(code: String?, onDismiss: () -> Unit) {
     val qr = remember(code) {
         code?.let { text ->
             runCatching {
-                com.journeyapps.barcodescanner.BarcodeEncoder()
-                    .encodeBitmap(text, com.google.zxing.BarcodeFormat.QR_CODE, 720, 720)
-                    .asImageBitmap()
+                InvitationQrActivity.encode(text, 720).asImageBitmap()
             }.getOrNull()
         }
     }
