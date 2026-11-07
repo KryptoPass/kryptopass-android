@@ -9,7 +9,7 @@ import org.kryptopass.protocol.v1.Envelope
 import org.kryptopass.protocol.v1.MessageType
 import org.kryptopass.protocol.v1.PairingHello
 import org.kryptopass.protocol.v1.PairingInvite
-import org.kryptopass.protocol.v1.RevisionHead
+import org.kryptopass.protocol.v1.SyncHead
 import org.kryptopass.protocol.v1.SyncChunk
 import org.kryptopass.protocol.v1.SyncManifest
 
@@ -139,10 +139,11 @@ class ProtocolContractTest {
     fun repeatedFieldAndUnsignedCounterLimitsAreEnforcedOnTypedMessages() {
         val codec = SessionCodec(SESSION_ID)
         val heads = (0..ProtocolLimits.MAX_MANIFEST_HEADS).map { index ->
-            RevisionHead(
+            SyncHead(
+                record_kind = 1,
                 record_id = ByteString.of(*idBytes(index + 1)),
-                revision_id = ByteString.of(*idBytes(index + 1000)),
-                revision_hash = ByteString.of(*ByteArray(32) { (it + index).toByte() }),
+                version_id = ByteString.of(*idBytes(index + 1000)),
+                object_hash = ByteString.of(*ByteArray(32) { (it + index).toByte() }),
             )
         }
         val tooManyHeads = SyncManifest(
@@ -154,9 +155,9 @@ class ProtocolContractTest {
         }
 
         val negativeAsUnsigned = org.kryptopass.protocol.v1.SyncHello(
-            vault_id = ByteString.of(*idBytes(91)),
             device_id = ByteString.of(*idBytes(92, 32)),
-            known_revision_count = -1L,
+            known_object_count = -1L,
+            keys = listOf(ByteString.of(*idBytes(93, 20))),
         )
         expectProtocolError(ProtocolErrorCode.INVALID_FIELD) {
             codec.encode(MessageType.MESSAGE_TYPE_SYNC_HELLO, negativeAsUnsigned)

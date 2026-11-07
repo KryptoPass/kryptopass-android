@@ -20,15 +20,14 @@ import org.kryptopass.protocol.v1.PairingConfirmation
 import org.kryptopass.protocol.v1.PairingHello
 import org.kryptopass.protocol.v1.PairingIdentity
 import org.kryptopass.protocol.v1.PairingInvite
-import org.kryptopass.protocol.v1.RequestedRevision
-import org.kryptopass.protocol.v1.RevisionHead
 import org.kryptopass.protocol.v1.SyncAck
 import org.kryptopass.protocol.v1.SyncChunk
 import org.kryptopass.protocol.v1.SyncCommit
-import org.kryptopass.protocol.v1.SyncConflict
+import org.kryptopass.protocol.v1.SyncHead
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyncWanted
 import org.kryptopass.protocol.v1.SyntheticKeyOffer
 import org.kryptopass.protocol.v1.SyntheticKeyDecision
 import org.kryptopass.protocol.v1.SyntheticKeyChunk
@@ -242,7 +241,6 @@ class SessionCodec(sessionId: ByteArray) {
         val repeatedTagAndLimit = when (type) {
             MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> 2 to ProtocolLimits.MAX_MANIFEST_HEADS
             MessageType.MESSAGE_TYPE_SYNC_REQUEST -> 2 to ProtocolLimits.MAX_REQUESTED_REVISIONS
-            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> 2 to ProtocolLimits.MAX_CONFLICT_REVISIONS
             MessageType.MESSAGE_TYPE_VAULT_KEYS -> 1 to MAX_VAULT_KEYS
             else -> null
         }
@@ -342,9 +340,6 @@ class SessionCodec(sessionId: ByteArray) {
                         fail(ProtocolErrorCode.LIMIT_EXCEEDED)
                     }
                     val fieldSize = reader.nextFieldMinLengthInBytes()
-                    if (type == MessageType.MESSAGE_TYPE_SYNC_CONFLICT && fieldSize != ID_SIZE.toLong()) {
-                        fail(ProtocolErrorCode.INVALID_FIELD, "revision_ids")
-                    }
                     if (type == MessageType.MESSAGE_TYPE_VAULT_KEYS && fieldSize != 20L && fieldSize != 32L) {
                         fail(ProtocolErrorCode.INVALID_FIELD, "openpgp_fingerprints")
                     }
@@ -389,7 +384,6 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SYNC_CHUNK -> SyncChunk.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SYNC_COMMIT -> SyncCommit.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SYNC_ACK -> SyncAck.ADAPTER.decode(payload)
-            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> SyncConflict.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> KeyTransferOffer.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> KeyTransferChunk.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> KeyTransferComplete.ADAPTER.decode(payload)
@@ -428,7 +422,6 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SYNC_CHUNK -> payload is SyncChunk
             MessageType.MESSAGE_TYPE_SYNC_COMMIT -> payload is SyncCommit
             MessageType.MESSAGE_TYPE_SYNC_ACK -> payload is SyncAck
-            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> payload is SyncConflict
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> payload is KeyTransferOffer
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> payload is KeyTransferChunk
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> payload is KeyTransferComplete
@@ -480,13 +473,12 @@ class SessionCodec(sessionId: ByteArray) {
             }
             MessageType.MESSAGE_TYPE_SYNC_HELLO -> {
                 val value = payload as SyncHello
-                requireId(value.vault_id, ID_SIZE, "vault_id")
                 requireId(value.device_id, 32, "device_id")
-                if (value.openpgp_fingerprint.size !in listOf(0, 20, 32)) {
-                    fail(ProtocolErrorCode.INVALID_FIELD, "openpgp_fingerprint")
+                if (value.keys.size !in 1..MAX_SYNC_KEYS || value.keys.any { it.size !in listOf(20, 32) }) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "keys")
                 }
-                if (unsignedGreaterThan(value.known_revision_count, MAX_REVISION_COUNT)) {
-                    fail(ProtocolErrorCode.INVALID_FIELD, "known_revision_count")
+                if (unsignedGreaterThan(value.known_object_count, MAX_REVISION_COUNT)) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "known_object_count")
                 }
             }
             MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> {
@@ -494,25 +486,26 @@ class SessionCodec(sessionId: ByteArray) {
                 requireId(value.snapshot_id, ID_SIZE, "snapshot_id")
                 if (value.heads.size > ProtocolLimits.MAX_MANIFEST_HEADS) fail(ProtocolErrorCode.LIMIT_EXCEEDED)
                 val seen = HashSet<Pair<ByteString, ByteString>>(value.heads.size)
-                value.heads.forEach { head: RevisionHead ->
+                value.heads.forEach { head: SyncHead ->
                     requireId(head.record_id, ID_SIZE, "record_id")
-                    requireId(head.revision_id, ID_SIZE, "revision_id")
-                    requireLength(head.revision_hash, 32, "revision_hash")
-                    if (!seen.add(head.record_id to head.revision_id)) {
-                        fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_manifest_revision")
+                    // A deletion mark has no version.
+                    if (head.version_id.size != 0) requireId(head.version_id, ID_SIZE, "version_id")
+                    requireLength(head.object_hash, 32, "object_hash")
+                    if (!seen.add(head.record_id to head.version_id)) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_manifest_head")
                     }
                 }
             }
             MessageType.MESSAGE_TYPE_SYNC_REQUEST -> {
                 val value = payload as SyncRequest
                 requireId(value.snapshot_id, ID_SIZE, "snapshot_id")
-                if (value.revisions.size > ProtocolLimits.MAX_REQUESTED_REVISIONS) fail(ProtocolErrorCode.LIMIT_EXCEEDED)
-                val seen = HashSet<Pair<ByteString, ByteString>>(value.revisions.size)
-                value.revisions.forEach { revision: RequestedRevision ->
-                    requireId(revision.record_id, ID_SIZE, "record_id")
-                    requireId(revision.revision_id, ID_SIZE, "revision_id")
-                    if (!seen.add(revision.record_id to revision.revision_id)) {
-                        fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_requested_revision")
+                if (value.wanted.size > ProtocolLimits.MAX_REQUESTED_REVISIONS) fail(ProtocolErrorCode.LIMIT_EXCEEDED)
+                val seen = HashSet<Pair<ByteString, ByteString>>(value.wanted.size)
+                value.wanted.forEach { wanted: SyncWanted ->
+                    requireId(wanted.record_id, ID_SIZE, "record_id")
+                    if (wanted.version_id.size != 0) requireId(wanted.version_id, ID_SIZE, "version_id")
+                    if (!seen.add(wanted.record_id to wanted.version_id)) {
+                        fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_wanted")
                     }
                 }
             }
@@ -536,18 +529,6 @@ class SessionCodec(sessionId: ByteArray) {
                 val value = payload as SyncAck
                 requireId(value.transfer_id, ID_SIZE, "transfer_id")
                 if (value.status == AckStatus.ACK_STATUS_UNSPECIFIED) fail(ProtocolErrorCode.INVALID_FIELD, "status")
-            }
-            MessageType.MESSAGE_TYPE_SYNC_CONFLICT -> {
-                val value = payload as SyncConflict
-                requireId(value.record_id, ID_SIZE, "record_id")
-                if (value.revision_ids.size !in 2..ProtocolLimits.MAX_CONFLICT_REVISIONS) {
-                    fail(ProtocolErrorCode.INVALID_FIELD, "revision_ids")
-                }
-                val seen = HashSet<ByteString>(value.revision_ids.size)
-                value.revision_ids.forEach { id ->
-                    requireId(id, ID_SIZE, "revision_ids")
-                    if (!seen.add(id)) fail(ProtocolErrorCode.INVALID_FIELD, "duplicate_revision_id")
-                }
             }
             MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> {
                 val value = payload as KeyTransferOffer
@@ -716,6 +697,7 @@ class SessionCodec(sessionId: ByteArray) {
         private const val SESSION_CAPABILITY_FIELD = 6
         private const val VAULT_KEYS_VERSION_TAG = 7
         private const val MAX_VAULT_KEYS = 8
+        private const val MAX_SYNC_KEYS = 32
         private const val ENVELOPE_MESSAGE_TYPE_TAG = 4
         private const val SYNTHETIC_MAX_SIZE = 1024L * 1024
         private const val SYNTHETIC_CHUNK_SIZE = 32 * 1024

@@ -10,39 +10,37 @@ import org.bouncycastle.math.ec.rfc7748.X25519
 import org.kryptopass.core.protocol.PairingCrypto
 
 const val SYNC_MAX_PARENTS = 16
-const val SYNC_MAX_HEADS = 16
+const val SYNC_MAX_RECIPIENTS = 32
+const val SYNC_MAX_ATTACHMENTS = 16
+const val SYNC_MAX_STATE_BYTES = 256 * 1024
+const val SYNC_MAX_BLOB_BYTES = 2 * 1024 * 1024 + 256 * 1024
 // Maximum heads in one streamed manifest page; 256 fixed-size heads fit one payload.
 const val SYNC_MANIFEST_PAGE_HEADS = 256
-const val SYNC_MAX_REVISIONS_PER_BATCH = 32
+const val SYNC_MAX_OBJECTS_PER_BATCH = 32
 const val SYNC_MAX_BATCH_BYTES = 8 * 1024 * 1024
-const val SYNC_MAX_CIPHERTEXT_BYTES = 2 * 1024 * 1024
-const val SYNC_MAX_LEDGER_REVISIONS = 10_000
-const val SYNC_MAX_LEDGER_CIPHERTEXT_BYTES = 64 * 1024 * 1024
+const val SYNC_MAX_OBJECTS = 10_000
 
 private const val SYNC_ID_BYTES = 16
 private const val SYNC_DIGEST_BYTES = 32
 private const val SYNC_SIGNATURE_BYTES = 64
-private const val REVISION_VERSION = 1
+private const val FORMAT = 1
 
-private val revisionDomain =
-    "org.kryptopass.sync-revision.v1\u0000".toByteArray(StandardCharsets.US_ASCII)
-private val objectDomain =
-    "org.kryptopass.sync-object.v1\u0000".toByteArray(StandardCharsets.US_ASCII)
+private val versionDomain = "org.kryptopass.sync.version\u0000".toByteArray(StandardCharsets.US_ASCII)
+private val deletionDomain = "org.kryptopass.sync.deletion\u0000".toByteArray(StandardCharsets.US_ASCII)
+private val objectDomain = "org.kryptopass.sync.object\u0000".toByteArray(StandardCharsets.US_ASCII)
 
 /** Fixed error codes contain no peer-provided values or provider exceptions. */
 enum class SyncError {
     STORAGE,
-    INVALID_LEDGER,
-    VAULT_MISMATCH,
-    INVALID_REVISION,
+    INVALID_STORE,
+    INVALID_OBJECT,
     INVALID_SIGNATURE,
     UNKNOWN_AUTHOR,
     MISSING_PARENT,
     CROSS_RECORD_PARENT,
-    SELF_PARENT,
     CYCLE,
-    REVISION_ID_COLLISION,
-    HEAD_CONFLICT,
+    MISSING_BLOB,
+    COLLISION,
     LIMIT_EXCEEDED,
     ENCODE,
     DECODE,
@@ -59,10 +57,35 @@ class SyncException(val code: SyncError) : RuntimeException("KryptoPass sync fai
     override fun toString(): String = "SyncException(code=${code.name}, payload=[redacted])"
 }
 
-/** The signed operation represented by an immutable revision. */
-enum class Operation(internal val wireValue: Int) {
-    WRITE(1),
-    DELETE(2),
+/** What a record is. */
+enum class RecordKind(val wire: Int) {
+    ITEM(1),
+    FOLDER(2),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): RecordKind? = values().firstOrNull { it.wire == value }
+    }
+}
+
+/** Hybrid logical clock: later than every parent's. Only a hint for preselecting a conflict side. */
+data class Clock(val millis: Long, val counter: Int) : Comparable<Clock> {
+    override fun compareTo(other: Clock): Int {
+        val byMillis = java.lang.Long.compareUnsigned(millis, other.millis)
+        return if (byMillis != 0) byMillis else Integer.compareUnsigned(counter, other.counter)
+    }
+
+    companion object {
+        /** The clock of a version written at [nowMillis] on top of versions with clocks [parents]. */
+        fun next(nowMillis: Long, parents: Iterable<Clock>): Clock {
+            val latest = parents.maxOrNull()
+            return if (latest != null && java.lang.Long.compareUnsigned(latest.millis, nowMillis) >= 0) {
+                Clock(latest.millis, if (latest.counter == -1) -1 else latest.counter + 1)
+            } else {
+                Clock(nowMillis, 0)
+            }
+        }
+    }
 }
 
 /** Public device identity used for author binding and Ed25519 verification. */
@@ -141,288 +164,280 @@ interface SyncIdentity {
 /** Explicit author trust lookup. A missing identity never becomes trusted through parsing. */
 fun interface TrustSource {
     fun lookup(deviceId: ByteString): SyncPublicIdentity?
+
+    /**
+     * The key that signed already stored history. A source may keep the public key of an author it
+     * no longer trusts so old versions stay verifiable; such an author never passes [lookup].
+     */
+    fun lookupHistory(deviceId: ByteString): SyncPublicIdentity? = lookup(deviceId)
 }
 
-/** Immutable signed ciphertext revision with sorted, unique causal parents. */
-class Revision(
-    vaultId: ByteString,
-    recordId: ByteString,
-    revisionId: ByteString,
-    parentRevisionIds: List<ByteString>,
-    authorDeviceId: ByteString,
-    operation: Operation,
-    ciphertext: ByteString,
-    contentHash: ByteString,
-    signature: ByteString,
+/** An immutable, signed version of an item or folder. */
+class Version(
+    val recordKind: RecordKind,
+    val recordId: ByteString,
+    val versionId: ByteString,
+    parents: List<ByteString>,
+    val author: ByteString,
+    val clock: Clock,
+    recipients: List<ByteString>,
+    val state: ByteString,
+    /** SHA-256 of the encrypted content; items only. */
+    val contentHash: ByteString?,
+    attachments: List<ByteString>,
+    val signature: ByteString,
 ) {
-    val vaultId: ByteString = vaultId
-    val recordId: ByteString = recordId
-    val revisionId: ByteString = revisionId
-    val parentRevisionIds: List<ByteString> = immutableParents(parentRevisionIds)
-    val authorDeviceId: ByteString = authorDeviceId
-    val operation: Operation = operation
-    val ciphertext: ByteString = ciphertext
-    val contentHash: ByteString = contentHash
-    val signature: ByteString = signature
+    val parents: List<ByteString> = Collections.unmodifiableList(ArrayList(parents))
+    val recipients: List<ByteString> = Collections.unmodifiableList(ArrayList(recipients))
+    val attachments: List<ByteString> = Collections.unmodifiableList(ArrayList(attachments))
 
     init {
-        validateFields()
+        validate()
     }
 
-    /** Returns the exact canonical byte sequence covered by the Ed25519 signature. */
+    /** Every blob this version needs: its content, then its attachments. */
+    fun blobs(): List<ByteString> = listOfNotNull(contentHash) + attachments
+
+    /** The exact bytes the Ed25519 signature covers. */
     fun canonicalBytes(): ByteArray {
-        validateFields()
-        var size = revisionDomain.size
-        size = checkedAdd(size, 2 + (SYNC_ID_BYTES * 3) + 2)
-        size = checkedAdd(size, checkedMultiply(parentRevisionIds.size, SYNC_ID_BYTES))
-        size = checkedAdd(size, SYNC_DIGEST_BYTES + 1 + 4)
-        size = checkedAdd(size, ciphertext.size)
-        size = checkedAdd(size, SYNC_DIGEST_BYTES)
-
-        val bytes = try {
-            ByteArray(size)
-        } catch (_: OutOfMemoryError) {
-            throw SyncException(SyncError.ALLOCATION)
-        }
-        var offset = 0
-        offset = copyInto(revisionDomain, bytes, offset)
-        bytes[offset++] = ((REVISION_VERSION ushr 8) and 0xff).toByte()
-        bytes[offset++] = (REVISION_VERSION and 0xff).toByte()
-        offset = copyInto(vaultId, bytes, offset)
-        offset = copyInto(recordId, bytes, offset)
-        offset = copyInto(revisionId, bytes, offset)
-        val parentCount = parentRevisionIds.size
-        bytes[offset++] = ((parentCount ushr 8) and 0xff).toByte()
-        bytes[offset++] = (parentCount and 0xff).toByte()
-        for (parent in parentRevisionIds) offset = copyInto(parent, bytes, offset)
-        offset = copyInto(authorDeviceId, bytes, offset)
-        bytes[offset++] = operation.wireValue.toByte()
-        val ciphertextSize = ciphertext.size
-        bytes[offset++] = ((ciphertextSize ushr 24) and 0xff).toByte()
-        bytes[offset++] = ((ciphertextSize ushr 16) and 0xff).toByte()
-        bytes[offset++] = ((ciphertextSize ushr 8) and 0xff).toByte()
-        bytes[offset++] = (ciphertextSize and 0xff).toByte()
-        offset = copyInto(ciphertext, bytes, offset)
-        offset = copyInto(contentHash, bytes, offset)
-        check(offset == bytes.size)
-        return bytes
+        validate()
+        val out = Canonical(versionDomain)
+        out.u8(recordKind.wire)
+        out.raw(recordId)
+        out.raw(versionId)
+        out.count(parents.size)
+        parents.forEach(out::raw)
+        out.raw(author)
+        out.clock(clock)
+        out.count(recipients.size)
+        recipients.forEach(out::bytes8)
+        out.bytes32(state)
+        if (contentHash != null) out.bytes8(contentHash) else out.u8(0)
+        out.count(attachments.size)
+        attachments.forEach(out::raw)
+        return out.finish()
     }
 
-    /** Returns the SHA-256 immutable-object digest, including the signature. */
-    fun objectHash(): ByteString {
-        val digest = sha256Digest()
-        digest.update(objectDomain)
-        digest.update(canonicalBytes())
-        digest.update(signature.toByteArray())
-        return ByteString.of(*digest.digest())
-    }
+    /** The digest that names this exact signed object. */
+    fun hash(): ByteString = objectHash(canonicalBytes(), signature)
 
-    /** Alias matching the Rust model's method name. */
-    fun hash(): ByteString = objectHash()
-
-    /** Revalidates the author binding, content hash, public key, and strict Ed25519 signature. */
+    /** Checks the fields and that [author] signed them. */
     fun verify(author: SyncPublicIdentity) {
-        validateFields()
-        author.validate()
-        if (author.deviceId != authorDeviceId) throw SyncException(SyncError.INVALID_SIGNATURE)
-
-        val publicKey = author.signingPublicKey.toByteArray()
-        val signatureBytes = signature.toByteArray()
-        val message = canonicalBytes()
-        val valid = try {
-            Ed25519.validatePublicKeyFull(publicKey, 0) &&
-                Ed25519.verify(
-                    signatureBytes,
-                    0,
-                    publicKey,
-                    0,
-                    message,
-                    0,
-                    message.size,
-                )
-        } catch (_: Exception) {
-            false
-        } finally {
-            publicKey.fill(0)
-            signatureBytes.fill(0)
-            message.fill(0)
-        }
-        if (!valid) throw SyncException(SyncError.INVALID_SIGNATURE)
+        verifySignature(author, this.author, canonicalBytes(), signature)
     }
 
-    internal fun validate() = validateFields()
-
-    private fun validateFields() {
-        if (vaultId.size != SYNC_ID_BYTES ||
-            recordId.size != SYNC_ID_BYTES ||
-            revisionId.size != SYNC_ID_BYTES ||
-            isZero(vaultId) || isZero(recordId) || isZero(revisionId) ||
-            authorDeviceId.size != SYNC_DIGEST_BYTES ||
-            contentHash.size != SYNC_DIGEST_BYTES ||
-            signature.size != SYNC_SIGNATURE_BYTES
+    internal fun validate() {
+        val contentMatchesKind = (recordKind == RecordKind.ITEM) == (contentHash != null)
+        if (!validId(recordId) || !validId(versionId) || author.size != SYNC_DIGEST_BYTES ||
+            signature.size != SYNC_SIGNATURE_BYTES || parents.any { !validId(it) } || versionId in parents ||
+            !strictlyAscending(parents) || !strictlyAscending(recipients) || !strictlyAscending(attachments) ||
+            recipients.isEmpty() || recipients.any { !validFingerprint(it) } ||
+            attachments.any { it.size != SYNC_DIGEST_BYTES } || state.size == 0 || !contentMatchesKind ||
+            (contentHash != null && contentHash.size != SYNC_DIGEST_BYTES)
         ) {
-            throw SyncException(SyncError.INVALID_REVISION)
+            throw SyncException(SyncError.INVALID_OBJECT)
         }
-        if (parentRevisionIds.size > SYNC_MAX_PARENTS || ciphertext.size > SYNC_MAX_CIPHERTEXT_BYTES) {
+        if (parents.size > SYNC_MAX_PARENTS || recipients.size > SYNC_MAX_RECIPIENTS ||
+            attachments.size > SYNC_MAX_ATTACHMENTS || state.size > SYNC_MAX_STATE_BYTES
+        ) {
             throw SyncException(SyncError.LIMIT_EXCEEDED)
         }
-        var previous: ByteString? = null
-        for (parent in parentRevisionIds) {
-            if (parent.size != SYNC_ID_BYTES || isZero(parent)) {
-                throw SyncException(SyncError.INVALID_REVISION)
-            }
-            if (previous != null && compareUnsigned(previous, parent) >= 0) {
-                throw SyncException(SyncError.INVALID_REVISION)
-            }
-            previous = parent
-        }
-        when (operation) {
-            Operation.WRITE -> if (ciphertext.size == 0) throw SyncException(SyncError.INVALID_REVISION)
-            Operation.DELETE -> if (ciphertext.size != 0) throw SyncException(SyncError.INVALID_REVISION)
-        }
-        if (contentHash != contentDigest(ciphertext)) {
-            throw SyncException(SyncError.INVALID_REVISION)
-        }
     }
 
-    override fun equals(other: Any?): Boolean =
-        other is Revision &&
-            vaultId == other.vaultId &&
-            recordId == other.recordId &&
-            revisionId == other.revisionId &&
-            parentRevisionIds == other.parentRevisionIds &&
-            authorDeviceId == other.authorDeviceId &&
-            operation == other.operation &&
-            ciphertext == other.ciphertext &&
-            contentHash == other.contentHash &&
-            signature == other.signature
+    override fun equals(other: Any?): Boolean = other is Version && hash() == other.hash()
 
-    override fun hashCode(): Int {
-        var result = vaultId.hashCode()
-        result = 31 * result + recordId.hashCode()
-        result = 31 * result + revisionId.hashCode()
-        result = 31 * result + parentRevisionIds.hashCode()
-        result = 31 * result + authorDeviceId.hashCode()
-        result = 31 * result + operation.hashCode()
-        result = 31 * result + ciphertext.hashCode()
-        result = 31 * result + contentHash.hashCode()
-        result = 31 * result + signature.hashCode()
-        return result
-    }
+    override fun hashCode(): Int = versionId.hashCode()
 
-    override fun toString(): String = "Revision([redacted])"
+    override fun toString(): String = "Version([redacted])"
 
     companion object {
-        /** Sorts parents by unsigned byte order, signs canonical bytes, and verifies the result. */
+        /** Sorts the lists, checks every field, signs and verifies the result. */
         fun sign(
-            vaultId: ByteString,
+            recordKind: RecordKind,
             recordId: ByteString,
-            revisionId: ByteString,
+            versionId: ByteString,
             parents: List<ByteString>,
-            operation: Operation,
-            ciphertext: ByteString,
+            clock: Clock,
+            recipients: List<ByteString>,
+            state: ByteString,
+            contentHash: ByteString?,
+            attachments: List<ByteString>,
             identity: SyncIdentity,
-        ): Revision {
-            if (parents.size > SYNC_MAX_PARENTS || ciphertext.size > SYNC_MAX_CIPHERTEXT_BYTES) {
-                throw SyncException(SyncError.LIMIT_EXCEEDED)
-            }
-            val parentSnapshot = parents.toList().sortedWith(Comparator(::compareUnsigned))
-            for (index in 1 until parentSnapshot.size) {
-                if (parentSnapshot[index - 1] == parentSnapshot[index]) {
-                    throw SyncException(SyncError.INVALID_REVISION)
-                }
-            }
-
-            val publicIdentity = try {
-                identity.publicIdentity
-            } catch (_: Exception) {
-                throw SyncException(SyncError.INVALID_SIGNATURE)
-            }
-            publicIdentity.validate()
-            val unsigned = Revision(
-                vaultId = vaultId,
-                recordId = recordId,
-                revisionId = revisionId,
-                parentRevisionIds = parentSnapshot,
-                authorDeviceId = publicIdentity.deviceId,
-                operation = operation,
-                ciphertext = ciphertext,
-                contentHash = contentDigest(ciphertext),
-                signature = ByteString.of(*ByteArray(SYNC_SIGNATURE_BYTES)),
+        ): Version {
+            val public = identity.publicIdentity
+            val unsigned = Version(
+                recordKind, recordId, versionId, parents.sortedWith(UNSIGNED_BYTES), public.deviceId, clock,
+                recipients.sortedWith(UNSIGNED_BYTES), state, contentHash, attachments.sortedWith(UNSIGNED_BYTES),
+                ByteString.of(*ByteArray(SYNC_SIGNATURE_BYTES)),
             )
-            val message = unsigned.canonicalBytes()
-            val signingMessage = message.copyOf()
-            val signatureBytes = try {
-                identity.sign(signingMessage)
-            } catch (_: Exception) {
-                throw SyncException(SyncError.SIGNING_FAILED)
-            } finally {
-                signingMessage.fill(0)
-                message.fill(0)
-            }
-            if (signatureBytes.size != SYNC_SIGNATURE_BYTES) {
-                throw SyncException(SyncError.SIGNING_FAILED)
-            }
-
-            val revision = Revision(
-                vaultId = vaultId,
-                recordId = recordId,
-                revisionId = revisionId,
-                parentRevisionIds = parentSnapshot,
-                authorDeviceId = publicIdentity.deviceId,
-                operation = operation,
-                ciphertext = ciphertext,
-                contentHash = unsigned.contentHash,
-                signature = ByteString.of(*signatureBytes),
-            )
-            revision.verify(publicIdentity)
-            return revision
+            val signature = signBytes(identity, unsigned.canonicalBytes())
+            return Version(
+                recordKind, recordId, versionId, unsigned.parents, public.deviceId, clock,
+                unsigned.recipients, state, contentHash, unsigned.attachments, signature,
+            ).also { it.verify(public) }
         }
     }
 }
 
-/** One causal record head advertised by a manifest. */
-class RevisionHead(recordId: ByteString, revisionId: ByteString, revisionHash: ByteString) {
-    val recordId: ByteString = recordId
-    val revisionId: ByteString = revisionId
-    val revisionHash: ByteString = revisionHash
+/** A signed mark that a record was deleted for good; it only stops old versions bringing it back. */
+class Deletion(
+    val recordKind: RecordKind,
+    val recordId: ByteString,
+    val author: ByteString,
+    val clock: Clock,
+    recipients: List<ByteString>,
+    val signature: ByteString,
+) {
+    val recipients: List<ByteString> = Collections.unmodifiableList(ArrayList(recipients))
 
     init {
-        if (this.recordId.size != SYNC_ID_BYTES || isZero(this.recordId) ||
-            this.revisionId.size != SYNC_ID_BYTES || isZero(this.revisionId) ||
-            this.revisionHash.size != SYNC_DIGEST_BYTES
+        validate()
+    }
+
+    fun canonicalBytes(): ByteArray {
+        validate()
+        val out = Canonical(deletionDomain)
+        out.u8(recordKind.wire)
+        out.raw(recordId)
+        out.raw(author)
+        out.clock(clock)
+        out.count(recipients.size)
+        recipients.forEach(out::bytes8)
+        return out.finish()
+    }
+
+    fun hash(): ByteString = objectHash(canonicalBytes(), signature)
+
+    fun verify(author: SyncPublicIdentity) {
+        verifySignature(author, this.author, canonicalBytes(), signature)
+    }
+
+    internal fun validate() {
+        if (!validId(recordId) || author.size != SYNC_DIGEST_BYTES || signature.size != SYNC_SIGNATURE_BYTES ||
+            recipients.isEmpty() || !strictlyAscending(recipients) || recipients.any { !validFingerprint(it) }
         ) {
-            throw SyncException(SyncError.INVALID_REVISION)
+            throw SyncException(SyncError.INVALID_OBJECT)
         }
+        if (recipients.size > SYNC_MAX_RECIPIENTS) throw SyncException(SyncError.LIMIT_EXCEEDED)
     }
 
-    override fun equals(other: Any?): Boolean =
-        other is RevisionHead && recordId == other.recordId &&
-            revisionId == other.revisionId && revisionHash == other.revisionHash
+    override fun toString(): String = "Deletion([redacted])"
 
-    override fun hashCode(): Int = 31 * (31 * recordId.hashCode() + revisionId.hashCode()) + revisionHash.hashCode()
-
-    override fun toString(): String = "RevisionHead([redacted])"
+    companion object {
+        fun sign(
+            recordKind: RecordKind,
+            recordId: ByteString,
+            clock: Clock,
+            recipients: List<ByteString>,
+            identity: SyncIdentity,
+        ): Deletion {
+            val public = identity.publicIdentity
+            val sorted = recipients.distinct().sortedWith(UNSIGNED_BYTES)
+            val unsigned = Deletion(
+                recordKind, recordId, public.deviceId, clock, sorted,
+                ByteString.of(*ByteArray(SYNC_SIGNATURE_BYTES)),
+            )
+            val signature = signBytes(identity, unsigned.canonicalBytes())
+            return Deletion(recordKind, recordId, public.deviceId, clock, sorted, signature)
+                .also { it.verify(public) }
+        }
+    }
 }
 
-/** Bounded batch bound to one nonzero vault identifier. */
-class RevisionBatch(vaultId: ByteString, revisions: List<Revision>) {
-    val vaultId: ByteString = vaultId
-    val revisions: List<Revision> = immutableRevisions(revisions)
+/** One entry of a manifest: a version head, or a deletion mark when [versionId] is null. */
+data class Head(
+    val recordKind: RecordKind,
+    val recordId: ByteString,
+    val versionId: ByteString?,
+    val objectHash: ByteString,
+) {
+    override fun toString(): String = "Head([redacted])"
+}
+
+/** The name of a blob: the SHA-256 of its encrypted bytes. */
+fun blobHash(blob: ByteString): ByteString {
+    val digest = sha256Digest()
+    digest.update(blob.toByteArray())
+    return ByteString.of(*digest.digest())
+}
+
+/** Unsigned byte order, the order of every sorted list in the canonical bytes. */
+val UNSIGNED_BYTES: Comparator<ByteString> = Comparator(::compareUnsigned)
+
+private fun validId(id: ByteString) = id.size == SYNC_ID_BYTES && !isZero(id)
+
+private fun validFingerprint(key: ByteString) = (key.size == 20 || key.size == 32) && !isZero(key)
+
+private fun strictlyAscending(values: List<ByteString>): Boolean =
+    (1 until values.size).all { compareUnsigned(values[it - 1], values[it]) < 0 }
+
+private fun objectHash(canonical: ByteArray, signature: ByteString): ByteString {
+    val digest = sha256Digest()
+    digest.update(objectDomain)
+    digest.update(canonical)
+    digest.update(signature.toByteArray())
+    return ByteString.of(*digest.digest())
+}
+
+private fun signBytes(identity: SyncIdentity, canonical: ByteArray): ByteString {
+    val bytes = try {
+        identity.sign(canonical.copyOf())
+    } catch (_: Exception) {
+        throw SyncException(SyncError.SIGNING_FAILED)
+    }
+    if (bytes.size != SYNC_SIGNATURE_BYTES) throw SyncException(SyncError.SIGNING_FAILED)
+    return ByteString.of(*bytes)
+}
+
+private fun verifySignature(author: SyncPublicIdentity, claimed: ByteString, message: ByteArray, signature: ByteString) {
+    author.validate()
+    if (author.deviceId != claimed) throw SyncException(SyncError.INVALID_SIGNATURE)
+    val publicKey = author.signingPublicKey.toByteArray()
+    val signatureBytes = signature.toByteArray()
+    val valid = try {
+        Ed25519.validatePublicKeyFull(publicKey, 0) &&
+            Ed25519.verify(signatureBytes, 0, publicKey, 0, message, 0, message.size)
+    } catch (_: Exception) {
+        false
+    }
+    if (!valid) throw SyncException(SyncError.INVALID_SIGNATURE)
+}
+
+/** Big-endian: lists carry a u16 count, fingerprints and optional hashes a u8 length, the state a u32 one. */
+private class Canonical(domain: ByteArray) {
+    private val out = java.io.ByteArrayOutputStream(512)
 
     init {
-        if (this.vaultId.size != SYNC_ID_BYTES || isZero(this.vaultId)) {
-            throw SyncException(SyncError.INVALID_REVISION)
-        }
-        if (this.revisions.size > SYNC_MAX_REVISIONS_PER_BATCH) {
-            throw SyncException(SyncError.LIMIT_EXCEEDED)
-        }
-        if (this.revisions.any { it.vaultId != this.vaultId }) {
-            throw SyncException(SyncError.VAULT_MISMATCH)
-        }
+        out.write(domain)
+        out.write(FORMAT ushr 8)
+        out.write(FORMAT and 0xff)
     }
 
-    override fun toString(): String = "RevisionBatch([redacted])"
+    fun u8(value: Int) = out.write(value)
+
+    fun raw(value: ByteString) = value.write(out)
+
+    fun count(value: Int) {
+        out.write(value ushr 8)
+        out.write(value and 0xff)
+    }
+
+    fun clock(clock: Clock) {
+        for (shift in 56 downTo 0 step 8) out.write(((clock.millis ushr shift) and 0xff).toInt())
+        for (shift in 24 downTo 0 step 8) out.write((clock.counter ushr shift) and 0xff)
+    }
+
+    fun bytes8(value: ByteString) {
+        out.write(value.size)
+        value.write(out)
+    }
+
+    fun bytes32(value: ByteString) {
+        for (shift in 24 downTo 0 step 8) out.write((value.size ushr shift) and 0xff)
+        value.write(out)
+    }
+
+    fun finish(): ByteArray = out.toByteArray()
 }
 
 /** Generates a nonzero random UUID v4 identifier. */
@@ -441,28 +456,10 @@ fun freshId(): ByteString {
 
 private val syncSecureRandom: SecureRandom by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SecureRandom() }
 
-private fun contentDigest(ciphertext: ByteString): ByteString {
-    val digest = sha256Digest()
-    digest.update(ciphertext.toByteArray())
-    return ByteString.of(*digest.digest())
-}
-
 private fun sha256Digest(): MessageDigest = try {
     MessageDigest.getInstance("SHA-256")
 } catch (_: Exception) {
     throw SyncException(SyncError.SIGNING_FAILED)
-}
-
-private fun immutableParents(values: List<ByteString>): List<ByteString> {
-    if (values.size > SYNC_MAX_PARENTS) throw SyncException(SyncError.LIMIT_EXCEEDED)
-    return Collections.unmodifiableList(ArrayList(values))
-}
-
-private fun immutableRevisions(values: List<Revision>): List<Revision> {
-    if (values.size > SYNC_MAX_REVISIONS_PER_BATCH) {
-        throw SyncException(SyncError.LIMIT_EXCEEDED)
-    }
-    return Collections.unmodifiableList(ArrayList(values))
 }
 
 private fun isZero(value: ByteString): Boolean {
@@ -485,26 +482,3 @@ private fun compareUnsigned(left: ByteString, right: ByteString): Int {
     return left.size.compareTo(right.size)
 }
 
-private fun copyInto(source: ByteArray, destination: ByteArray, offset: Int): Int {
-    source.copyInto(destination, destinationOffset = offset)
-    return offset + source.size
-}
-
-private fun copyInto(source: ByteString, destination: ByteArray, offset: Int): Int {
-    val bytes = source.toByteArray()
-    bytes.copyInto(destination, destinationOffset = offset)
-    bytes.fill(0)
-    return offset + source.size
-}
-
-private fun checkedAdd(left: Int, right: Int): Int = try {
-    Math.addExact(left, right)
-} catch (_: ArithmeticException) {
-    throw SyncException(SyncError.LIMIT_EXCEEDED)
-}
-
-private fun checkedMultiply(left: Int, right: Int): Int = try {
-    Math.multiplyExact(left, right)
-} catch (_: ArithmeticException) {
-    throw SyncException(SyncError.LIMIT_EXCEEDED)
-}

@@ -3,19 +3,18 @@ package org.kryptopass.sync
 import com.squareup.wire.Message
 import java.security.MessageDigest
 import java.util.ArrayDeque
-import java.util.PriorityQueue
 import okio.ByteString
 import org.kryptopass.core.protocol.ProtocolLimits
 import org.kryptopass.protocol.v1.AckStatus
 import org.kryptopass.protocol.v1.MessageType
-import org.kryptopass.protocol.v1.RequestedRevision
-import org.kryptopass.protocol.v1.RevisionHead as WireRevisionHead
 import org.kryptopass.protocol.v1.SyncAck
 import org.kryptopass.protocol.v1.SyncChunk
 import org.kryptopass.protocol.v1.SyncCommit
+import org.kryptopass.protocol.v1.SyncHead
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyncWanted
 
 /** Fixed, redacted terminal reason for one authenticated sync round. */
 enum class SyncSessionFailure {
@@ -42,23 +41,19 @@ class SyncSession(
     private val binding: Binding,
     private val monotonicNanos: () -> Long = System::nanoTime,
 ) : AutoCloseable {
-    /** All trust and ledger inputs are borrowed; closing this engine never closes either one. */
+    /** All trust and store inputs are borrowed; closing this engine never closes either one. */
     class Binding(
-        val ledger: SyncLedger,
+        val store: SyncStore,
         val trust: TrustSource,
         localDeviceId: ByteString,
         authenticatedPeerDeviceId: ByteString,
         val expectedPeerIdentity: SyncPublicIdentity,
-        expectedOpenPgpFingerprint: ByteString,
-        /**
-         * True for a legacy binding: the peer's hello must carry exactly [expectedOpenPgpFingerprint].
-         * False for an adopted one, where it is only "a held key" and any valid value is accepted.
-         */
-        val requirePeerFingerprintMatch: Boolean = true,
+        /** The OpenPGP fingerprints this side syncs with the peer; they route what it is offered. */
+        keys: List<ByteString>,
     ) {
         val localDeviceId: ByteString = localDeviceId
         val authenticatedPeerDeviceId: ByteString = authenticatedPeerDeviceId
-        val expectedOpenPgpFingerprint: ByteString = expectedOpenPgpFingerprint
+        val keys: List<ByteString> = keys.distinct().sortedWith(UNSIGNED_BYTES)
 
         override fun toString(): String = "SyncSession.Binding([redacted])"
     }
@@ -108,24 +103,34 @@ class SyncSession(
         val afterPoll: AfterPoll = AfterPoll.NONE,
     )
 
-    private data class FrozenSnapshot(
+    private class FrozenSnapshot(
         val id: ByteString,
-        val index: List<RevisionMetadata>,
-        val byId: Map<ByteString, RevisionMetadata>,
-        val topologicalIds: List<ByteString>,
-        val heads: List<WireRevisionHead>,
+        /** Everything stored, routed or not, to notice writes made meanwhile. */
+        val storedCount: Int,
+        /** Objects offered to this peer. */
+        val objectCount: Int,
+        val heads: List<Head>,
+        val headKeys: Map<Pair<ByteString, ByteString?>, Head>,
+        val versions: Map<ByteString, VersionMeta>,
+        val order: List<ByteString>,
     )
+
+    /** One object to send: a deletion mark by record (no version), or a version. */
+    private data class PlanItem(val record: ByteString?, val version: ByteString?)
 
     private data class AwaitingAck(
         val transferId: ByteString,
-        val revisionIds: List<ByteString>,
+        val items: List<PlanItem>,
+        /** Records in the batch, shared with the peer once it acknowledges. */
+        val records: List<ByteString>,
     )
 
     private class OutboundTransfer(
         val transferId: ByteString,
         val digest: ByteArray,
         val encoded: ByteArray,
-        val revisionIds: List<ByteString>,
+        val items: List<PlanItem>,
+        val records: List<ByteString>,
         val chunkCount: Int,
     ) {
         var nextChunk = 0
@@ -166,23 +171,25 @@ class SyncSession(
     private var lastProgressAtNanos = 0L
     private var snapshot: FrozenSnapshot? = null
     private var remoteSnapshotId: ByteString? = null
-    private var remoteHeads = emptyList<WireRevisionHead>()
+    private var remoteHeads = emptyList<Head>()
     private var remoteKnownRevisionCount = 0
     private var remoteSyncHelloSeen = false
     private var remoteManifestSeen = false
     // Streamed manifest pages accumulate here until the final page arrives.
     private var remoteManifestNextPage = 0
-    private val remoteHeadIds = HashSet<ByteString>()
+    private val remoteHeadKeys = HashMap<Pair<ByteString, ByteString?>, Head>()
     private var localServesFirst = false
-    private var requestedWindow = emptyList<WireRevisionHead>()
+    private var requestedWindow = emptyList<Head>()
+    private val requestedRecords = HashSet<ByteString>()
+    private val inboundObjects = HashSet<Pair<ByteString, ByteString?>>()
     private var requestSent = false
     private var receiveFinished = false
     private var activeInbound: InboundTransfer? = null
     private var activeOutbound: OutboundTransfer? = null
     private var awaitingAck: AwaitingAck? = null
-    private var sendPlan = emptyList<ByteString>()
+    private var sendPlan = emptyList<PlanItem>()
     private var nextPlanIndex = 0
-    private val acknowledgedRevisionIds = HashSet<ByteString>()
+    private val acknowledgedObjects = HashSet<PlanItem>()
     private val inboundTransferIds = HashSet<ByteString>()
     private val outboundTransferIds = HashSet<ByteString>()
     private var receivedRevisionCount = 0
@@ -350,7 +357,7 @@ class SyncSession(
                     transfer_id = current.transferId,
                     sha256_digest = ByteString.of(*current.digest),
                 )
-                awaitingAck = AwaitingAck(current.transferId, current.revisionIds)
+                awaitingAck = AwaitingAck(current.transferId, current.items, current.records)
                 activeOutbound = null
                 current.clear()
                 markProgress()
@@ -402,7 +409,7 @@ class SyncSession(
         receivedUniqueRevisionCount = receivedUniqueRevisionCount,
     )
 
-    /** Drops volatile metadata and transfer buffers; the borrowed ledger remains open. */
+    /** Drops volatile metadata and transfer buffers; the borrowed store remains open. */
     @Synchronized
     override fun close() {
         clearRoundBuffers()
@@ -419,11 +426,10 @@ class SyncSession(
         val peerId = binding.authenticatedPeerDeviceId
         if (!validBytes(localId, DEVICE_ID_BYTES) || !validBytes(peerId, DEVICE_ID_BYTES) ||
             localId == peerId || binding.expectedPeerIdentity.deviceId != peerId ||
-            binding.expectedOpenPgpFingerprint.size !in setOf(20, 32) ||
-            isAllZero(binding.expectedOpenPgpFingerprint) || binding.ledger.vaultId.size != ID_BYTES ||
-            isAllZero(binding.ledger.vaultId)
+            binding.keys.isEmpty() || binding.keys.size > SYNC_MAX_RECIPIENTS ||
+            binding.keys.any { it.size !in setOf(20, 32) || isAllZero(it) }
         ) {
-            throw SyncException(SyncError.INVALID_LEDGER)
+            throw SyncException(SyncError.INVALID_STORE)
         }
         val localTrusted = binding.trust.lookup(localId)
         if (localTrusted?.deviceId != localId) {
@@ -432,33 +438,26 @@ class SyncSession(
     }
 
     private fun freezeLocalSnapshot(): FrozenSnapshot {
-        val metadata = binding.ledger.metadataIndex()
-        if (metadata.size > SYNC_MAX_LEDGER_REVISIONS) throw SyncException(SyncError.LIMIT_EXCEEDED)
-        val byId = LinkedHashMap<ByteString, RevisionMetadata>(metadata.size)
-        for (item in metadata) {
-            if (byId.put(item.revisionId, item) != null) {
-                throw SyncException(SyncError.REVISION_ID_COLLISION)
+        val index = binding.store.index()
+        val storedCount = index.versions.size + index.deletions.size
+        if (storedCount > SYNC_MAX_OBJECTS) throw SyncException(SyncError.LIMIT_EXCEEDED)
+        val shared = binding.store.sharedRecords(binding.authenticatedPeerDeviceId)
+        val routed = route(index, binding.keys, shared)
+        val deletions = routed.heads.count { it.versionId == null }
+        val headKeys = HashMap<Pair<ByteString, ByteString?>, Head>(routed.heads.size)
+        for (head in routed.heads) {
+            if (headKeys.put(head.recordId to head.versionId, head) != null) {
+                throw SyncException(SyncError.INVALID_STORE)
             }
         }
-        val topological = topologicalMetadataOrder(metadata)
-        val referenced = HashSet<ByteString>()
-        metadata.forEach { referenced.addAll(it.parentRevisionIds) }
-        val heads = ArrayList<WireRevisionHead>()
-        for (item in metadata) {
-            if (item.revisionId in referenced) continue
-            heads += WireRevisionHead(
-                record_id = item.recordId,
-                revision_id = item.revisionId,
-                revision_hash = item.revisionHash,
-            )
-        }
-        heads.sortWith(WIRE_HEAD_COMPARATOR)
         return FrozenSnapshot(
             id = freshId(),
-            index = metadata.toList(),
-            byId = byId,
-            topologicalIds = topological,
-            heads = heads.toList(),
+            storedCount = storedCount,
+            objectCount = routed.versions.size + deletions,
+            heads = routed.heads,
+            headKeys = headKeys,
+            versions = routed.versions,
+            order = routed.order,
         )
     }
 
@@ -476,12 +475,12 @@ class SyncSession(
             fail(SyncSessionFailure.INVALID_HELLO)
             return
         }
-        remoteKnownRevisionCount = hello.known_revision_count.toInt()
+        remoteKnownRevisionCount = hello.known_object_count.toInt()
         remoteSyncHelloSeen = true
         phase = Phase.WAIT_MANIFESTS
         // Stream the manifest in fixed-size pages so no message grows with the
-        // vault. An empty ledger still sends one empty final page.
-        val pages = frozen.heads.chunked(SYNC_MANIFEST_PAGE_HEADS).ifEmpty { listOf(emptyList()) }
+        // store. An empty manifest still sends one empty final page.
+        val pages = frozen.heads.map(::wireHead).chunked(SYNC_MANIFEST_PAGE_HEADS).ifEmpty { listOf(emptyList()) }
         pages.forEachIndexed { index, heads ->
             enqueue(
                 Queued(
@@ -498,15 +497,12 @@ class SyncSession(
         tryBeginTransfer()
     }
 
+    /** Each side routes with its own keys; a different set is not an error. */
     private fun isValidRemoteSyncHello(hello: SyncHello): Boolean =
-        hello.vault_id == binding.ledger.vaultId &&
-            hello.device_id == binding.authenticatedPeerDeviceId &&
-            (if (binding.requirePeerFingerprintMatch) {
-                hello.openpgp_fingerprint == binding.expectedOpenPgpFingerprint
-            } else {
-                hello.openpgp_fingerprint.size in setOf(20, 32) && !isAllZero(hello.openpgp_fingerprint)
-            }) &&
-            hello.known_revision_count in 0L..SYNC_MAX_LEDGER_REVISIONS.toLong()
+        hello.device_id == binding.authenticatedPeerDeviceId &&
+            hello.keys.size in 1..SYNC_MAX_RECIPIENTS &&
+            hello.keys.all { it.size in setOf(20, 32) && !isAllZero(it) } &&
+            hello.known_object_count in 0L..SYNC_MAX_OBJECTS.toLong()
 
     private fun onManifest(manifest: SyncManifest) {
         if (!remoteSyncHelloSeen || remoteManifestSeen || phase != Phase.WAIT_MANIFESTS) {
@@ -532,23 +528,36 @@ class SyncSession(
             fail(SyncSessionFailure.INVALID_MANIFEST)
             return
         }
-        val localById = frozen.byId
         val accumulated = ArrayList(remoteHeads)
-        for (head in manifest.heads) {
+        for (wire in manifest.heads) {
             // Heads are strictly increasing across pages, which rejects duplicates
             // and reordering without rescanning earlier pages.
+            val kind = RecordKind.fromWire(wire.record_kind)
+            val hasVersion = wire.version_id.size != 0
             val previous = accumulated.lastOrNull()
-            if (!validBytes(head.record_id, ID_BYTES) || !validBytes(head.revision_id, ID_BYTES) ||
-                !validBytes(head.revision_hash, DIGEST_BYTES) || !remoteHeadIds.add(head.revision_id) ||
-                (previous != null && WIRE_HEAD_COMPARATOR.compare(previous, head) >= 0)
+            if (kind == null || !validBytes(wire.record_id, ID_BYTES) ||
+                (hasVersion && !validBytes(wire.version_id, ID_BYTES)) ||
+                !validBytes(wire.object_hash, DIGEST_BYTES)
             ) {
                 fail(SyncSessionFailure.INVALID_MANIFEST)
                 return
             }
-            val known = localById[head.revision_id]
-            if (known != null && (known.recordId != head.record_id || known.revisionHash != head.revision_hash)) {
+            val head = Head(kind, wire.record_id, wire.version_id.takeIf { hasVersion }, wire.object_hash)
+            if ((previous != null && HEAD_ORDER.compare(previous, head) >= 0) ||
+                remoteHeadKeys.put(head.recordId to head.versionId, head) != null
+            ) {
                 fail(SyncSessionFailure.INVALID_MANIFEST)
                 return
+            }
+            // A version id the peer advertises with other bytes than ours is a collision. Deletion
+            // marks never collide: two devices may delete a record with different marks.
+            val version = head.versionId
+            if (version != null) {
+                val local = binding.store.version(version)
+                if (local != null && (local.recordId != head.recordId || local.hash() != head.objectHash)) {
+                    fail(SyncSessionFailure.INVALID_MANIFEST)
+                    return
+                }
             }
             accumulated += head
         }
@@ -575,12 +584,12 @@ class SyncSession(
     private fun onRequest(request: SyncRequest) {
         if (phase != Phase.WAIT_REQUEST || activeOutbound != null || awaitingAck != null ||
             !validBytes(request.snapshot_id, ID_BYTES) || request.snapshot_id != snapshot?.id ||
-            request.revisions.size > ProtocolLimits.MAX_REQUESTED_REVISIONS
+            request.wanted.size > ProtocolLimits.MAX_REQUESTED_REVISIONS
         ) {
             fail(SyncSessionFailure.INVALID_REQUEST)
             return
         }
-        if (request.revisions.isEmpty()) {
+        if (request.wanted.isEmpty()) {
             if (!remoteManifestSeen || !remoteSyncHelloSeen) {
                 fail(SyncSessionFailure.INVALID_REQUEST)
                 return
@@ -596,57 +605,45 @@ class SyncSession(
             return
         }
 
-        val requested = ArrayList<WireRevisionHead>(request.revisions.size)
-        val seenPairs = HashSet<Pair<ByteString, ByteString>>(request.revisions.size)
-        val requestedRecords = HashSet<ByteString>()
         val frozen = snapshot
         if (frozen == null) {
             fail(SyncSessionFailure.INVALID_STATE)
             return
         }
-        for (item in request.revisions) {
-            if (!validBytes(item.record_id, ID_BYTES) || !validBytes(item.revision_id, ID_BYTES) ||
-                !seenPairs.add(item.record_id to item.revision_id)
+        val plan = ArrayList<PlanItem>()
+        val stack = ArrayDeque<ByteString>()
+        val seen = HashSet<Pair<ByteString, ByteString?>>(request.wanted.size)
+        for (item in request.wanted) {
+            val version = item.version_id.takeIf { it.size != 0 }
+            if (!validBytes(item.record_id, ID_BYTES) || (version != null && !validBytes(version, ID_BYTES)) ||
+                !seen.add(item.record_id to version) ||
+                // Only what this round's manifest offered may be requested.
+                (item.record_id to version) !in frozen.headKeys
             ) {
                 fail(SyncSessionFailure.INVALID_REQUEST)
                 return
             }
-            val head = frozen.heads.firstOrNull {
-                it.record_id == item.record_id && it.revision_id == item.revision_id
-            }
-            if (head == null || item.revision_id in acknowledgedRevisionIds) {
-                fail(SyncSessionFailure.INVALID_REQUEST)
-                return
-            }
-            requested += head
-            requestedRecords += head.record_id
+            if (version == null) plan += PlanItem(item.record_id, null) else stack.addLast(version)
         }
+        // Deletion marks first, then the requested versions with every ancestor in topological
+        // order, without what the peer already acknowledged.
         val closure = HashSet<ByteString>()
-        val stack = ArrayDeque<ByteString>()
-        requested.forEach { stack.addLast(it.revision_id) }
         while (stack.isNotEmpty()) {
             val id = stack.removeLast()
-            if (id in acknowledgedRevisionIds || !closure.add(id)) continue
-            if (closure.size > frozen.index.size) {
-                fail(SyncSessionFailure.LIMIT_EXCEEDED)
-                return
-            }
-            val metadata = frozen.byId[id] ?: run {
+            if (!closure.add(id)) continue
+            val meta = frozen.versions[id] ?: run {
                 fail(SyncSessionFailure.INVALID_REQUEST)
                 return
             }
-            if (metadata.recordId !in requestedRecords) {
-                fail(SyncSessionFailure.INVALID_REQUEST)
-                return
-            }
-            metadata.parentRevisionIds.forEach { stack.addLast(it) }
+            meta.parents.forEach { stack.addLast(it) }
         }
-        val ordered = frozen.topologicalIds.filter { it in closure }
-        if (ordered.isEmpty()) {
+        frozen.order.filterTo(ArrayList()) { it in closure }.forEach { plan += PlanItem(null, it) }
+        plan.removeAll { it in acknowledgedObjects }
+        if (plan.isEmpty()) {
             fail(SyncSessionFailure.INVALID_REQUEST)
             return
         }
-        sendPlan = ordered
+        sendPlan = plan
         nextPlanIndex = 0
         phase = Phase.SENDING_BATCH
     }
@@ -686,7 +683,7 @@ class SyncSession(
         var current = activeInbound
         if (current == null) {
             if (chunk.chunk_index != 0 || chunk.transfer_id in inboundTransferIds ||
-                inboundTransferIds.size >= SYNC_MAX_LEDGER_REVISIONS
+                inboundTransferIds.size >= SYNC_MAX_OBJECTS
             ) {
                 fail(SyncSessionFailure.INVALID_TRANSFER)
                 return
@@ -745,36 +742,43 @@ class SyncSession(
                 fail(SyncSessionFailure.INVALID_TRANSFER)
                 return
             }
-            val decoded = RevisionCodec.decodeBatch(encoded)
-            if (decoded.vaultId != binding.ledger.vaultId || decoded.revisions.isEmpty()) {
-                fail(SyncSessionFailure.INVALID_TRANSFER)
-                return
-            }
-            if (receivedRevisionCount > SYNC_MAX_LEDGER_REVISIONS - decoded.revisions.size) {
+            val decoded = BatchCodec.decode(encoded)
+            if (receivedRevisionCount > SYNC_MAX_OBJECTS - decoded.objects) {
                 fail(SyncSessionFailure.LIMIT_EXCEEDED)
                 return
             }
-            val requestedRecords = requestedWindow.map { it.record_id }.toHashSet()
-            val batchIds = HashSet<ByteString>(decoded.revisions.size)
-            for (revision in decoded.revisions) {
-                if (revision.recordId !in requestedRecords || !batchIds.add(revision.revisionId)) {
+            val keys = ArrayList<Pair<Pair<ByteString, ByteString?>, ByteString>>(decoded.objects)
+            for (deletion in decoded.deletions) {
+                val key = deletion.recordId to null as ByteString?
+                val head = remoteHeadKeys[key]
+                if (head != null && deletion.hash() != head.objectHash) {
                     fail(SyncSessionFailure.INVALID_TRANSFER)
                     return
                 }
-                val advertisedHead = remoteHeads.firstOrNull { it.revision_id == revision.revisionId }
-                if (advertisedHead != null &&
-                    (revision.recordId != advertisedHead.record_id || revision.objectHash() != advertisedHead.revision_hash)
-                ) {
-                    fail(SyncSessionFailure.INVALID_TRANSFER)
-                    return
-                }
-                verifyAuthorAgainstBindingTrust(revision)
+                keys += key to deletion.recordId
             }
-
-            // This is the atomic insert/verification boundary. No success ACK is queued before it returns.
-            val inserted = binding.ledger.insertBatch(decoded.revisions).inserted
-            receivedRevisionCount += decoded.revisions.size
-            receivedUniqueRevisionCount += inserted
+            for (version in decoded.versions) {
+                val key = version.recordId to version.versionId as ByteString?
+                val head = remoteHeadKeys[key]
+                if (head != null && version.hash() != head.objectHash) {
+                    fail(SyncSessionFailure.INVALID_TRANSFER)
+                    return
+                }
+                keys += key to version.recordId
+            }
+            for ((key, record) in keys) {
+                // Only records of the requested window, and nothing twice per round.
+                if (record !in requestedRecords || key in inboundObjects) {
+                    fail(SyncSessionFailure.INVALID_TRANSFER)
+                    return
+                }
+            }
+            verifyBatch(decoded, binding.trust)
+            // The store applies the batch atomically; no accepted ACK is queued before it returns.
+            val outcome = binding.store.apply(decoded, binding.authenticatedPeerDeviceId)
+            keys.forEach { inboundObjects += it.first }
+            receivedRevisionCount += decoded.objects
+            receivedUniqueRevisionCount += outcome.inserted
             receivedBatchCount++
             activeInbound = null
             transfer.clear()
@@ -806,13 +810,14 @@ class SyncSession(
             fail(SyncSessionFailure.INVALID_ACK)
             return
         }
-        if (acknowledgedRevisionIds.size > SYNC_MAX_LEDGER_REVISIONS - waiting.revisionIds.size) {
+        if (acknowledgedObjects.size > SYNC_MAX_OBJECTS - waiting.items.size) {
             fail(SyncSessionFailure.LIMIT_EXCEEDED)
             return
         }
-        waiting.revisionIds.forEach { acknowledgedRevisionIds += it }
-        sentRevisionCount += waiting.revisionIds.size
-        acknowledgedRevisionCount += waiting.revisionIds.size
+        binding.store.markShared(binding.authenticatedPeerDeviceId, waiting.records)
+        acknowledgedObjects += waiting.items
+        sentRevisionCount += waiting.items.size
+        acknowledgedRevisionCount += waiting.items.size
         sentBatchCount++
         awaitingAck = null
         if (nextPlanIndex >= sendPlan.size) {
@@ -824,23 +829,20 @@ class SyncSession(
 
     private fun queueNextRequest() {
         if (receiveFinished || phase == Phase.TERMINAL || stateValue != State.RUNNING) return
-        val heads = remoteHeads
-        val localNow = binding.ledger.metadataIndex().associateBy { it.revisionId }
-        val missing = ArrayList<WireRevisionHead>()
-        for (head in heads) {
-            val local = localNow[head.revision_id]
-            if (local == null) {
-                missing += head
-            } else if (local.recordId != head.record_id || local.revisionHash != head.revision_hash) {
-                fail(SyncSessionFailure.INVALID_MANIFEST)
-                return
-            }
+        val missing = ArrayList<Head>()
+        for (head in remoteHeads) {
+            if (!isPresent(head)) missing += head
+            if (stateValue != State.RUNNING) return
         }
         val window = missing.take(ProtocolLimits.MAX_REQUESTED_REVISIONS)
         requestedWindow = window
+        requestedRecords.clear()
+        window.mapTo(requestedRecords) { it.recordId }
         requestSent = false
         phase = Phase.RECEIVING_BATCH
-        val wireItems = window.map { RequestedRevision(record_id = it.record_id, revision_id = it.revision_id) }
+        val wireItems = window.map {
+            SyncWanted(record_id = it.recordId, version_id = it.versionId ?: ByteString.EMPTY)
+        }
         val finalRequest = window.isEmpty()
         enqueue(
             Queued(
@@ -848,10 +850,24 @@ class SyncSession(
                 SyncRequest(snapshot_id = remoteSnapshotId ?: run {
                     fail(SyncSessionFailure.INVALID_STATE)
                     return
-                }, revisions = wireItems),
+                }, wanted = wireItems),
                 if (finalRequest) AfterPoll.FINAL_REQUEST_SENT else AfterPoll.REQUEST_SENT,
             ),
         )
+    }
+
+    /**
+     * Whether nothing more is needed for [head]: the record is deleted here (a version of it would
+     * be skipped anyway), or the version is stored with the advertised bytes.
+     */
+    private fun isPresent(head: Head): Boolean {
+        if (binding.store.deletion(head.recordId) != null) return true
+        val versionId = head.versionId ?: return false
+        val version = binding.store.version(versionId) ?: return false
+        if (version.recordId != head.recordId || version.hash() != head.objectHash) {
+            fail(SyncSessionFailure.INVALID_MANIFEST)
+        }
+        return true
     }
 
     private fun applyAfterPoll(action: AfterPoll) {
@@ -875,55 +891,62 @@ class SyncSession(
         }
     }
 
-    private fun requestedWindowComplete(): Boolean {
-        if (requestedWindow.isEmpty()) return false
-        val index = binding.ledger.metadataIndex().associateBy { it.revisionId }
-        return requestedWindow.all { head ->
-            val local = index[head.revision_id]
-            if (local == null) false
-            else if (local.recordId != head.record_id || local.revisionHash != head.revision_hash) {
-                fail(SyncSessionFailure.INVALID_MANIFEST)
-                false
-            } else true
-        }
-    }
+    private fun requestedWindowComplete(): Boolean =
+        requestedWindow.isNotEmpty() && requestedWindow.all { isPresent(it) }
 
     private fun buildNextTransfer(): OutboundTransfer {
-        val frozen = snapshot ?: throw SyncException(SyncError.INVALID_LEDGER)
-        val selectedIds = ArrayList<ByteString>(SYNC_MAX_REVISIONS_PER_BATCH)
-        var encodedSize = OUTER_VAULT_FIELD_SIZE
+        val frozen = snapshot ?: throw SyncException(SyncError.INVALID_STORE)
+        val deletions = ArrayList<Deletion>()
+        val versions = ArrayList<Version>()
+        val blobs = ArrayList<ByteString>()
+        val included = HashSet<ByteString>()
+        val items = ArrayList<PlanItem>()
+        val records = HashSet<ByteString>()
+        var estimated = 0L
         var cursor = nextPlanIndex
-        while (cursor < sendPlan.size && selectedIds.size < SYNC_MAX_REVISIONS_PER_BATCH) {
-            val id = sendPlan[cursor]
-            val metadata = frozen.byId[id] ?: throw SyncException(SyncError.INVALID_LEDGER)
-            val fieldSize = encodedRevisionFieldSize(metadata)
-            if (selectedIds.isNotEmpty() && encodedSize > SYNC_MAX_BATCH_BYTES - fieldSize) break
-            if (encodedSize > SYNC_MAX_BATCH_BYTES - fieldSize) {
-                throw SyncException(SyncError.LIMIT_EXCEEDED)
+        selection@ while (cursor < sendPlan.size && items.size < SYNC_MAX_OBJECTS_PER_BATCH) {
+            val item = sendPlan[cursor]
+            val size: Long
+            if (item.record != null) {
+                val deletion = binding.store.deletion(item.record) ?: throw SyncException(SyncError.STORAGE)
+                val advertised = frozen.headKeys[item.record to null] ?: throw SyncException(SyncError.INVALID_STORE)
+                if (deletion.hash() != advertised.objectHash) throw SyncException(SyncError.STORAGE)
+                deletion.verify(verifiedAuthor(deletion.author))
+                size = OBJECT_OVERHEAD
+                if (!fits(estimated, size, items.isEmpty())) break@selection
+                deletions += deletion
+                records += item.record
+            } else {
+                val id = item.version ?: throw SyncException(SyncError.INVALID_STORE)
+                val meta = frozen.versions[id] ?: throw SyncException(SyncError.INVALID_STORE)
+                val version = binding.store.version(id) ?: throw SyncException(SyncError.STORAGE)
+                if (version.recordId != meta.recordId || version.hash() != meta.hash) {
+                    throw SyncException(SyncError.STORAGE)
+                }
+                version.verify(verifiedAuthor(version.author))
+                // A blob a parent already names is with the receiver, or travels with that parent
+                // earlier in this round.
+                val needed = ArrayList<Pair<ByteString, ByteString>>()
+                for (hash in version.blobs()) {
+                    val inParent = version.parents.any { parent -> frozen.versions[parent]?.blobs?.contains(hash) == true }
+                    if (inParent || hash in included) continue
+                    needed += hash to (binding.store.blob(hash) ?: throw SyncException(SyncError.STORAGE))
+                }
+                size = OBJECT_OVERHEAD + version.state.size + needed.sumOf { it.second.size.toLong() }
+                if (!fits(estimated, size, items.isEmpty())) break@selection
+                for ((hash, blob) in needed) {
+                    included += hash
+                    blobs += blob
+                }
+                versions += version
+                records += version.recordId
             }
-            selectedIds += id
-            encodedSize += fieldSize
+            estimated += size
+            items += item
             cursor++
         }
-        if (selectedIds.isEmpty()) throw SyncException(SyncError.INVALID_LEDGER)
-
-        val revisions = ArrayList<Revision>(selectedIds.size)
-        for (id in selectedIds) {
-            val metadata = frozen.byId[id] ?: throw SyncException(SyncError.INVALID_LEDGER)
-            val revision = binding.ledger.get(id) ?: throw SyncException(SyncError.INVALID_LEDGER)
-            if (revision.recordId != metadata.recordId || revision.parentRevisionIds != metadata.parentRevisionIds ||
-                revision.ciphertext.size != metadata.ciphertextLength || revision.objectHash() != metadata.revisionHash
-            ) {
-                throw SyncException(SyncError.INVALID_LEDGER)
-            }
-            verifyAuthorAgainstBindingTrust(revision)
-            revisions += revision
-        }
-        val encoded = RevisionCodec.encodeBatch(binding.ledger.vaultId, revisions)
-        if (encoded.size > SYNC_MAX_BATCH_BYTES) {
-            encoded.fill(0)
-            throw SyncException(SyncError.LIMIT_EXCEEDED)
-        }
+        if (items.isEmpty()) throw SyncException(SyncError.INVALID_STORE)
+        val encoded = BatchCodec.encode(Batch(deletions, versions, blobs))
         val transferId = freshUniqueTransferId(outboundTransferIds)
         val digest = MessageDigest.getInstance("SHA-256").digest(encoded)
         val count = (encoded.size + ProtocolLimits.MAX_FRAGMENT_SIZE - 1) / ProtocolLimits.MAX_FRAGMENT_SIZE
@@ -933,8 +956,26 @@ class SyncSession(
             throw SyncException(SyncError.LIMIT_EXCEEDED)
         }
         nextPlanIndex = cursor
-        return OutboundTransfer(transferId, digest, encoded, selectedIds.toList(), count)
+        return OutboundTransfer(transferId, digest, encoded, items, records.toList(), count)
     }
+
+    /** The first object of a batch must fit on its own. */
+    private fun fits(estimated: Long, size: Long, first: Boolean): Boolean {
+        if (estimated + size <= SYNC_MAX_BATCH_BYTES) return true
+        if (first) throw SyncException(SyncError.LIMIT_EXCEEDED)
+        return false
+    }
+
+    /** The identity of a stored object's author, to recheck its signature before serving it. */
+    private fun verifiedAuthor(author: ByteString): SyncPublicIdentity =
+        binding.trust.lookupHistory(author) ?: throw SyncException(SyncError.UNKNOWN_AUTHOR)
+
+    private fun wireHead(head: Head) = SyncHead(
+        record_kind = head.recordKind.wire,
+        record_id = head.recordId,
+        version_id = head.versionId ?: ByteString.EMPTY,
+        object_hash = head.objectHash,
+    )
 
     private fun tickInternal() {
         if (stateValue != State.RUNNING) return
@@ -955,7 +996,7 @@ class SyncSession(
         if (now - nextLedgerCheckNanos >= 0L) {
             nextLedgerCheckNanos = deadlineAfter(now, LEDGER_CHANGE_CHECK_NANOS)
             try {
-                val currentCount = binding.ledger.changeCount()
+                val currentCount = binding.store.objectCount()
                 val coveredCount = roundBaselineRevisionCount + receivedUniqueRevisionCount
                 if (currentCount < coveredCount) {
                     fail(SyncSessionFailure.STORAGE)
@@ -1024,7 +1065,7 @@ class SyncSession(
         roundNumber++
         val frozen = freezeLocalSnapshot()
         snapshot = frozen
-        localRevisionCount = frozen.index.size
+        localRevisionCount = frozen.objectCount
         localHeadCount = frozen.heads.size
         remoteKnownRevisionCount = 0
         remoteHeadCount = 0
@@ -1039,7 +1080,7 @@ class SyncSession(
         sentBatchCount = 0
         acknowledgedRevisionCount = 0
         receivedUniqueRevisionCount = 0
-        roundBaselineRevisionCount = frozen.index.size
+        roundBaselineRevisionCount = frozen.storedCount
         startedAtNanos = now
         lastProgressAtNanos = now
         nextLedgerCheckNanos = deadlineAfter(now, LEDGER_CHANGE_CHECK_NANOS)
@@ -1057,10 +1098,9 @@ class SyncSession(
             Queued(
                 MessageType.MESSAGE_TYPE_SYNC_HELLO,
                 SyncHello(
-                    vault_id = binding.ledger.vaultId,
                     device_id = binding.localDeviceId,
-                    known_revision_count = frozen.index.size.toLong(),
-                    openpgp_fingerprint = binding.expectedOpenPgpFingerprint,
+                    known_object_count = frozen.objectCount.toLong(),
+                    keys = binding.keys,
                 ),
             ),
         )
@@ -1089,17 +1129,6 @@ class SyncSession(
         false
     }
 
-    private fun verifyAuthorAgainstBindingTrust(revision: Revision) {
-        val author = try {
-            binding.trust.lookup(revision.authorDeviceId)
-        } catch (error: SyncException) {
-            throw error
-        } catch (_: Exception) {
-            throw SyncException(SyncError.STORAGE)
-        } ?: throw SyncException(SyncError.UNKNOWN_AUTHOR)
-        revision.verify(author)
-    }
-
     private fun markProgress() {
         lastProgressAtNanos = monotonicNanos()
     }
@@ -1125,12 +1154,14 @@ class SyncSession(
         awaitingAck = null
         sendPlan = emptyList()
         nextPlanIndex = 0
-        acknowledgedRevisionIds.clear()
+        acknowledgedObjects.clear()
+        requestedRecords.clear()
+        inboundObjects.clear()
         inboundTransferIds.clear()
         outboundTransferIds.clear()
         requestedWindow = emptyList()
         remoteHeads = emptyList()
-        remoteHeadIds.clear()
+        remoteHeadKeys.clear()
         remoteManifestNextPage = 0
         remoteSnapshotId = null
         snapshot = null
@@ -1168,7 +1199,7 @@ class SyncSession(
         SyncError.STORAGE -> SyncSessionFailure.STORAGE
         SyncError.LIMIT_EXCEEDED, SyncError.ALLOCATION -> SyncSessionFailure.LIMIT_EXCEEDED
         SyncError.UNKNOWN_AUTHOR -> SyncSessionFailure.UNTRUSTED_AUTHOR
-        SyncError.INVALID_LEDGER, SyncError.VAULT_MISMATCH -> SyncSessionFailure.INVALID_BINDING
+        SyncError.INVALID_STORE -> SyncSessionFailure.INVALID_BINDING
         else -> SyncSessionFailure.INVALID_TRANSFER
     }
 
@@ -1192,80 +1223,13 @@ class SyncSession(
 
     private fun isAllZero(value: ByteString): Boolean = value.toByteArray().all { it == 0.toByte() }
 
-    private fun encodedRevisionFieldSize(metadata: RevisionMetadata): Int {
-        var revisionSize = 0L
-        revisionSize += 18L // vault_id
-        revisionSize += 18L // record_id
-        revisionSize += 18L // revision_id
-        revisionSize += 18L * metadata.parentRevisionIds.size
-        revisionSize += 34L // author_device_id
-        revisionSize += 2L // operation enum
-        if (metadata.ciphertextLength > 0) {
-            revisionSize += 1L + varintLength(metadata.ciphertextLength) + metadata.ciphertextLength
-        }
-        revisionSize += 34L // content_hash
-        revisionSize += 66L // signature
-        val fieldSize = 1L + varintLength(revisionSize.toInt()) + revisionSize
-        if (fieldSize > Int.MAX_VALUE) throw SyncException(SyncError.LIMIT_EXCEEDED)
-        return fieldSize.toInt()
-    }
-
-    private fun varintLength(value: Int): Int {
-        var remaining = value
-        var result = 1
-        while (remaining >= 0x80) {
-            remaining = remaining ushr 7
-            result++
-        }
-        return result
-    }
-
-    private fun varintLength(value: Long): Int {
-        var remaining = value
-        var result = 1
-        while (remaining >= 0x80L) {
-            remaining = remaining ushr 7
-            result++
-        }
-        return result
-    }
-
-    private fun topologicalMetadataOrder(index: List<RevisionMetadata>): List<ByteString> {
-        val byId = HashMap<ByteString, RevisionMetadata>(index.size)
-        for (item in index) {
-            if (byId.put(item.revisionId, item) != null) throw SyncException(SyncError.REVISION_ID_COLLISION)
-        }
-        val indegree = HashMap<ByteString, Int>(index.size)
-        val children = HashMap<ByteString, MutableList<ByteString>>()
-        for (item in index) {
-            indegree[item.revisionId] = item.parentRevisionIds.size
-            for (parent in item.parentRevisionIds) {
-                if (parent !in byId) throw SyncException(SyncError.MISSING_PARENT)
-                children.getOrPut(parent) { ArrayList() }.add(item.revisionId)
-            }
-        }
-        val ready = PriorityQueue(BYTE_STRING_COMPARATOR)
-        indegree.forEach { (id, count) -> if (count == 0) ready.add(id) }
-        val result = ArrayList<ByteString>(index.size)
-        while (ready.isNotEmpty()) {
-            val id = ready.remove()
-            result += id
-            for (child in children[id].orEmpty()) {
-                val next = (indegree[child] ?: throw SyncException(SyncError.INVALID_LEDGER)) - 1
-                indegree[child] = next
-                if (next == 0) ready.add(child)
-            }
-        }
-        if (result.size != index.size) throw SyncException(SyncError.CYCLE)
-        return result
-    }
-
     companion object {
         const val SYNC_VERSION = 1
         private const val ID_BYTES = 16
         private const val DEVICE_ID_BYTES = 32
         private const val DIGEST_BYTES = 32
-        private const val OUTER_VAULT_FIELD_SIZE = 18
+        /** Room for one object's fixed fields when estimating a batch's size. */
+        private const val OBJECT_OVERHEAD = 4096L
         private const val MAX_CHUNK_COUNT = ProtocolLimits.MAX_FRAGMENT_COUNT
         private const val MAX_CONTROL_QUEUE = 4
         const val IDLE_TIMEOUT_NANOS = 30_000_000_000L
@@ -1284,11 +1248,6 @@ class SyncSession(
                 if (a != b) return@Comparator a - b
             }
             left.size - right.size
-        }
-
-        val WIRE_HEAD_COMPARATOR = Comparator<WireRevisionHead> { left, right ->
-            val record = BYTE_STRING_COMPARATOR.compare(left.record_id, right.record_id)
-            if (record != 0) record else BYTE_STRING_COMPARATOR.compare(left.revision_id, right.revision_id)
         }
     }
 }
