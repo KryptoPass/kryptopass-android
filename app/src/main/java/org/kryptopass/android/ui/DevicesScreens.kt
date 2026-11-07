@@ -393,13 +393,16 @@ fun DevicesScreen(
                 available = backend != null,
                 issue = profileIssue,
                 pairing = isConnecting && pairingAttemptActive,
+                onPair = { showPairingOptions = true },
                 onOpen = { actions.open(UiRoute(Page.DEVICE_DETAIL, reference = it.id)) },
                 onCancelPairing = { backend?.cancel() },
                 onRefresh = { backend?.refreshProfileState() },
                 scrollState = listScroll,
             )
         }
-        val showLinkAction = route.page == Page.DEVICES && backend != null && !isConnecting
+        val showInlineLinkAction = route.page == Page.DEVICES && backend != null && profileIssue == null &&
+            !loadingDevices && displayDevices.isEmpty()
+        val showLinkAction = route.page == Page.DEVICES && backend != null && !isConnecting && !showInlineLinkAction
         SnackbarHost(hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(start = 16.dp, end = 16.dp, bottom = if (showLinkAction) 88.dp else 16.dp))

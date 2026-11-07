@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.kryptopass.devicecore.DeviceConnectionStatus
 
@@ -23,6 +24,7 @@ internal fun LinkedDevicesContent(
     available: Boolean,
     issue: String?,
     pairing: Boolean,
+    onPair: () -> Unit,
     onOpen: (PreviewDevice) -> Unit,
     onCancelPairing: () -> Unit,
     onRefresh: () -> Unit,
@@ -46,13 +48,7 @@ internal fun LinkedDevicesContent(
             loading -> KryptoCard {
                 DeviceStateHeader("Cargando dispositivos", Icons.Outlined.Devices, DeviceTone.NEUTRAL, busy = true)
             }
-            devices.isEmpty() -> {
-                SectionTitle("Tus dispositivos")
-                KryptoCard {
-                    DeviceStateHeader("Tu computadora, a un paso", Icons.Outlined.Computer, DeviceTone.ACCENT,
-                        "Vincúlala con su código QR para conectar ambas apps.")
-                }
-            }
+            devices.isEmpty() -> EmptyLinkedDevicesState(onPair)
             else -> {
                 val active = devices.filter { it.connectionStatus in activeConnectionStates }
                 val inactive = devices.filterNot { it.connectionStatus in activeConnectionStates }
@@ -72,6 +68,45 @@ internal fun LinkedDevicesContent(
 
 private val activeConnectionStates = setOf(DeviceConnectionStatus.CONNECTED, DeviceConnectionStatus.CONNECTING,
     DeviceConnectionStatus.RECONNECTING, DeviceConnectionStatus.CLOSING)
+
+@Composable
+private fun EmptyLinkedDevicesState(onPair: () -> Unit) {
+    val colors = LocalKryptoColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(
+            Icons.Outlined.Phonelink,
+            contentDescription = null,
+            modifier = Modifier.size(72.dp),
+            tint = colors.accent,
+        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Aún no hay dispositivos vinculados",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "Conecta este teléfono con tu computadora usando un código QR o una invitación.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        DeviceActionButton(
+            "Vincular dispositivo",
+            Icons.Outlined.Link,
+            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(top = 8.dp),
+            primary = true,
+            onClick = onPair,
+        )
+    }
+}
 
 @Composable
 private fun LinkedDeviceCard(device: PreviewDevice, onClick: () -> Unit) {
