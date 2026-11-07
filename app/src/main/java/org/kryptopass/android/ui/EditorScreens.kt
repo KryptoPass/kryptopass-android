@@ -147,39 +147,18 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
             }
         }
         val canSave = draft.title.isNotBlank() && draft.recipients.isNotEmpty()
-        Button(
+        KryptoButton(
+            "Guardar elemento",
+            Icons.Outlined.Check,
+            modifier = Modifier.fillMaxWidth().testTag("entry-save"),
+            enabled = canSave,
+            kind = ButtonKind.Primary,
             onClick = {
                 val updated = (existing ?: PreviewEntry("preview-${state.nextEntryId++}", draft.title, kind, draft.folder))
                     .copy(title = draft.title, folder = draft.folder, favorite = draft.favorite, presentation = draft.snapshot())
                 actions.saveEntry(route, updated)
             },
-            enabled = canSave,
-            shape = RoundedCornerShape(25.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = extended.accent,
-                contentColor = Color.White,
-                disabledContainerColor = if (isDark) Color(0xFF333338) else Color(0xFFD0CFE0),
-                disabledContentColor = if (isDark) Color(0xFF666670) else Color(0xFF8E8D9E),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("entry-save"),
-        ) {
-            Icon(
-                Icons.Outlined.Check,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = if (canSave) Color.White else (if (isDark) Color(0xFF666670) else Color(0xFF8E8D9E)),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Guardar elemento",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (canSave) Color.White else (if (isDark) Color(0xFF666670) else Color(0xFF8E8D9E)),
-            )
-        }
+        )
         if (!canSave) {
             Text(
                 text = if (draft.title.isBlank()) "El título es obligatorio para guardar." else "Selecciona al menos una clave en destinatarios.",
@@ -195,8 +174,8 @@ fun EntryEditorScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
 @Composable
 private fun RepeatableFields(draft: EntryDraftUi, labels: List<Int>, addLabel: Int) {
     draft.extraRows.toList().forEach { row -> key(row.id) {
-        OutlinedCard {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        KryptoCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s(R.string.additional_fields), Modifier.weight(1f))
                     HintIconButton(s(R.string.move_up), Icons.Outlined.ArrowUpward, Modifier.testTag("extra-${row.id}-up")) {
@@ -219,8 +198,9 @@ private fun RepeatableFields(draft: EntryDraftUi, labels: List<Int>, addLabel: I
             }
         }
     } }
-    OutlinedButton(onClick = { draft.extraRows.add(ExtraFieldUi(draft.nextRow++, List(labels.size) { "" })) },
-        modifier = Modifier.fillMaxWidth().testTag("add-extra-field")) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(s(addLabel)) }
+    KryptoButton(s(addLabel), Icons.Outlined.Add, modifier = Modifier.fillMaxWidth().testTag("add-extra-field")) {
+        draft.extraRows.add(ExtraFieldUi(draft.nextRow++, List(labels.size) { "" }))
+    }
 }
 
 @Composable
@@ -267,7 +247,7 @@ fun MarkdownEditor(label: String, value: String, enabled: Boolean = true, onValu
         Spacer(Modifier.width(8.dp))
         FilterChip(preview, { preview = true }, label = { Text(s(R.string.preview)) })
     }
-    if (preview) OutlinedCard { Column(Modifier.fillMaxWidth().padding(16.dp)) { MarkdownPreview(value) } }
+    if (preview) KryptoCard { MarkdownPreview(value) }
     else {
         FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(Triple("B", "**", R.string.format_bold), Triple("I", "*", R.string.format_italic),

@@ -68,11 +68,7 @@ fun VaultScreen(state: PreviewUiState, actions: UiActions, route: UiRoute = UiRo
     }
     val shown = if (sort) matching.sortedBy { it.title } else matching
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    PageList(bottomInset = KryptoSpacing.fabClearance) {
         item {
             SearchHeaderSection(
                 title = if (reference.isNotEmpty()) getFolderPath(reference) else "Todo lo importante, a mano",
@@ -139,15 +135,7 @@ fun VaultScreen(state: PreviewUiState, actions: UiActions, route: UiRoute = UiRo
         }
         if (shown.isEmpty() && shownFolders.isEmpty()) {
             item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(48.dp), tint = extended.textSecondary)
-                    Text("Sin coincidencias", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = extended.textPrimary)
-                    Text("Prueba otra búsqueda o cambia los filtros.", style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
-                }
+                EmptyState("Sin coincidencias", "Prueba otra búsqueda o cambia los filtros.", icon = Icons.Outlined.SearchOff)
             }
         }
         items(shownFolders, key = { "folder-${it.id}" }) { folder ->
@@ -275,7 +263,7 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
                 onClick = { actions.open(UiRoute(Page.RECIPIENTS, entry.id)) },
             )
         }
-        if (route.page == Page.VERSION_DETAIL) InfoCard(s(R.string.historical_version_notice))
+        if (route.page == Page.VERSION_DETAIL) InlineMessage(s(R.string.historical_version_notice))
         if (entry.kind in listOf(EntryKind.TOTP, EntryKind.LOGIN)) {
             TotpDisplayCard(
                 code = "123  456",
@@ -317,9 +305,9 @@ fun EntryDetailScreen(route: UiRoute, state: PreviewUiState, actions: UiActions)
             ActionRow(s(R.string.history), Icons.Outlined.History, s(R.string.history_subtitle)) { actions.open(UiRoute(Page.HISTORY, entry.id)) }
             ActionRow(s(R.string.activity), Icons.Outlined.Timeline) { actions.open(UiRoute(Page.ACTIVITY, entry.id)) }
         }
-        if (route.page != Page.VERSION_DETAIL) PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit) { actions.open(UiRoute(Page.ENTRY_EDITOR, entry.id, entry.kind.name)) }
+        if (route.page != Page.VERSION_DETAIL) KryptoButton(s(R.string.edit_entry), Icons.Outlined.Edit, kind = ButtonKind.Primary) { actions.open(UiRoute(Page.ENTRY_EDITOR, entry.id, entry.kind.name)) }
         if (entry.trashed) {
-            PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash) {
+            KryptoButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, kind = ButtonKind.Primary) {
                 val index = state.entries.indexOf(entry); state.entries[index] = entry.copy(trashed = false); actions.back()
             }
         }
@@ -348,7 +336,7 @@ fun EntryExtrasScreen(route: UiRoute, actions: UiActions) {
     PageBody {
         when (route.page) {
             Page.HISTORY -> {
-                InfoCard(s(R.string.history_notice))
+                InlineMessage(s(R.string.history_notice))
                 listOf("16 oct 2026 · 09:30", "12 oct 2026 · 15:42", "1 oct 2026 · 11:08").forEachIndexed { index, date ->
                     ActionRow(s(if (index == 0) R.string.current_version else R.string.previous_version), Icons.Outlined.History, date) {
                         actions.open(UiRoute(Page.VERSION_DETAIL, route.reference))
@@ -359,10 +347,10 @@ fun EntryExtrasScreen(route: UiRoute, actions: UiActions) {
                 listOf(R.string.event_updated, R.string.event_password_changed, R.string.event_created).forEach { label ->
                     ListItem(headlineContent = { Text(s(label)) }, supportingContent = { Text("16 oct 2026 · 09:30") }, leadingContent = { Icon(Icons.Outlined.CheckCircleOutline, null) })
                 }
-                PrimaryButton(s(R.string.export_activity), Icons.Outlined.FileDownload, onClick = actions.preview)
+                KryptoButton(s(R.string.export_activity), Icons.Outlined.FileDownload, onClick = actions.preview, kind = ButtonKind.Primary)
             }
             else -> {
-                InfoCard(s(R.string.qr_demo_notice))
+                InlineMessage(s(R.string.qr_demo_notice))
                 val ink = MaterialTheme.colorScheme.onSurface
                 val paper = MaterialTheme.colorScheme.surface
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -374,7 +362,7 @@ fun EntryExtrasScreen(route: UiRoute, actions: UiActions) {
                     }
                 }
                 Text(s(R.string.qr_not_scannable), style = MaterialTheme.typography.bodySmall)
-                PrimaryButton(s(R.string.close), onClick = actions.back)
+                KryptoButton(s(R.string.close), onClick = actions.back, kind = ButtonKind.Primary)
             }
         }
     }

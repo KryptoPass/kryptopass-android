@@ -58,7 +58,7 @@ internal fun VaultSyncSettings(
                 enabled && fingerprint == null -> {
                     DeviceStateHeader(VaultSyncPhases.PAUSED_NO_KEYS, Icons.Outlined.PauseCircle, DeviceTone.NEUTRAL,
                         "Se reanudará al añadir una clave.")
-                    DeviceActionButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault)
+                    KryptoButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault, kind = ButtonKind.Secondary)
                     ToggleRow("Sincronizar este equipo", checked = true, enabled = !working, onChecked = { checked ->
                         if (!checked) {
                             working = true
@@ -74,7 +74,7 @@ internal fun VaultSyncSettings(
                 fingerprint == null -> {
                     DeviceStateHeader("Falta tu clave", Icons.Outlined.Key, DeviceTone.NEUTRAL,
                         "Recíbela desde tu computadora o impórtala.")
-                    DeviceActionButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault)
+                    KryptoButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault, kind = ButtonKind.Secondary)
                 }
                 status == null -> {
                     DeviceStateHeader(
@@ -83,8 +83,10 @@ internal fun VaultSyncSettings(
                         if (statusLoaded) DeviceTone.NEGATIVE else DeviceTone.NEUTRAL,
                         busy = !statusLoaded,
                     )
-                    if (statusLoaded) DeviceActionButton("Reintentar", Icons.Outlined.Refresh,
-                        onClick = { statusLoaded = false; refreshTick++ })
+                    if (statusLoaded) KryptoButton("Reintentar", Icons.Outlined.Refresh,
+                        onClick = { statusLoaded = false; refreshTick++ },
+                        kind = ButtonKind.Secondary,
+                    )
                 }
                 enabled -> {
                     val phase = status?.phase.orEmpty()
@@ -122,11 +124,12 @@ internal fun VaultSyncSettings(
                         }
                     })
                     if (phase != "Sincronizada" && phase != "Sincronizando…") {
-                        DeviceActionButton("Reintentar", Icons.Outlined.Refresh, enabled = !working && !retrying,
-                            tone = DeviceTone.ACCENT, onClick = {
+                        KryptoButton("Reintentar", Icons.Outlined.Refresh, enabled = !working && !retrying, onClick = {
                                 retrying = true
                                 bridge.retry(deviceId) { refreshTick++ }
-                            })
+                            },
+                                kind = ButtonKind.Secondary,
+                            )
                     }
                 }
                 else -> {
@@ -134,8 +137,8 @@ internal fun VaultSyncSettings(
                         if (working) Icons.Outlined.CloudSync else Icons.Outlined.SyncDisabled,
                         if (working) DeviceTone.ACCENT else DeviceTone.NEUTRAL,
                         if (working) null else "Mantén tus cambios actualizados entre ambos equipos.", busy = working)
-                    DeviceActionButton("Activar sincronización", Icons.Outlined.Sync,
-                        enabled = !working && !vault.busy, primary = true, onClick = {
+                    KryptoButton("Activar sincronización", Icons.Outlined.Sync,
+                        enabled = !working && !vault.busy, onClick = {
                           // Locked: ask for the passphrase here, then run the same action once.
                           gate.requestUnlock("Desbloquea la bóveda para activar la sincronización") {
                             working = true
@@ -144,7 +147,9 @@ internal fun VaultSyncSettings(
                             working = false
                             refreshTick++
                           }
-                        })
+                        },
+                        kind = ButtonKind.Primary,
+                    )
                 }
             }
             if (bridge != null && vault.keys.isNotEmpty()) {

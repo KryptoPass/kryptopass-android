@@ -181,10 +181,10 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
             }
             1 -> {
                 if (info == null) Text("Leyendo identidades…")
-                PrimaryButton(s(R.string.add_identity), Icons.Outlined.PersonAdd) { chooser = "identity" }
+                KryptoButton(s(R.string.add_identity), Icons.Outlined.PersonAdd, kind = ButtonKind.Primary) { chooser = "identity" }
                 info?.userIds?.forEach { userId ->
-                    OutlinedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KryptoCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(userId.id, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 when {
@@ -213,10 +213,10 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
             }
             2 -> {
                 if (info == null) Text("Leyendo subclaves…")
-                PrimaryButton(s(R.string.add_subkey), Icons.Outlined.Add) { chooser = "subkey" }
+                KryptoButton(s(R.string.add_subkey), Icons.Outlined.Add, kind = ButtonKind.Primary) { chooser = "subkey" }
                 info?.subkeys?.forEach { subkey ->
-                    OutlinedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KryptoCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(s(if (subkey.primary) R.string.primary_key else R.string.subkeys), style = MaterialTheme.typography.titleMedium)
                             Text(subkey.algorithm, style = MaterialTheme.typography.bodyMedium)
                             Text(subkey.uses(), style = MaterialTheme.typography.bodySmall)
@@ -248,9 +248,9 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
                 }
             }
             else -> {
-                InfoCard("Guarda un certificado de revocación fuera del teléfono: si pierdes la clave o te la roban, publicarlo la invalida.")
+                InlineMessage("Guarda un certificado de revocación fuera del teléfono: si pierdes la clave o te la roban, publicarlo la invalida.")
                 AdvancedSection("Irreversible: invalida la clave para todos los que reciban la revocación.") {
-                    PrimaryButton(s(R.string.revocation_certificate), Icons.Outlined.Description) {
+                    KryptoButton(s(R.string.revocation_certificate), Icons.Outlined.Description, kind = ButtonKind.Primary) {
                         pendingOperation = KeyOperation.RevocationCertificate
                     }
                     TextButton(onClick = { confirmRevokeKey = true }, modifier = Modifier.fillMaxWidth()) {
@@ -314,7 +314,7 @@ private fun AdvancedSection(warning: String, content: @Composable ColumnScope.()
     var expanded by remember { mutableStateOf(false) }
     TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Ocultar avanzado" else "Avanzado") }
     if (expanded) {
-        Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        InlineMessage(warning, kind = MessageKind.Warning)
         Column { content() }
     }
 }

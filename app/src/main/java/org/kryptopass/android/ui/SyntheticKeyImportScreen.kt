@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -110,18 +111,10 @@ fun SyntheticKeyImportScreen(
                 fontWeight = FontWeight.SemiBold,
             )
         } else {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    "Solo clave sintética de prueba. Nunca uses esta transferencia con secretos reales.",
-                    modifier = Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            InlineMessage(
+                "Solo clave sintética de prueba. Nunca uses esta transferencia con secretos reales.",
+                kind = MessageKind.Warning,
+            )
         }
 
         Text("Desktop: ${current?.senderLabel.orEmpty()}", style = MaterialTheme.typography.titleMedium)
@@ -150,15 +143,7 @@ fun SyntheticKeyImportScreen(
                 current?.message?.let { message ->
                     if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
                 }
-                Button(
-                    enabled = phase == SyntheticKeyTransferPhase.IMPORT_READY && passphrase.text.isNotEmpty() && backend != null,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = ::submit,
-                ) {
-                    androidx.compose.material3.Icon(Icons.Outlined.Fingerprint, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Proteger con biometría")
-                }
+                KryptoButton("Proteger con biometría", Icons.Outlined.Fingerprint, enabled = phase == SyntheticKeyTransferPhase.IMPORT_READY && passphrase.text.isNotEmpty() && backend != null, kind = ButtonKind.Primary, onClick = ::submit)
             }
             SyntheticKeyTransferPhase.COMPLETE -> {
                 Text(
@@ -170,15 +155,15 @@ fun SyntheticKeyImportScreen(
                     else "La identidad se guardó en el almacén aislado de pruebas.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Listo") }
+                KryptoButton("Listo", Icons.Outlined.Check, kind = ButtonKind.Primary, onClick = onDone)
             }
             SyntheticKeyTransferPhase.UNCERTAIN -> {
                 Text(current?.message ?: "La clave se guardó; no se sabe si Desktop recibió el comprobante.")
-                Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Cerrar") }
+                KryptoButton("Cerrar", Icons.Outlined.Close, kind = ButtonKind.Primary, onClick = onDone)
             }
             SyntheticKeyTransferPhase.FAILED, SyntheticKeyTransferPhase.REJECTED -> {
                 Text(current?.message ?: "La transferencia se cerró sin guardar la clave.")
-                Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Cerrar") }
+                KryptoButton("Cerrar", Icons.Outlined.Close, kind = ButtonKind.Primary, onClick = onDone)
             }
             SyntheticKeyTransferPhase.RECEIVING -> {
                 Text(
@@ -195,7 +180,7 @@ fun SyntheticKeyImportScreen(
             }
             null -> {
                 Text("Esta transferencia ya no está activa.", style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Cerrar") }
+                KryptoButton("Cerrar", Icons.Outlined.Close, kind = ButtonKind.Primary, onClick = onDone)
             }
         }
 

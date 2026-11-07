@@ -127,31 +127,8 @@ fun SasVerificationDialog(
                             )
                         }
                     }
-                    Button(
-                        onClick = { onDecision(DeviceSasDecision.ACCEPT) },
-                        enabled = settled && choices.size == 7,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = lerp(colors.accent, Color.Black, 0.1f),
-                            contentColor = Color.White,
-                            disabledContainerColor = colors.cardBackgroundPressed,
-                            disabledContentColor = colors.textSecondary,
-                        ),
-                    ) {
-                        Text("Coinciden", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    }
-                    OutlinedButton(
-                        onClick = { onDecision(DeviceSasDecision.REJECT) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        border = BorderStroke(1.dp, rejectionColor.copy(alpha = 0.25f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = rejectionColor),
-                    ) {
-                        Text("No coinciden", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    }
+                    KryptoButton("Coinciden", enabled = settled && choices.size == 7, kind = ButtonKind.Primary, onClick = { onDecision(DeviceSasDecision.ACCEPT) })
+                    KryptoButton("No coinciden", kind = ButtonKind.Danger, onClick = { onDecision(DeviceSasDecision.REJECT) })
                 }
             }
         }

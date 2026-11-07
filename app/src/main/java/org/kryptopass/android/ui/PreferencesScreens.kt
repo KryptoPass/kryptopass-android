@@ -157,15 +157,15 @@ fun PreferencesScreen(
                 FormField(PreviewField(R.string.lookup_services, multiline = true), services, { services = it })
                 FormField(PreviewField(R.string.key_servers, multiline = true), servers, { servers = it })
                 Text(s(R.string.online_placeholders_hint), style = MaterialTheme.typography.bodySmall)
-                PrimaryButton(s(R.string.save_preview), onClick = actions.preview)
+                KryptoButton(s(R.string.save_preview), onClick = actions.preview, kind = ButtonKind.Primary)
             }
             Page.SHORTCUTS -> {
-                InfoCard(s(R.string.shortcuts_hint))
+                InlineMessage(s(R.string.shortcuts_hint))
                 listOf(R.string.new_entry to "Ctrl + N", R.string.new_folder to "Ctrl + Shift + N", R.string.search to "Ctrl + F", R.string.edit_entry to "F2", R.string.refresh to "F5", R.string.move_to_trash to "Supr").forEach { (id, shortcut) ->
                     var value by remember { mutableStateOf(shortcut) }
                     FormField(PreviewField(id), value, { value = it })
                 }
-                PrimaryButton(s(R.string.reset_defaults), onClick = actions.preview)
+                KryptoButton(s(R.string.reset_defaults), onClick = actions.preview, kind = ButtonKind.Primary)
             }
             Page.ABOUT -> {
                 Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -174,7 +174,7 @@ fun PreferencesScreen(
                     Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelLarge)
                     Text(s(R.string.about_tagline), style = MaterialTheme.typography.bodyLarge)
                 }
-                InfoCard(s(R.string.about_preview_hint))
+                InlineMessage(s(R.string.about_preview_hint))
                 ValueCard(PreviewField(R.string.license, "GPL-3.0-or-later"), actions)
                 ValueCard(PreviewField(R.string.design_reference, "KDE Connect Android · Material 3"), actions)
                 Text(s(R.string.kde_attribution), style = MaterialTheme.typography.bodySmall)
@@ -185,19 +185,19 @@ fun PreferencesScreen(
                     Icon(Icons.Outlined.Lock, null, modifier = Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(s(R.string.locked_title), style = MaterialTheme.typography.headlineMedium)
                     Text(s(R.string.locked_hint), style = MaterialTheme.typography.bodyLarge)
-                    PrimaryButton(s(R.string.open_preview), Icons.Outlined.LockOpen, onClick = actions.back)
+                    KryptoButton(s(R.string.open_preview), Icons.Outlined.LockOpen, onClick = actions.back, kind = ButtonKind.Primary)
                 }
             }
             Page.ERROR -> {
-                InfoCard(s(R.string.error_demo_hint), warning = true)
+                InlineMessage(s(R.string.error_demo_hint), kind = MessageKind.Warning)
                 Text(s(R.string.error_message), style = MaterialTheme.typography.headlineSmall)
                 Text(s(R.string.error_recovery_hint))
-                PrimaryButton(s(R.string.retry), Icons.Outlined.Refresh, onClick = actions.preview)
+                KryptoButton(s(R.string.retry), Icons.Outlined.Refresh, onClick = actions.preview, kind = ButtonKind.Primary)
                 var show by remember { mutableStateOf(false) }
                 TextButton(onClick = { show = !show }) { Text(s(R.string.error_details)) }
                 if (show) Text(s(R.string.error_details_sample), style = MaterialTheme.typography.bodySmall)
             }
-            else -> EmptyPanel(s(R.string.empty_title), s(R.string.empty_hint), s(R.string.new_entry)) { actions.open(UiRoute(Page.TYPE_PICKER)) }
+            else -> EmptyPanel(s(R.string.empty_title), s(R.string.empty_hint), s(R.string.new_entry), Icons.Outlined.Add) { actions.open(UiRoute(Page.TYPE_PICKER)) }
         }
     }
 }

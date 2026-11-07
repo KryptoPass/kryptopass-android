@@ -34,7 +34,7 @@ fun SasPreviewScreen() {
     }
 
     PageBody {
-        InfoCard("Simulador local · Sin vincular dispositivos.")
+        InlineMessage("Simulador local · Sin vincular dispositivos.")
         SectionTitle("Secuencia de ejemplo")
         ToggleRow(
             title = "Animar al abrir",
@@ -58,27 +58,13 @@ fun SasPreviewScreen() {
                         }
                     }
                 }
-                OutlinedButton(
-                    onClick = {
+                KryptoButton("Cambiar emojis", Icons.Outlined.Refresh, onClick = {
                         rotation = (rotation + 7) % MatrixSasCatalog.entries.size
                         lastDecision = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Cambiar emojis")
-                }
+                    })
             }
         }
-        Button(
-            onClick = { showDialog = true; lastDecision = null },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(Icons.Outlined.EmojiEmotions, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Abrir verificación")
-        }
+        KryptoButton("Abrir verificación", Icons.Outlined.EmojiEmotions, kind = ButtonKind.Primary, onClick = { showDialog = true; lastDecision = null })
         lastDecision?.let { decision ->
             KryptoCard {
                 Text("Resultado de prueba", fontWeight = FontWeight.SemiBold, color = extended.textPrimary)

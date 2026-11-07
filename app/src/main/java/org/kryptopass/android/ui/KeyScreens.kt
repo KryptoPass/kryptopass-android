@@ -51,11 +51,7 @@ fun KeyListScreen(actions: UiActions, allKeys: List<PreviewKey> = previewKeys, o
     val ownCount = quantityStringResource(R.plurals.own_keys_count, ownKeys.size, ownKeys.size)
     val contactCount = quantityStringResource(R.plurals.contact_keys_count, contactKeys.size, contactKeys.size)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    PageList {
         item {
             SearchHeaderSection(
                 title = s(R.string.keyring_title),
@@ -87,6 +83,8 @@ fun KeyListScreen(actions: UiActions, allKeys: List<PreviewKey> = previewKeys, o
                     s(R.string.no_matches),
                     s(R.string.key_search_hint),
                     s(R.string.clear_search),
+                    Icons.Outlined.FilterAltOff,
+                    icon = Icons.Outlined.SearchOff,
                 ) {
                     search = ""
                     filter = KeyFilter.ALL
@@ -298,7 +296,7 @@ fun KeyDetailScreen(route: UiRoute, actions: UiActions, allKeys: List<PreviewKey
                 }
             }
             1 -> {
-                OutlinedCard { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                KryptoCard { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("${key.name} <${key.email}>", style = MaterialTheme.typography.titleMedium)
                     Text(s(R.string.primary_identity), style = MaterialTheme.typography.labelMedium)
                     Text(s(R.string.validity_full), style = MaterialTheme.typography.bodySmall)
@@ -309,31 +307,31 @@ fun KeyDetailScreen(route: UiRoute, actions: UiActions, allKeys: List<PreviewKey
                         }
                     }
                 } }
-                PrimaryButton(s(R.string.add_identity), Icons.Outlined.PersonAdd) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.ADD_IDENTITY.name)) }
+                KryptoButton(s(R.string.add_identity), Icons.Outlined.PersonAdd, kind = ButtonKind.Primary) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.ADD_IDENTITY.name)) }
             }
             2 -> {
                 listOf(R.string.primary_key, R.string.encryption_subkey, R.string.signing_subkey).forEach { title ->
-                    OutlinedCard { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KryptoCard { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(s(title), style = MaterialTheme.typography.titleMedium)
                         Text("RSA · 3072 bits", style = MaterialTheme.typography.bodyMedium)
                         Text(s(R.string.key_uses), style = MaterialTheme.typography.bodySmall)
                         FlowRow { listOf(KeyAction.EXPIRY, KeyAction.REVOKE_SUBKEY).forEach { action -> TextButton(onClick = { actions.open(UiRoute(Page.KEY_OPERATION, key.id, action.name)) }) { Text(s(action.title)) } } }
                     } }
                 }
-                PrimaryButton(s(R.string.add_subkey), Icons.Outlined.Add) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.ADD_SUBKEY.name)) }
+                KryptoButton(s(R.string.add_subkey), Icons.Outlined.Add, kind = ButtonKind.Primary) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.ADD_SUBKEY.name)) }
             }
             3 -> {
-                InfoCard(s(R.string.certification_hint))
+                InlineMessage(s(R.string.certification_hint))
                 ActionRow(s(R.string.certification_recorded), Icons.Outlined.Verified, "Equipo de trabajo · 2233 4455") { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.CERTIFY.name)) }
             }
             4 -> {
-                InfoCard(s(R.string.contact_link_hint))
+                InlineMessage(s(R.string.contact_link_hint))
                 ActionRow(s(R.string.link_contact), Icons.Outlined.PersonAdd, s(R.string.no_contact_linked)) { actions.open(UiRoute(Page.CONTACT_LINK, key.id)) }
                 ActionRow(s(R.string.contacts), Icons.Outlined.Contacts) { actions.open(UiRoute(Page.CONTACTS)) }
             }
             else -> {
-                InfoCard(s(R.string.revocation_certificate_hint))
-                PrimaryButton(s(R.string.revocation_certificate), Icons.Outlined.Description) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.REVOCATION_CERTIFICATE.name)) }
+                InlineMessage(s(R.string.revocation_certificate_hint))
+                KryptoButton(s(R.string.revocation_certificate), Icons.Outlined.Description, kind = ButtonKind.Primary) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.REVOCATION_CERTIFICATE.name)) }
                 ActionRow(s(R.string.backup_private), Icons.Outlined.SaveAlt) { actions.open(UiRoute(Page.KEY_OPERATION, key.id, KeyAction.BACKUP_PRIVATE.name)) }
             }
         }
@@ -371,16 +369,16 @@ fun KeyOperationScreen(route: UiRoute, actions: UiActions) {
                 ActionRow(s(R.string.online_services), Icons.Outlined.Language) { actions.open(UiRoute(Page.ONLINE)) }
             }
             KeyAction.CERTIFY -> {
-                InfoCard(s(R.string.certification_hint))
+                InlineMessage(s(R.string.certification_hint))
                 ChoiceOptions(previewKeys.filter { it.privateKey }.map { it.name })
                 var localOnly by remember { mutableStateOf(true) }
                 ToggleRow(s(R.string.local_certification), localOnly) { localOnly = it }
             }
-            KeyAction.PASSPHRASE -> InfoCard(s(R.string.authorization_preview_hint))
-            KeyAction.BACKUP_PRIVATE -> InfoCard(s(R.string.private_backup_hint), warning = true)
-            KeyAction.REVOCATION_CERTIFICATE -> InfoCard(s(R.string.revocation_certificate_hint))
-            KeyAction.DELETE -> { InfoCard(s(R.string.delete_key_hint), warning = true); ChoiceOptions(listOf(s(R.string.public_and_private), s(R.string.private_only), s(R.string.public_only))) }
-            KeyAction.REVOKE_KEY, KeyAction.REVOKE_IDENTITY, KeyAction.REVOKE_SUBKEY -> InfoCard(s(R.string.revocation_preview_hint), warning = true)
+            KeyAction.PASSPHRASE -> InlineMessage(s(R.string.authorization_preview_hint))
+            KeyAction.BACKUP_PRIVATE -> InlineMessage(s(R.string.private_backup_hint), kind = MessageKind.Warning)
+            KeyAction.REVOCATION_CERTIFICATE -> InlineMessage(s(R.string.revocation_certificate_hint))
+            KeyAction.DELETE -> { InlineMessage(s(R.string.delete_key_hint), kind = MessageKind.Warning); ChoiceOptions(listOf(s(R.string.public_and_private), s(R.string.private_only), s(R.string.public_only))) }
+            KeyAction.REVOKE_KEY, KeyAction.REVOKE_IDENTITY, KeyAction.REVOKE_SUBKEY -> InlineMessage(s(R.string.revocation_preview_hint), kind = MessageKind.Warning)
             KeyAction.EXPORT_PUBLIC, KeyAction.COPY_PUBLIC -> ValueCard(PreviewField(R.string.public_key, "-----BEGIN PGP PUBLIC KEY BLOCK-----\nDEMO · SIN MATERIAL CRIPTOGRÁFICO\n-----END PGP PUBLIC KEY BLOCK-----", multiline = true), actions)
             KeyAction.PRIMARY_IDENTITY -> ChoiceOptions(listOf("${key.name} <${key.email}>", "Ana Ejemplo <otra@example.test>"))
             else -> Unit
@@ -391,7 +389,7 @@ fun KeyOperationScreen(route: UiRoute, actions: UiActions) {
         }
         if (action in listOf(KeyAction.EXPORT_PUBLIC, KeyAction.BACKUP_PRIVATE, KeyAction.REVOCATION_CERTIFICATE)) ActionRow(s(R.string.choose_destination), Icons.Outlined.FolderOpen, s(R.string.example_destination)) { actions.open(UiRoute(Page.FILE_PICKER, context = "destination")) }
         if (action.destructive || action == KeyAction.BACKUP_PRIVATE) ToggleRow(s(R.string.acknowledge_preview), acknowledged) { acknowledged = it }
-        PrimaryButton(s(action.title), enabled = !(action.destructive || action == KeyAction.BACKUP_PRIVATE) || acknowledged) {
+        KryptoButton(s(action.title), enabled = !(action.destructive || action == KeyAction.BACKUP_PRIVATE) || acknowledged, kind = ButtonKind.Primary) {
             if (action.destructive) confirm = true else actions.preview()
         }
     }
@@ -410,9 +408,9 @@ fun ContactsScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
             RepeatableInput(s(R.string.emails), s(R.string.add_email))
             RepeatableInput(s(R.string.phones), s(R.string.add_phone))
             ActionRow(s(R.string.fingerprint), Icons.Outlined.Key) { actions.open(UiRoute(Page.RECIPIENTS)) }
-            PrimaryButton(s(R.string.save_preview)) { state.dirty = false; actions.preview(); actions.back() }
+            KryptoButton(s(R.string.save_preview), kind = ButtonKind.Primary) { state.dirty = false; actions.preview(); actions.back() }
         } else {
-            InfoCard(s(R.string.contacts_preview_hint))
+            InlineMessage(s(R.string.contacts_preview_hint))
             SearchField(query) { query = it }
             previewKeys.filter { it.name.contains(query, true) || it.email.contains(query, true) }.forEach { key ->
                 ActionRow(key.name, Icons.Outlined.PersonOutline, key.email) {
@@ -421,7 +419,7 @@ fun ContactsScreen(route: UiRoute, state: PreviewUiState, actions: UiActions) {
                 }
             }
             if (route.page == Page.CONTACTS) {
-                PrimaryButton(s(R.string.new_contact), Icons.Outlined.PersonAdd) { actions.open(UiRoute(Page.CONTACT_EDITOR, "new")) }
+                KryptoButton(s(R.string.new_contact), Icons.Outlined.PersonAdd, kind = ButtonKind.Primary) { actions.open(UiRoute(Page.CONTACT_EDITOR, "new")) }
                 TextButton(onClick = actions.preview) { Icon(Icons.Outlined.Refresh, null); Text(s(R.string.refresh)) }
             }
         }

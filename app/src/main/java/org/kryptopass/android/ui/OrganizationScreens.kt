@@ -42,29 +42,7 @@ fun OrganizationScreen(route: UiRoute, state: PreviewUiState, actions: UiActions
     PageBody {
         when (route.page) {
             Page.FOLDERS -> {
-                Button(
-                    onClick = { actions.open(UiRoute(Page.FOLDER_EDITOR, "new")) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extended.accent,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text(
-                            s(R.string.new_folder),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                KryptoButton(s(R.string.new_folder), Icons.Outlined.CreateNewFolder, kind = ButtonKind.Primary, onClick = { actions.open(UiRoute(Page.FOLDER_EDITOR, "new")) })
                 state.folders.toList().forEach { folder ->
                     val folderColor = Color(folder.color.toInt())
                     val count = state.entries.count { it.folder == folder.id && !it.trashed }
@@ -211,7 +189,7 @@ fun OrganizationScreen(route: UiRoute, state: PreviewUiState, actions: UiActions
                 ) {
                     actions.open(UiRoute(Page.RECIPIENTS, reference = "", context = "folder"))
                 }
-                PrimaryButton(s(R.string.save_preview), Icons.Outlined.Check, title.isNotBlank()) {
+                KryptoButton(s(R.string.save_preview), Icons.Outlined.Check, enabled = title.isNotBlank(), kind = ButtonKind.Primary) {
                     if (folder == null) {
                         state.folders.add(
                             PreviewFolder("folder-${state.nextEntryId++}", title, state.selectedFolder, state.selectedColor)
@@ -412,10 +390,11 @@ fun OrganizationScreen(route: UiRoute, state: PreviewUiState, actions: UiActions
                     )
                 }
 
-                PrimaryButton(
+                KryptoButton(
                     label = s(R.string.use_selection),
                     icon = Icons.Outlined.Check,
                     enabled = selected.isNotEmpty(),
+                    kind = ButtonKind.Primary,
                 ) {
                     if (editor != null) {
                         editor.recipients.clear()
@@ -540,7 +519,7 @@ fun OrganizationScreen(route: UiRoute, state: PreviewUiState, actions: UiActions
                         Text(s(R.string.remove_image), color = Color(0xFFEF4444))
                     }
                 }
-                PrimaryButton(s(R.string.use_selection)) {
+                KryptoButton(s(R.string.use_selection), kind = ButtonKind.Primary) {
                     if (editor != null) editor.appearance = picker.appearance
                     else {
                         state.selectedAppearance = picker.appearance.icon
@@ -983,7 +962,7 @@ fun OrganizationScreen(route: UiRoute, state: PreviewUiState, actions: UiActions
                     )
                 }
 
-                PrimaryButton(s(R.string.use_selection), Icons.Outlined.Check) {
+                KryptoButton(s(R.string.use_selection), Icons.Outlined.Check, kind = ButtonKind.Primary) {
                     if (route.context == "related") {
                         if (editor != null) editor.relatedEntry = selected
                         else {

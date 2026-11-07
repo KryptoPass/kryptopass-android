@@ -47,8 +47,10 @@ internal fun DevicePrivacyControls(
         Text(connectionPrivacyMessage(state), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         if (state.settings.relayOnly) {
             Text("Está activo el modo de solo retransmisión.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-            DeviceActionButton("Usar conexión automática", Icons.Outlined.Wifi,
-                onClick = { onChange(state.settings.copy(relayOnly = false)) })
+            KryptoButton("Usar conexión automática", Icons.Outlined.Wifi,
+                onClick = { onChange(state.settings.copy(relayOnly = false)) },
+                kind = ButtonKind.Secondary,
+            )
         }
     }
 }
@@ -65,7 +67,7 @@ internal fun DeviceDiagnosticsContent(
 ) {
     val colors = LocalKryptoColors.current
     PageBody {
-        InfoCard("Herramientas de desarrollo. Las pruebas sintéticas usan datos separados de tu bóveda.")
+        InlineMessage("Herramientas de desarrollo. Las pruebas sintéticas usan datos separados de tu bóveda.")
         SectionTitle("Recepción de clave sintética")
         KryptoCard {
             Text(when {

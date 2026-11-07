@@ -28,42 +28,6 @@ internal fun deviceToneColor(tone: DeviceTone): Color {
 }
 
 @Composable
-internal fun DeviceActionButton(
-    label: String,
-    icon: ImageVector? = null,
-    modifier: Modifier = Modifier.fillMaxWidth(),
-    enabled: Boolean = true,
-    tone: DeviceTone = DeviceTone.NEUTRAL,
-    primary: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colors = LocalKryptoColors.current
-    val tint = deviceToneColor(tone)
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
-        border = if (tone == DeviceTone.NEGATIVE && enabled) BorderStroke(1.dp, tint.copy(alpha = 0.25f)) else null,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (primary) lerp(colors.accent, Color.Black, 0.1f)
-                else if (tone == DeviceTone.NEUTRAL) lerp(colors.cardBackground, colors.textPrimary, 0.08f)
-                else lerp(colors.cardBackground, tint, 0.14f),
-            contentColor = if (primary) Color.White else if (tone == DeviceTone.NEUTRAL) colors.textPrimary else tint,
-            disabledContainerColor = colors.cardBackgroundPressed,
-            disabledContentColor = colors.textSecondary,
-        ),
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
 internal fun DeviceStateHeader(
     title: String,
     icon: ImageVector,

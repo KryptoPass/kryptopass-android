@@ -50,7 +50,7 @@ internal fun LinkedDeviceDetailScreen(
             device == null -> KryptoCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DeviceStateHeader("Ya no está vinculado", Icons.Outlined.LinkOff, DeviceTone.NEUTRAL)
-                    DeviceActionButton("Volver a dispositivos", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
+                    KryptoButton("Volver a dispositivos", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack, kind = ButtonKind.Secondary)
                 }
             }
             else -> {
@@ -91,13 +91,13 @@ internal fun LinkedDeviceDetailScreen(
                         )
                         when (device.connectionStatus) {
                             DeviceConnectionStatus.DISCONNECTED, DeviceConnectionStatus.FAILURE ->
-                                DeviceActionButton("Conectar", Icons.Outlined.Link, enabled = canConnect,
-                                    primary = true, onClick = onConnect)
+                                KryptoButton("Conectar", Icons.Outlined.Link, enabled = canConnect, onClick = onConnect, kind = ButtonKind.Primary)
                             DeviceConnectionStatus.CLOSING ->
-                                DeviceActionButton("Desconectando…", Icons.Outlined.LinkOff, enabled = false, onClick = {})
-                            else -> DeviceActionButton(
+                                KryptoButton("Desconectando…", Icons.Outlined.LinkOff, enabled = false, onClick = {}, kind = ButtonKind.Secondary)
+                            else -> KryptoButton(
                                 if (device.connectionStatus == DeviceConnectionStatus.CONNECTED) "Desconectar" else "Detener conexión",
-                                Icons.Outlined.LinkOff, tone = DeviceTone.NEGATIVE, onClick = onDisconnect,
+                                Icons.Outlined.LinkOff, onClick = onDisconnect,
+                                kind = ButtonKind.Danger,
                             )
                         }
                         Surface(
@@ -127,8 +127,10 @@ internal fun LinkedDeviceDetailScreen(
                             HorizontalDivider(color = colors.cardBorder)
                             Text("Borrar todas las vinculaciones de este teléfono. Tu bóveda y claves se conservan.",
                                 style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                            DeviceActionButton("Borrar todas las vinculaciones", Icons.Outlined.DeleteSweep,
-                                enabled = canConnect, tone = DeviceTone.NEGATIVE, onClick = onResetAll)
+                            KryptoButton("Borrar todas las vinculaciones", Icons.Outlined.DeleteSweep,
+                                enabled = canConnect, onClick = onResetAll,
+                                kind = ButtonKind.Danger,
+                            )
                         }
                     }
                 }
@@ -140,12 +142,14 @@ internal fun LinkedDeviceDetailScreen(
                 SectionTitle("Identidad del dispositivo")
                 KryptoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        DeviceActionButton(if (showIdentity) "Ocultar huella" else "Ver huella del dispositivo",
-                            Icons.Outlined.Fingerprint, onClick = { showIdentity = !showIdentity })
+                        KryptoButton(if (showIdentity) "Ocultar huella" else "Ver huella del dispositivo",
+                            Icons.Outlined.Fingerprint, onClick = { showIdentity = !showIdentity },
+                            kind = ButtonKind.Secondary,
+                        )
                         if (showIdentity) {
                             Text(device.fingerprint, fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
-                            DeviceActionButton("Copiar huella", Icons.Outlined.ContentCopy, onClick = onCopyFingerprint)
+                            KryptoButton("Copiar huella", Icons.Outlined.ContentCopy, onClick = onCopyFingerprint, kind = ButtonKind.Secondary)
                         }
                     }
                 }
@@ -154,8 +158,10 @@ internal fun LinkedDeviceDetailScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Al olvidarlo tendrás que vincularlo de nuevo. Tu bóveda y claves se conservan.",
                             style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                        DeviceActionButton("Olvidar dispositivo", Icons.Outlined.LinkOff,
-                            enabled = canConnect, tone = DeviceTone.NEGATIVE, onClick = onForget)
+                        KryptoButton("Olvidar dispositivo", Icons.Outlined.LinkOff,
+                            enabled = canConnect, onClick = onForget,
+                            kind = ButtonKind.Danger,
+                        )
                     }
                 }
             }

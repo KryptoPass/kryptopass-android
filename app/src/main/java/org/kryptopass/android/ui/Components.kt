@@ -6,6 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
@@ -21,9 +26,13 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
@@ -81,6 +90,24 @@ fun HintIconToggleButton(label: String, icon: ImageVector, checked: Boolean, onC
     }
 }
 
+/** The layout scale of every screen. Screens use these instead of their own numbers. */
+object KryptoSpacing {
+    /** Left and right margin of a page. */
+    val page = 20.dp
+    val pageTop = 12.dp
+    val pageBottom = 24.dp
+    /** Bottom room for a floating action button over a list. */
+    val fabClearance = 112.dp
+    /** Between sibling blocks: cards, sections, list rows. */
+    val gap = 12.dp
+    /** Inside a card, around its content. */
+    val card = 16.dp
+    /** Between the parts of a row inside a card (icon, text, trailing). */
+    val rowContent = 12.dp
+    val maxPageWidth = 720.dp
+}
+
+/** A scrolling page: the one container for forms, settings and detail screens. */
 @Composable
 fun PageBody(
     scrollState: ScrollState = rememberScrollState(),
@@ -88,8 +115,33 @@ fun PageBody(
 ) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(scrollState).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp), content = content,
+            Modifier.widthIn(max = KryptoSpacing.maxPageWidth).fillMaxWidth().verticalScroll(scrollState).padding(
+                start = KryptoSpacing.page, end = KryptoSpacing.page,
+                top = KryptoSpacing.pageTop, bottom = KryptoSpacing.pageBottom,
+            ),
+            verticalArrangement = Arrangement.spacedBy(KryptoSpacing.gap), content = content,
+        )
+    }
+}
+
+/** A lazy page: the one container for long lists. Same margins and gaps as [PageBody]. */
+@Composable
+fun PageList(
+    modifier: Modifier = Modifier.fillMaxSize(),
+    state: LazyListState = rememberLazyListState(),
+    bottomInset: Dp = KryptoSpacing.pageBottom,
+    content: LazyListScope.() -> Unit,
+) {
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            Modifier.widthIn(max = KryptoSpacing.maxPageWidth).fillMaxSize(),
+            state = state,
+            contentPadding = PaddingValues(
+                start = KryptoSpacing.page, end = KryptoSpacing.page,
+                top = KryptoSpacing.pageTop, bottom = bottomInset,
+            ),
+            verticalArrangement = Arrangement.spacedBy(KryptoSpacing.gap),
+            content = content,
         )
     }
 }
@@ -107,35 +159,60 @@ fun SectionTitle(label: String, color: Color? = null) {
     )
 }
 
+/** What an [InlineMessage] says: [Info] explains, [Warning] asks for care, [Error] reports something that failed. */
+enum class MessageKind { Info, Warning, Error }
+
+/** The one optional button of an [InlineMessage], usually "Reintentar". */
+data class MessageAction(val label: String, val onClick: () -> Unit)
+
+/**
+ * The app's one way to show a message inside a screen: a tinted card with an icon, never loose
+ * text on the background. It stays until the cause goes away, so errors do not depend on a timer.
+ * Errors and warnings are announced by screen readers when they appear.
+ */
 @Composable
-fun InfoCard(text: String, warning: Boolean = false) {
-    val extended = LocalKryptoColors.current
-    val isDark = extended.isDark
-    val borderColor = if (warning) Color(0xFFF59E0B) else Color(0xFF3B82F6)
-    val bgColor = if (warning) {
-        if (isDark) Color(0xFF291B05) else Color(0xFFFEF3C7)
-    } else {
-        if (isDark) Color(0xFF0F1E36) else Color(0xFFEFF6FF)
+fun InlineMessage(
+    text: String,
+    modifier: Modifier = Modifier,
+    kind: MessageKind = MessageKind.Info,
+    title: String? = null,
+    action: MessageAction? = null,
+) {
+    val colors = LocalKryptoColors.current
+    val tint = when (kind) {
+        MessageKind.Info -> colors.accent
+        MessageKind.Warning -> if (colors.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+        MessageKind.Error -> lerp(MaterialTheme.colorScheme.error, colors.textPrimary, 0.2f)
     }
-    val textColor = if (warning) {
-        if (isDark) Color(0xFFEFF0F1) else Color(0xFF92400E)
-    } else {
-        if (isDark) Color(0xFFEFF0F1) else Color(0xFF1E40AF)
+    val icon = when (kind) {
+        MessageKind.Info -> Icons.Outlined.Info
+        MessageKind.Warning -> Icons.Outlined.WarningAmber
+        MessageKind.Error -> Icons.Outlined.ErrorOutline
     }
+    val announce = if (kind == MessageKind.Info) modifier else modifier.semantics { liveRegion = LiveRegionMode.Polite }
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor.copy(alpha = if (isDark) 0.6f else 0.4f)),
-        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = lerp(colors.cardBackground, tint, 0.12f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+        modifier = announce.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (warning) Icons.Outlined.WarningAmber else Icons.Outlined.Info,
-                contentDescription = null,
-                tint = borderColor,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = textColor)
+        Column(Modifier.padding(KryptoSpacing.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(KryptoSpacing.rowContent)) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (title != null) {
+                        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                    }
+                    Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
+                }
+            }
+            if (action != null) {
+                TextButton(
+                    onClick = action.onClick,
+                    modifier = Modifier.align(Alignment.End),
+                    colors = ButtonDefaults.textButtonColors(contentColor = tint),
+                ) { Text(action.label, fontWeight = FontWeight.Medium) }
+            }
         }
     }
 }
@@ -146,10 +223,11 @@ fun KryptoCard(
     onClick: (() -> Unit)? = null,
     border: BorderStroke? = null,
     containerColor: Color? = null,
+    contentPadding: PaddingValues = PaddingValues(KryptoSpacing.card),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val extended = LocalKryptoColors.current
-    val cardContent: @Composable () -> Unit = { Column(Modifier.padding(16.dp), content = content) }
+    val cardContent: @Composable () -> Unit = { Column(Modifier.padding(contentPadding), content = content) }
     if (onClick == null) {
         Surface(
             modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
@@ -161,6 +239,26 @@ fun KryptoCard(
             onClick = onClick, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
             color = containerColor ?: extended.cardBackground,
             border = border ?: BorderStroke(1.dp, extended.cardBorder), content = cardContent,
+        )
+    }
+}
+
+/** A field card (label, value, trailing action): a little less padding on the action side. */
+val FieldCardPadding = PaddingValues(start = KryptoSpacing.card, top = 12.dp, end = 6.dp, bottom = 12.dp)
+
+/** A card whose content is one row (icon or badge, text, trailing). Entries, keys and devices use it. */
+@Composable
+fun KryptoRowCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit,
+) {
+    KryptoCard(modifier = modifier, onClick = onClick) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KryptoSpacing.rowContent),
+            content = content,
         )
     }
 }
@@ -337,50 +435,38 @@ fun ActionRow(
     onClick: () -> Unit,
 ) {
     val extended = LocalKryptoColors.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = extended.cardBackground,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (icon != null) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = iconTint ?: extended.textPrimary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = extended.textPrimary,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 13.sp,
-                        color = extended.textSecondary,
-                    )
-                }
-            }
+    KryptoRowCard(onClick = onClick) {
+        if (icon != null) {
             Icon(
-                Icons.Outlined.ChevronRight,
+                icon,
                 contentDescription = null,
-                tint = extended.textSecondary,
-                modifier = Modifier.size(20.dp),
+                tint = iconTint ?: extended.textPrimary,
+                modifier = Modifier.size(24.dp),
             )
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal,
+                color = extended.textPrimary,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 13.sp,
+                    color = extended.textSecondary,
+                )
+            }
+        }
+        Icon(
+            Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = extended.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -526,16 +612,9 @@ fun StatusChip(text: String, icon: ImageVector? = null) {
 fun ValueCard(field: PreviewField, actions: UiActions) {
     var visible by remember(field) { mutableStateOf(false) }
     val extended = LocalKryptoColors.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = extended.cardBackground,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    KryptoCard(contentPadding = FieldCardPadding) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -764,43 +843,144 @@ fun TypeChooserBottomSheet(
     }
 }
 
+/** Emphasis of a [KryptoButton]: one [Primary] per view, [Secondary] for the rest, [Danger] for destructive actions. */
+enum class ButtonKind { Primary, Secondary, Danger }
+
+/**
+ * The app's only full-width action button. Screens never build their own `Button`, so shape,
+ * type, height and colors stay identical everywhere; pass a [kind] instead of styling.
+ */
 @Composable
-fun PrimaryButton(
+fun KryptoButton(
     label: String,
     icon: ImageVector? = null,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true,
-    containerColor: Color? = null,
+    busy: Boolean = false,
+    kind: ButtonKind = ButtonKind.Secondary,
     onClick: () -> Unit,
 ) {
-    val extended = LocalKryptoColors.current
+    val colors = LocalKryptoColors.current
+    val danger = lerp(MaterialTheme.colorScheme.error, colors.textPrimary, 0.2f)
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = if (kind == ButtonKind.Danger && enabled) BorderStroke(1.dp, danger.copy(alpha = 0.25f)) else null,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = containerColor ?: MaterialTheme.colorScheme.primary,
-            contentColor = if (containerColor == null) MaterialTheme.colorScheme.onPrimary else contentColorFor(containerColor),
+            containerColor = when (kind) {
+                ButtonKind.Primary -> lerp(colors.accent, Color.Black, 0.1f)
+                ButtonKind.Secondary -> lerp(colors.cardBackground, colors.textPrimary, 0.08f)
+                ButtonKind.Danger -> lerp(colors.cardBackground, danger, 0.14f)
+            },
+            contentColor = when (kind) {
+                ButtonKind.Primary -> Color.White
+                ButtonKind.Secondary -> colors.textPrimary
+                ButtonKind.Danger -> danger
+            },
+            disabledContainerColor = colors.cardBackgroundPressed,
+            disabledContentColor = colors.textSecondary,
         ),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+        } else {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
 
+/** A button under an [EmptyState]. Every action has an icon, and only one per state is [primary]. */
+data class EmptyStateAction(
+    val label: String,
+    val icon: ImageVector,
+    val primary: Boolean = false,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/**
+ * The one empty, blocked or loading state of the app: a large icon (or a spinner while [busy]),
+ * a title, a message and up to two actions. Centered and width-limited so it reads the same
+ * inside a list, a card or a whole page. Pass [error] to tint the icon as a failure.
+ */
 @Composable
-fun EmptyPanel(title: String, message: String, action: String, onAction: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Icon(Icons.Outlined.Inventory2, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        Text(message, style = MaterialTheme.typography.bodyMedium)
-        FilledTonalButton(onClick = onAction) { Text(action) }
+fun EmptyState(
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = Icons.Outlined.Inventory2,
+    busy: Boolean = false,
+    error: Boolean = false,
+    action: EmptyStateAction? = null,
+    secondaryAction: EmptyStateAction? = null,
+) {
+    val colors = LocalKryptoColors.current
+    Column(
+        modifier = modifier.fillMaxWidth().padding(vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        when {
+            busy -> CircularProgressIndicator(Modifier.size(48.dp))
+            icon != null -> Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+                tint = if (error) MaterialTheme.colorScheme.error else colors.accent,
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        val buttons = listOfNotNull(action, secondaryAction)
+        if (buttons.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                buttons.forEach { button ->
+                    KryptoButton(
+                        button.label,
+                        button.icon,
+                        enabled = button.enabled,
+                        kind = if (button.primary) ButtonKind.Primary else ButtonKind.Secondary,
+                        onClick = button.onClick,
+                    )
+                }
+            }
+        }
     }
 }
+
+/** Single-action shorthand kept for the search/clear and first-entry call sites. */
+@Composable
+fun EmptyPanel(
+    title: String,
+    message: String,
+    action: String,
+    actionIcon: ImageVector,
+    icon: ImageVector = Icons.Outlined.Inventory2,
+    onAction: () -> Unit,
+) = EmptyState(title, message, icon = icon, action = EmptyStateAction(action, actionIcon, primary = true, onClick = onAction))
 
 @Composable
 fun ConfirmDialog(title: String, message: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {

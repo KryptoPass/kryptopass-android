@@ -207,11 +207,10 @@ fun RealVaultList(
                 onOpenFilters = { focusManager.clearFocus(); filtersOpen = true },
             )
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(
+            PageList(
                 Modifier.fillMaxWidth().weight(1f),
                 state = listState.scroll,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                bottomInset = KryptoSpacing.fabClearance,
             ) {
                 if (!keyboardVisible) {
                     item(key = "vault-scopes") {
@@ -280,73 +279,43 @@ fun RealVaultList(
                     }
                 }
                 if (unsupportedCount > 0) item {
-                    InfoCard(quantityStringResource(R.plurals.vault_unsupported_count, unsupportedCount, unsupportedCount))
+                    InlineMessage(quantityStringResource(R.plurals.vault_unsupported_count, unsupportedCount, unsupportedCount))
                 }
-                if (error != null && shown.isNotEmpty()) item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                    ) {
-                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Outlined.ErrorOutline, null)
-                            Text(error, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
+                if (error != null && shown.isNotEmpty()) item { InlineMessage(error, kind = MessageKind.Error) }
                 if (shown.isEmpty()) item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (busy) CircularProgressIndicator(Modifier.size(40.dp))
-                        else Icon(
-                            when {
-                                error != null -> Icons.Outlined.ErrorOutline
-                                hasFilters -> Icons.Outlined.SearchOff
-                                mode == "trash" -> Icons.Outlined.DeleteOutline
-                                mode == "favorites" -> Icons.Outlined.StarOutline
-                                else -> Icons.Outlined.Inventory2
-                            },
-                            null, Modifier.size(48.dp), tint = extended.textSecondary,
-                        )
-                        Text(
-                            s(when {
-                                busy -> R.string.vault_loading
-                                error != null -> R.string.error_title
-                                hasFilters -> R.string.vault_no_results
-                                mode == "trash" -> R.string.vault_trash_empty
-                                mode == "favorites" -> R.string.vault_favorites_empty
-                                else -> R.string.vault_empty_title
-                            }),
-                            style = MaterialTheme.typography.titleLarge,
-                            textAlign = TextAlign.Center, color = extended.textPrimary,
-                        )
-                        Text(
-                            error ?: s(when {
-                                busy -> R.string.vault_loading_hint
-                                hasFilters -> R.string.vault_no_results_hint
-                                mode == "trash" -> R.string.vault_trash_empty_hint
-                                mode == "favorites" -> R.string.vault_favorites_empty_hint
-                                else -> R.string.vault_empty_hint
-                            }),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.textSecondary, textAlign = TextAlign.Center,
-                        )
-                        if (!busy && error == null) {
-                            when {
-                                hasFilters -> FilledTonalButton(onClick = ::clearFilters) { Text(s(R.string.vault_clear_search_filters)) }
-                                mode != "all" -> TextButton(onClick = { mode = "all"; resetScroll() }) { Text(s(R.string.vault_show_all)) }
-                                onCreate != null -> Button(onClick = onCreate) {
-                                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(s(R.string.new_entry))
-                                }
-                            }
-                        }
-                    }
+                    val failed = error != null
+                    EmptyState(
+                        title = s(when {
+                            busy -> R.string.vault_loading
+                            failed -> R.string.error_title
+                            hasFilters -> R.string.vault_no_results
+                            mode == "trash" -> R.string.vault_trash_empty
+                            mode == "favorites" -> R.string.vault_favorites_empty
+                            else -> R.string.vault_empty_title
+                        }),
+                        message = error ?: s(when {
+                            busy -> R.string.vault_loading_hint
+                            hasFilters -> R.string.vault_no_results_hint
+                            mode == "trash" -> R.string.vault_trash_empty_hint
+                            mode == "favorites" -> R.string.vault_favorites_empty_hint
+                            else -> R.string.vault_empty_hint
+                        }),
+                        icon = when {
+                            failed -> Icons.Outlined.ErrorOutline
+                            hasFilters -> Icons.Outlined.SearchOff
+                            mode == "trash" -> Icons.Outlined.DeleteOutline
+                            mode == "favorites" -> Icons.Outlined.StarOutline
+                            else -> Icons.Outlined.Inventory2
+                        },
+                        busy = busy,
+                        error = failed,
+                        action = if (busy || failed) null else when {
+                            hasFilters -> EmptyStateAction(s(R.string.vault_clear_search_filters), Icons.Outlined.FilterAltOff, primary = true, onClick = ::clearFilters)
+                            mode != "all" -> EmptyStateAction(s(R.string.vault_show_all), Icons.Outlined.Apps, primary = true, onClick = { mode = "all"; resetScroll() })
+                            onCreate != null -> EmptyStateAction(s(R.string.new_entry), Icons.Outlined.Add, primary = true, onClick = onCreate)
+                            else -> null
+                        },
+                    )
                 }
                 items(shown, key = { it.id }, contentType = { "entry" }) { entry ->
                     VaultEntryCard(
@@ -384,7 +353,7 @@ private fun VaultSearchBar(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = KryptoSpacing.page, end = KryptoSpacing.page - 8.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -641,66 +610,54 @@ private fun VaultEntryCard(
     onClick: () -> Unit,
 ) {
     val extended = LocalKryptoColors.current
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = extended.cardBackground,
-        border = BorderStroke(1.dp, extended.cardBorder),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            EntryBadge(
-                entry.badgeKind,
-                appearance = entry.badgeAppearance(iconImages),
-                title = entry.title,
-                size = 44.dp,
-                radius = 12.dp,
+    KryptoRowCard(onClick = onClick) {
+        EntryBadge(
+            entry.badgeKind,
+            appearance = entry.badgeAppearance(iconImages),
+            title = entry.title,
+            size = 44.dp,
+            radius = 12.dp,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                entry.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = extended.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    entry.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = extended.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (entry.subtitle.isNotBlank() || entry.folder.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (entry.subtitle.isNotBlank()) Text(
-                            entry.subtitle,
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = extended.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        ) else Spacer(Modifier.weight(1f))
-                        if (entry.folder.isNotEmpty()) VaultEntryFolderTag(entry.folder.joinToString(" / "))
-                    }
+            if (entry.subtitle.isNotBlank() || entry.folder.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (entry.subtitle.isNotBlank()) Text(
+                        entry.subtitle,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extended.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    ) else Spacer(Modifier.weight(1f))
+                    if (entry.folder.isNotEmpty()) VaultEntryFolderTag(entry.folder.joinToString(" / "))
                 }
             }
-            if (entry.hasConflict || entry.favorite) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (entry.hasConflict) Icon(
-                    Icons.Outlined.WarningAmber,
-                    s(R.string.vault_conflict),
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(18.dp),
-                )
-                if (entry.favorite) Icon(
-                    Icons.Outlined.Star,
-                    s(R.string.favorites),
-                    tint = extended.accent,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+        }
+        if (entry.hasConflict || entry.favorite) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (entry.hasConflict) Icon(
+                Icons.Outlined.WarningAmber,
+                s(R.string.vault_conflict),
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+            )
+            if (entry.favorite) Icon(
+                Icons.Outlined.Star,
+                s(R.string.favorites),
+                tint = extended.accent,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -773,14 +730,14 @@ fun RealEntryDetail(
                 icon = Icons.Outlined.Folder,
             )
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        error?.let { InlineMessage(it, kind = MessageKind.Error) }
         when {
-            entry.hasConflict -> InfoCard("Este elemento se editó a la vez en dos dispositivos. Se conservan ambas versiones; resuélvelo en Desktop.", warning = true)
-            !entry.contentSupported -> InfoCard("Este elemento tiene campos que Android aún no puede mostrar ni editar. Se conserva intacto y puedes abrirlo en Desktop.")
+            entry.hasConflict -> InlineMessage("Este elemento se editó a la vez en dos dispositivos. Se conservan ambas versiones; resuélvelo en Desktop.", kind = MessageKind.Warning)
+            !entry.contentSupported -> InlineMessage("Este elemento tiene campos que Android aún no puede mostrar ni editar. Se conserva intacto y puedes abrirlo en Desktop.")
         }
-        if (!canEdit) InfoCard("Este teléfono no tiene la clave necesaria para guardar cambios en este elemento.")
+        if (!canEdit) InlineMessage("Este teléfono no tiene la clave necesaria para guardar cambios en este elemento.")
         else if (entry.isEditable && entry.kind == LocalEntryKind.SSH_KEY) {
-            InfoCard("La clave SSH se importa en Desktop; aquí puedes cambiar el usuario, los hosts y las notas.")
+            InlineMessage("La clave SSH se importa en Desktop; aquí puedes cambiar el usuario, los hosts y las notas.")
         }
         if (entry.kind == LocalEntryKind.LOGIN) {
             SecretValueCard("Usuario", entry.username, notify = notify)
@@ -805,10 +762,12 @@ fun RealEntryDetail(
             SectionTitle("Notas adicionales")
             KryptoCard { MarkdownPreview(entry.notes) }
         }
-        PrimaryButton(s(R.string.edit_entry), Icons.Outlined.Edit,
-            enabled = !busy && canEdit && entry.isEditable && entry.kind != LocalEntryKind.UNSUPPORTED, onClick = onEdit)
+        KryptoButton(s(R.string.edit_entry), Icons.Outlined.Edit,
+            enabled = !busy && canEdit && entry.isEditable && entry.kind != LocalEntryKind.UNSUPPORTED, onClick = onEdit,
+            kind = ButtonKind.Primary,
+        )
         if (entry.trashed) {
-            PrimaryButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && canEdit && entry.isEditable) {
+            KryptoButton(s(R.string.restore_entry), Icons.Outlined.RestoreFromTrash, enabled = !busy && canEdit && entry.isEditable, kind = ButtonKind.Primary) {
                 onSave(entry.withTrash(false))
             }
         } else TextButton(
@@ -846,13 +805,8 @@ private fun TotpCodeCard(config: TotpConfig, notify: (String) -> Unit) {
         }
     }
     val snapshot = remember(config, now) { TotpGenerator.generate(config, now) }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = extended.totpCardBackground,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    KryptoCard(containerColor = extended.totpCardBackground) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 config.issuer?.takeIf { it.isNotBlank() } ?: "Código de verificación",
                 fontSize = 12.sp,
@@ -916,14 +870,9 @@ private fun SecretValueCard(
     val extended = LocalKryptoColors.current
     val context = LocalContext.current
     var visible by remember(value) { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = extended.cardBackground,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    KryptoCard(contentPadding = FieldCardPadding) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {

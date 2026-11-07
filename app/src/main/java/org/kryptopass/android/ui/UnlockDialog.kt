@@ -87,24 +87,7 @@ fun UnlockPassphraseDialog(
                     error = error,
                     onSubmit = ::submit,
                 )
-                Button(
-                    onClick = ::submit,
-                    enabled = !busy && state.text.isNotEmpty(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    } else {
-                        Icon(Icons.Outlined.Fingerprint, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(confirmLabel ?: if (importing) "Importar y proteger" else "Desbloquear", fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                KryptoButton(confirmLabel ?: if (importing) "Importar y proteger" else "Desbloquear", Icons.Outlined.Fingerprint, enabled = !busy && state.text.isNotEmpty(), busy = busy, kind = ButtonKind.Primary, onClick = ::submit)
                 TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text("Cancelar", color = extended.textSecondary)
                 }

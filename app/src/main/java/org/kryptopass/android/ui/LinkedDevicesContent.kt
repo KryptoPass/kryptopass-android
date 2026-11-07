@@ -34,21 +34,26 @@ internal fun LinkedDevicesContent(
         if (pairing) KryptoCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DeviceStateHeader("Estableciendo conexión", Icons.Outlined.Link, DeviceTone.ACCENT, busy = true)
-                DeviceActionButton("Cancelar", Icons.Outlined.Close, tone = DeviceTone.NEGATIVE, onClick = onCancelPairing)
+                KryptoButton("Cancelar", Icons.Outlined.Close, onClick = onCancelPairing, kind = ButtonKind.Danger)
             }
         }
         when {
-            !available -> InfoCard("La vinculación no está disponible en esta versión.", warning = true)
-            issue != null -> KryptoCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DeviceStateHeader("No se pudieron cargar", Icons.Outlined.ErrorOutline, DeviceTone.NEGATIVE, issue)
-                    DeviceActionButton("Volver a intentar", Icons.Outlined.Refresh, onClick = onRefresh)
-                }
-            }
+            !available -> InlineMessage("La vinculación no está disponible en esta versión.", kind = MessageKind.Warning)
+            issue != null -> InlineMessage(
+                issue,
+                kind = MessageKind.Error,
+                title = "No se pudieron cargar los dispositivos",
+                action = MessageAction("Volver a intentar", onRefresh),
+            )
             loading -> KryptoCard {
                 DeviceStateHeader("Cargando dispositivos", Icons.Outlined.Devices, DeviceTone.NEUTRAL, busy = true)
             }
-            devices.isEmpty() -> EmptyLinkedDevicesState(onPair)
+            devices.isEmpty() -> EmptyState(
+                title = "Aún no hay dispositivos vinculados",
+                message = "Conecta este teléfono con tu computadora usando un código QR o una invitación.",
+                icon = Icons.Outlined.Phonelink,
+                action = EmptyStateAction("Vincular dispositivo", Icons.Outlined.Link, primary = true, onClick = onPair),
+            )
             else -> {
                 val active = devices.filter { it.connectionStatus in activeConnectionStates }
                 val inactive = devices.filterNot { it.connectionStatus in activeConnectionStates }
@@ -70,61 +75,19 @@ private val activeConnectionStates = setOf(DeviceConnectionStatus.CONNECTED, Dev
     DeviceConnectionStatus.RECONNECTING, DeviceConnectionStatus.CLOSING)
 
 @Composable
-private fun EmptyLinkedDevicesState(onPair: () -> Unit) {
-    val colors = LocalKryptoColors.current
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Icon(
-            Icons.Outlined.Phonelink,
-            contentDescription = null,
-            modifier = Modifier.size(72.dp),
-            tint = colors.accent,
-        )
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "Aún no hay dispositivos vinculados",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                "Conecta este teléfono con tu computadora usando un código QR o una invitación.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center,
-            )
-        }
-        DeviceActionButton(
-            "Vincular dispositivo",
-            Icons.Outlined.Link,
-            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(top = 8.dp),
-            primary = true,
-            onClick = onPair,
-        )
-    }
-}
-
-@Composable
 private fun LinkedDeviceCard(device: PreviewDevice, onClick: () -> Unit) {
     val colors = LocalKryptoColors.current
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-        color = colors.cardBackground, border = BorderStroke(1.dp, colors.cardBorder)) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            DeviceComputerIcon()
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(device.name, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                LinkedDeviceStatus(device.connectionStatus)
-                if (device.connectionStatus != DeviceConnectionStatus.CONNECTED && device.lastConnectedText.isNotBlank()) {
-                    Text(device.lastConnectedText, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                }
+    KryptoRowCard(onClick = onClick) {
+        DeviceComputerIcon()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(device.name, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            LinkedDeviceStatus(device.connectionStatus)
+            if (device.connectionStatus != DeviceConnectionStatus.CONNECTED && device.lastConnectedText.isNotBlank()) {
+                Text(device.lastConnectedText, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = colors.textSecondary)
         }
+        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = colors.textSecondary)
     }
 }
 

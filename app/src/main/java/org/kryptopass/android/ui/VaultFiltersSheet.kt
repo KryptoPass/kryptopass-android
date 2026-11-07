@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -143,10 +144,7 @@ internal fun VaultFiltersSheet(
                     enabled = kind != null || folder != null,
                     modifier = Modifier.weight(1f),
                 ) { Text(s(R.string.clear_filters)) }
-                Button(
-                    onClick = { onApply(kind, folder) },
-                    modifier = Modifier.weight(1f),
-                ) { Text(s(R.string.vault_apply_filters)) }
+                KryptoButton(s(R.string.vault_apply_filters), Icons.Outlined.Check, modifier = Modifier.weight(1f), kind = ButtonKind.Primary, onClick = { onApply(kind, folder) })
             }
         }
     }

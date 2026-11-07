@@ -112,14 +112,14 @@ private fun RealKeyDetail(key: OpenPgpKeySummary, notify: (String) -> Unit, onBa
             KeyCard(key.asKeyCard(), onOpen = {}, notify = notify)
         } else {
             key.userIds.forEachIndexed { index, userId ->
-                OutlinedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                KryptoCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(userId, style = MaterialTheme.typography.titleMedium)
                         if (index == 0) Text("Identidad principal", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
-            if (key.userIds.isEmpty()) InfoCard("Esta clave no tiene identidades.")
+            if (key.userIds.isEmpty()) InlineMessage("Esta clave no tiene identidades.")
         }
     }
 }

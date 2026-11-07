@@ -24,7 +24,9 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Phonelink
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -138,8 +141,8 @@ fun LocalVaultScreen(
         )
     } else if (showRealVault && detailEntryId != null) {
         PageBody {
-            InfoCard("Este elemento ya no está disponible. Puede haber cambiado tras una sincronización.")
-            PrimaryButton("Volver a la bóveda", onClick = closeDetail)
+            InlineMessage("Este elemento ya no está disponible. Puede haber cambiado tras una sincronización.")
+            KryptoButton("Volver a la bóveda", onClick = closeDetail, kind = ButtonKind.Primary)
         }
     } else if (showRealVault) {
         RealVaultList(
@@ -156,9 +159,8 @@ fun LocalVaultScreen(
         // Import-file failures must remain visible even when another identity is already stored.
         // Passphrase errors stay beside the secure field in its dialog.
         val pageError = snapshot.error.takeIf { !unlockDialog && !importing && (snapshot.key == null || manualImport) }
-        pageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (pageError != null) {
-            TextButton(onClick = { controller.refresh() }, enabled = !snapshot.busy) { Text("Volver a cargar") }
+        pageError?.let {
+            InlineMessage(it, kind = MessageKind.Error, action = MessageAction("Volver a cargar") { if (!snapshot.busy) controller.refresh() })
         }
         val key = snapshot.key
         if ((key == null || manualImport) && snapshot.ready) {
@@ -178,34 +180,26 @@ fun LocalVaultScreen(
                     )
                 }
                 keyOnly -> {
-                    LocalVaultStatePanel(
+                    NoKeyState(
                         icon = Icons.Outlined.Key,
                         title = "Todavía no hay claves",
                         message = "Recibe tu clave desde un Desktop vinculado o impórtala desde un archivo.",
-                        action = "Importar desde archivo", enabled = !snapshot.busy,
+                        action = "Importar clave",
+                        enabled = !snapshot.busy,
                         onAction = openManualImport,
-                    )
-                    ActionRow(
-                        title = "Dispositivos vinculados",
-                        subtitle = "Gestiona la conexión con tu Desktop",
-                        onClick = openDevices,
+                        onOpenDevices = openDevices,
                     )
                 }
                 // Without a private key the items cannot be opened, which is not the same as having none.
-                else -> {
-                    LocalVaultStatePanel(
-                        icon = Icons.Outlined.Key,
-                        title = "Prepara tu bóveda",
-                        message = "Vincula tu Desktop para recibir tu clave OpenPGP y sincronizar tus elementos. Si ya tienes un archivo de clave privada, también puedes importarlo.",
-                        action = "Vincular con Desktop", enabled = !snapshot.busy,
-                        onAction = openDevices,
-                    )
-                    ActionRow(
-                        title = "Importar clave desde archivo",
-                        subtitle = "Usa una clave privada OpenPGP protegida con contraseña",
-                        onClick = openManualImport,
-                    )
-                }
+                else -> NoKeyState(
+                    icon = Icons.Outlined.Shield,
+                    title = "Bienvenido a KryptoPass",
+                    message = "Tu bóveda empieza en este teléfono. Importa una clave privada OpenPGP o recibe una desde otro dispositivo.",
+                    action = "Importar clave privada",
+                    enabled = !snapshot.busy,
+                    onAction = openManualImport,
+                    onOpenDevices = openDevices,
+                )
             }
         } else if (key != null) {
             if (keyOnly) {
@@ -223,7 +217,7 @@ fun LocalVaultScreen(
                         "Desbloquea tus claves para ver tus elementos",
                         style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
                     )
-                    PrimaryButton("Desbloquear bóveda", Icons.Outlined.LockOpen, enabled = !snapshot.busy) {
+                    KryptoButton("Desbloquear bóveda", Icons.Outlined.LockOpen, enabled = !snapshot.busy, kind = ButtonKind.Primary) {
                         unlockDialog = true
                     }
                 }
@@ -283,7 +277,27 @@ fun LocalVaultScreen(
     }
 }
 
-/** Empty and locked states share the app's card styling without exposing setup diagnostics. */
+/** Nothing to open yet: what to do next (import) and where else a key can come from (a linked device). */
+@Composable
+private fun NoKeyState(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    action: String,
+    enabled: Boolean,
+    onAction: () -> Unit,
+    onOpenDevices: () -> Unit,
+) {
+    LocalVaultStatePanel(icon, title, message, action, enabled, onAction)
+    ActionRow(
+        title = "Vincular otro dispositivo",
+        icon = Icons.Outlined.Phonelink,
+        subtitle = "Recibe una clave y sincroniza tu bóveda",
+        onClick = onOpenDevices,
+    )
+}
+
+/** Empty and locked states of the key vault, without setup diagnostics. */
 @Composable
 private fun LocalVaultStatePanel(
     icon: ImageVector,
@@ -293,19 +307,7 @@ private fun LocalVaultStatePanel(
     enabled: Boolean,
     onAction: () -> Unit,
 ) {
-    KryptoCard {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-            Text(message, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilledTonalButton(onClick = onAction, enabled = enabled) { Text(action) }
-        }
-    }
+    EmptyState(title, message, icon = icon, action = EmptyStateAction(action, Icons.Outlined.FileDownload, primary = true, enabled = enabled, onClick = onAction))
 }
 
 

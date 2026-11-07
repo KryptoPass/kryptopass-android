@@ -1,5 +1,7 @@
 package org.kryptopass.android.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,10 +124,9 @@ fun AddSubkeyDialog(onDismiss: () -> Unit, onChosen: (KeyOperation) -> Unit) {
                         }
                     }
                 if (usage == SubkeyUsage.ENCRYPT) {
-                    Text(
+                    InlineMessage(
                         "Una subclave de cifrado nueva se usará al guardar en el teléfono. Envía la clave a Desktop antes de seguir sincronizando.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        kind = MessageKind.Warning,
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -208,9 +209,9 @@ fun SendKeyToDesktopCard(onSend: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         if (transfer.active) {
-            OutlinedButton(onClick = { KeyTransferToDesktop.sender?.cancel() }) { Text("Cancelar envío") }
+            KryptoButton("Cancelar envío", Icons.Outlined.Close, onClick = { KeyTransferToDesktop.sender?.cancel() })
         } else {
-            Button(onClick = onSend) { Text("Enviar a Desktop") }
+            KryptoButton("Enviar a Desktop", Icons.Outlined.Send, kind = ButtonKind.Primary, onClick = onSend)
         }
     }
 }

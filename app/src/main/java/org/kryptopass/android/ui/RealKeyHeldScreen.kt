@@ -16,8 +16,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -71,12 +73,7 @@ fun HeldKeysScreen(
         if (unlocking != null && unlocking in snapshot.openFingerprints) unlocking = null
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        state = listState,
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    PageList(state = listState) {
         item {
             ScreenHeader(
                 title = "Claves",
@@ -84,7 +81,7 @@ fun HeldKeysScreen(
             )
         }
         snapshot.error?.takeIf { unlocking == null }?.let { message ->
-            item { InfoCard(message, warning = true) }
+            item { InlineMessage(message, kind = MessageKind.Error) }
         }
         if (transfer.active || transfer.phase != KeyTransferToDesktop.Phase.IDLE) item {
             KryptoCard {
@@ -98,7 +95,7 @@ fun HeldKeysScreen(
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (transfer.active) OutlinedButton(onClick = { KeyTransferToDesktop.sender?.cancel() }) { Text("Cancelar envío") }
+                if (transfer.active) KryptoButton("Cancelar envío", Icons.Outlined.Close, onClick = { KeyTransferToDesktop.sender?.cancel() })
             }
         }
         items(keys, key = { it.fingerprint }) { summary ->
@@ -162,24 +159,18 @@ fun HeldKeysScreen(
                     if (summary.fingerprint == defaultFingerprint) StatusChip("Por defecto")
                     StatusChip(if (open) "Desbloqueada" else "Bloqueada")
                 }
-                if (!open) Button(
-                    onClick = { unlocking = summary.fingerprint },
-                    enabled = !snapshot.busy,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                ) { Text("Desbloquear") }
+                if (!open) KryptoButton("Desbloquear", Icons.Outlined.LockOpen, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !snapshot.busy, kind = ButtonKind.Primary, onClick = { unlocking = summary.fingerprint })
             }
         }
         if (keys.isEmpty()) item {
-            KryptoCard {
-                Text("Todavía no hay claves en este teléfono. Importa la que usas en Desktop.")
-            }
-        }
-        item {
-            ActionRow(
-                if (keys.isEmpty()) "Importar clave" else "Añadir otra clave",
-                Icons.Outlined.FileDownload,
-                "Desde un archivo con una sola clave",
-            ) { openImport() }
+            EmptyState(
+                title = "Todavía no hay claves",
+                message = "Importa la que usas en Desktop desde un archivo con una sola clave.",
+                icon = Icons.Outlined.Key,
+                action = EmptyStateAction("Importar clave", Icons.Outlined.FileDownload, primary = true, onClick = { openImport() }),
+            )
+        } else item {
+            ActionRow("Añadir otra clave", Icons.Outlined.FileDownload, "Desde un archivo con una sola clave") { openImport() }
         }
     }
 

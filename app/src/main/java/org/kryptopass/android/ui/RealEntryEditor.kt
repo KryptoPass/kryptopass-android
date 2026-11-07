@@ -207,7 +207,7 @@ internal fun RealEntryEditor(
                             LocalEntryKind.LICENSE -> LicenseFields(draft, check, busy) { draft = it }
                             LocalEntryKind.SSH_KEY -> SshFields(draft, check, busy) { draft = it }
                             LocalEntryKind.CUSTOM -> CustomFields(draft, check, busy) { draft = it }
-                            LocalEntryKind.UNSUPPORTED -> InfoCard("Este tipo todavía no se puede editar en el teléfono.")
+                            LocalEntryKind.UNSUPPORTED -> InlineMessage("Este tipo todavía no se puede editar en el teléfono.")
                         }
                         FormField(PreviewField(R.string.notes, multiline = true), draft.notes,
                             { draft = draft.copy(notes = it) }, enabled = !busy, error = check.errors["notes"])
@@ -374,7 +374,7 @@ private fun SshFields(draft: EntryDraft, check: DraftCheck, busy: Boolean, onDra
     val ssh = draft.details as? EntryContent.SshKey ?: return
     fun update(next: EntryContent.SshKey) = onDraft(draft.copy(details = next))
     SectionTitle("Clave SSH")
-    InfoCard("La clave privada, la clave pública y la huella se editan en Desktop. Aquí puedes cambiar el usuario, los hosts y las notas.")
+    InlineMessage("La clave privada, la clave pública y la huella se editan en Desktop. Aquí puedes cambiar el usuario, los hosts y las notas.")
     FormField(PreviewField(R.string.title, customLabel = "Usuario SSH"), ssh.user,
         { update(ssh.copy(user = it)) }, enabled = !busy, error = check.errors["sshUser"])
     check.errors["ssh"]?.let { ErrorText(it) }
@@ -439,7 +439,7 @@ private fun StringListEditor(
 
 @Composable
 private fun ErrorText(message: String) {
-    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    InlineMessage(message, kind = MessageKind.Error)
 }
 
 private fun generatePassword(length: Int = 20): String {

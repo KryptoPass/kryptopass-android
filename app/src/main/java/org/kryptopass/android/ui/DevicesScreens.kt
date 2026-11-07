@@ -344,10 +344,13 @@ fun DevicesScreen(
     }
     val profileIssue = when {
         backend == null -> "La vinculación no está disponible en esta versión."
-        backendStatus?.code in setOf("profile_error", "trust_error") -> pairingStatusMessage(backendStatus)
+        // A failed pairing can report trust_error even though the loaded profile is still usable.
+        liveSnapshot == null && backendStatus?.code in setOf("profile_error", "trust_error") -> pairingStatusMessage(backendStatus)
         else -> null
     }
-    val loadingDevices = backend != null && liveSnapshot == null && backendStatus?.profileMissing != true && profileIssue == null
+    val loadingDevices = backend != null && liveSnapshot == null &&
+        (backendStatus == null || backendStatus?.code == "loading_profile") &&
+        backendStatus?.profileMissing != true && profileIssue == null
     val selectedDevice = displayDevices.firstOrNull { it.id == route.reference }
 
     Box(Modifier.fillMaxSize()) {
@@ -444,22 +447,22 @@ fun DevicesScreen(
 
     if (showPairingOptions) {
         PairingSheetFrame("Vincular dispositivo", { showPairingOptions = false }) {
-            Text("Abre KryptoPass en tu computadora y elige Vincular dispositivo.", color = extended.textSecondary)
+            Text("Elige cómo quieres conectar este teléfono con otro equipo.", color = extended.textSecondary)
             ActionRow("Escanear código QR", Icons.Outlined.QrCodeScanner, "Lee el código de tu computadora") {
                 showPairingOptions = false
                 scanQr()
             }
-            ActionRow("Ingresar un código", Icons.Outlined.ContentPaste, "Pega el código de invitación") {
+            ActionRow("Buscar en la red local", Icons.Outlined.WifiFind, "Encuentra equipos en tu Wi-Fi") {
                 showPairingOptions = false
-                openManualPairing()
+                openDiscovery()
             }
             ActionRow("Mostrar mi código", Icons.Outlined.QrCode2, "Otro dispositivo lo escanea para vincularse con este") {
                 showPairingOptions = false
                 withNetwork { startHostInvitation() }
             }
-            ActionRow("Buscar en la red local", Icons.Outlined.WifiFind, "Encuentra equipos en tu Wi-Fi") {
+            ActionRow("Ingresar un código", Icons.Outlined.ContentPaste, "Pega el código de invitación") {
                 showPairingOptions = false
-                openDiscovery()
+                openManualPairing()
             }
         }
     }
@@ -614,18 +617,12 @@ fun DevicesScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
+                KryptoButton("Guardar", modifier = Modifier, kind = ButtonKind.Primary, onClick = {
                         if (saveAlias(context, dev.id, newAliasInput)) {
                             aliasUpdateTick++
                             deviceToRename = null
                         } else showNotice("No se guardó el nombre. Usa hasta 64 caracteres sin símbolos de control.")
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = extended.accent),
-                ) {
-                    Text("Guardar", color = Color.White)
-                }
+                    })
             },
             dismissButton = {
                 TextButton(onClick = { deviceToRename = null }) {
@@ -659,8 +656,7 @@ fun DevicesScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    onClick = {
+                KryptoButton(if (recovering) "Detener" else "Desconectar", modifier = Modifier, kind = ButtonKind.Danger, onClick = {
                         device.rawDeviceId?.let { id ->
                             if (backend?.disconnectDevice(id) != true) {
                                 showNotice("Este dispositivo ya no tiene una conexión pendiente o activa.")
@@ -669,12 +665,7 @@ fun DevicesScreen(
                             }
                         }
                         deviceToDisconnect = null
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                ) {
-                    Text(if (recovering) "Detener" else "Desconectar", color = Color.White)
-                }
+                    })
             },
             dismissButton = {
                 TextButton(onClick = { deviceToDisconnect = null }) {
@@ -878,17 +869,7 @@ private fun DiscoveredDesktopsBottomSheet(
             }
 
             // Opción alternativa: ingresar código
-            OutlinedButton(
-                onClick = onManualInputClick,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, extended.cardBorder),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = extended.textPrimary),
-            ) {
-                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp), tint = extended.accent)
-                Spacer(Modifier.width(8.dp))
-                Text("Manual y QR", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
+            KryptoButton("Manual y QR", Icons.Outlined.Key, onClick = onManualInputClick)
         }
     }
 }
@@ -959,7 +940,7 @@ private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit,
                 Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                DeviceActionButton("Cancelar", Icons.Outlined.Close, onClick = onDismiss)
+                KryptoButton("Cancelar", Icons.Outlined.Close, onClick = onDismiss, kind = ButtonKind.Secondary)
             }
             is HostInvitationState.Ready -> {
                 var remaining by remember(state.expiresAtMillis) { mutableLongStateOf(0L) }
@@ -987,14 +968,14 @@ private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
-                DeviceActionButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss)
+                KryptoButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss, kind = ButtonKind.Secondary)
             }
             HostInvitationState.Connecting, HostInvitationState.Verifying -> {
                 Text("Conectando con el otro dispositivo…", color = colors.textSecondary)
                 Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                DeviceActionButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss)
+                KryptoButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss, kind = ButtonKind.Secondary)
             }
             HostInvitationState.Expired -> HostInvitationEnded("El código caducó sin que nadie lo usara.", onRetry, onDismiss)
             is HostInvitationState.Failed -> HostInvitationEnded(hostInvitationFailureText(state.reason), onRetry, onDismiss)
@@ -1008,8 +989,8 @@ private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit,
 private fun HostInvitationEnded(message: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val colors = LocalKryptoColors.current
     Text(message, color = colors.textSecondary)
-    DeviceActionButton("Generar otro código", Icons.Outlined.Refresh, onClick = onRetry)
-    DeviceActionButton("Cerrar", Icons.Outlined.Close, onClick = onDismiss)
+    KryptoButton("Generar otro código", Icons.Outlined.Refresh, onClick = onRetry, kind = ButtonKind.Secondary)
+    KryptoButton("Cerrar", Icons.Outlined.Close, onClick = onDismiss, kind = ButtonKind.Secondary)
 }
 
 private fun hostInvitationFailureText(reason: HostInvitationFailure): String = when (reason) {
@@ -1084,18 +1065,14 @@ private fun InvitationInput(code: String, fromQr: Boolean, busy: Boolean,
                 }, enabled = !busy) { Icon(Icons.Outlined.ContentPaste, contentDescription = "Pegar código") }
             })
     }
-    OutlinedButton(onClick = onScanQr, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Escanear QR")
-    }
+    KryptoButton("Escanear QR", Icons.Outlined.QrCodeScanner, enabled = !busy, onClick = onScanQr)
 }
 
 @Composable
 private fun PairingSubmit(code: String, busy: Boolean, message: String?, label: String, onPair: () -> Unit) {
-    if (!message.isNullOrBlank()) Text(message, style = MaterialTheme.typography.bodyMedium,
-        color = if (busy) LocalKryptoColors.current.textSecondary else MaterialTheme.colorScheme.error,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    PrimaryButton(label = if (busy) "Conectando…" else label, icon = if (busy) null else Icons.Outlined.Link,
-        enabled = code.isNotBlank() && !busy, onClick = onPair)
+    if (!message.isNullOrBlank()) InlineMessage(message, kind = if (busy) MessageKind.Info else MessageKind.Error)
+    KryptoButton(label = if (busy) "Conectando…" else label, icon = if (busy) null else Icons.Outlined.Link,
+        enabled = code.isNotBlank() && !busy, onClick = onPair,
+        kind = ButtonKind.Primary,
+    )
 }
