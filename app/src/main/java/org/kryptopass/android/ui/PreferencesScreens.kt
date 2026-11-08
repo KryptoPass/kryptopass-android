@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import org.kryptopass.android.BuildConfig
 import org.kryptopass.android.R
 import org.kryptopass.android.security.ClipboardCleanupPreferences
+import org.kryptopass.android.security.ScreenCapturePreferences
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 
@@ -40,6 +41,7 @@ fun PreferencesScreen(
     var clipboardSeconds by remember {
         mutableIntStateOf(ClipboardCleanupPreferences.getSeconds(androidContext))
     }
+    var allowScreenshots by remember { mutableStateOf(ScreenCapturePreferences.isAllowed(androidContext)) }
     val pageScroll = if (route.page == Page.SETTINGS) settingsScroll else rememberScrollState()
 
     PageBody(scrollState = pageScroll) {
@@ -79,6 +81,15 @@ fun PreferencesScreen(
                         Text(
                             "La bóveda se bloquea al salir de la aplicación. Para abrir las claves se solicita su contraseña y la autenticación del sistema.",
                             style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary,
+                        )
+                        ToggleRow(
+                            title = s(R.string.allow_screenshots),
+                            subtitle = s(if (allowScreenshots) R.string.screenshots_allowed_hint else R.string.screenshots_blocked_hint),
+                            checked = allowScreenshots,
+                            onChecked = {
+                                ScreenCapturePreferences.setAllowed(androidContext, it)
+                                allowScreenshots = it
+                            },
                         )
                         Text(
                             text = s(R.string.clipboard_cleanup),

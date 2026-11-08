@@ -11,7 +11,6 @@ import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -28,6 +27,7 @@ import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import org.kryptopass.android.security.ScreenCapturePreferences
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,7 +35,7 @@ import zxingcpp.BarcodeReader
 
 /**
  * Local QR capture backed by zxing-cpp (native) over CameraX frames.
- * Token-bearing camera content is excluded from screenshots and recents.
+ * Screen capture follows the same explicit privacy preference as the rest of the app.
  */
 class InvitationQrActivity : ComponentActivity() {
     private lateinit var analysisExecutor: ExecutorService
@@ -56,7 +56,7 @@ class InvitationQrActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenCapturePreferences.applyToWindow(this, window)
         super.onCreate(savedInstanceState)
         analysisExecutor = Executors.newSingleThreadExecutor()
         val previewView = PreviewView(this).apply {

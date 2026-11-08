@@ -925,7 +925,7 @@ private fun ManualDevicePairingSheet(
     }
 }
 
-/** What another device scans to pair with this one. The window is FLAG_SECURE, so no screenshots. */
+/** What another device scans to pair; screen capture inherits the app's privacy preference. */
 @Composable
 private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val colors = LocalKryptoColors.current

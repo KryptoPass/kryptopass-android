@@ -181,7 +181,10 @@ no hay activación durable ni sincronización de fondo para producción.
 
 La UI no usa `rememberSaveable` para claves/contraseñas/credenciales. Salir de
 la app bloquea la sesión, cierra el material desbloqueado y descarta editores
-y proyecciones. La ventana usa `FLAG_SECURE`. El frontend solo recibe secretos
+y proyecciones. La ventana usa `FLAG_SECURE` por defecto; la preferencia local
+«Permitir capturas de pantalla» permite quitarlo y volver a activarlo al momento.
+Esta elección también afecta a las grabaciones y al lector de QR.
+El frontend solo recibe secretos
 durante la sesión desbloqueada; ciphertext puede persistir con la app cerrada.
 El límite de 8 MiB cuenta bytes plaintext de la proyección, no el heap total
 de la app ni los objetos de claves, la UI o los búferes temporales.

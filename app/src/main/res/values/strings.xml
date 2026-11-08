@@ -1,5 +1,14 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+  <string name="allow_screenshots">Permitir capturas de pantalla</string>
+  <string name="screenshots_allowed_hint">Las capturas y grabaciones de pantalla están permitidas. Pueden incluir los datos que tengas visibles.</string>
+  <string name="screenshots_blocked_hint">Las capturas y grabaciones de pantalla están bloqueadas.</string>
+  <string name="vault_search_placeholder">Buscar en tu bóveda</string>
+  <string name="vault_elements_title">Tus elementos</string>
+  <string name="vault_results_title">Resultados</string>
+  <string name="vault_trash_short">Papelera</string>
+  <string name="vault_sort_action">Ordenar elementos: %1$s</string>
+  <string name="vault_folder_path">Carpeta: %1$s</string>
   <string name="no_related_entry">Sin elemento relacionado</string>
   <string name="change_relation">Cambiar relación</string>
   <string name="remove_image">Quitar imagen</string>
