@@ -89,6 +89,7 @@ dependencies {
     implementation(project(":sync-core"))
     implementation(project(":vault-core"))
     implementation(project(":vault-store"))
+    implementation(project(":template-core"))
     implementation("io.github.zxing-cpp:android:3.1.1")
     implementation("com.google.zxing:core:3.5.4")
     implementation("androidx.camera:camera-camera2:1.5.2")

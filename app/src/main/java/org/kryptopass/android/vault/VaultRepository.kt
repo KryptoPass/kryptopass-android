@@ -121,6 +121,8 @@ class VaultRepository(
         val vault = vault(keys, certificates)
         val content = entry.content ?: legacyContent(entry)
         if (entry.expectedSyncHeads.isEmpty()) {
+            val document = ItemMapping.document(entry.kind, content, null)
+            TemplateRules.requireValid(document)
             vault.create(
                 ItemState(
                     title = entry.title,
@@ -130,13 +132,15 @@ class VaultRepository(
                     template = ItemMapping.templateOf(entry.kind),
                     icon = chosenIcon(entry.icon),
                 ),
-                ItemMapping.document(entry.kind, content, null),
+                document,
                 listOf(defaultKey),
             )
             return@guarded
         }
         val opened = vault.open(lastProjection).items.firstOrNull { it.id.toString() == entry.id }
             ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        val document = ItemMapping.document(entry.kind, content, opened.document)
+        TemplateRules.requireValid(document)
         vault.update(
             ItemEdit(
                 id = opened.id,
@@ -146,7 +150,7 @@ class VaultRepository(
                 trashed = entry.trashed,
                 changeIcon = entry.icon != ItemMapping.iconOf(opened.state.icon),
                 icon = chosenIcon(entry.icon),
-                document = ItemMapping.document(entry.kind, content, opened.document),
+                document = document,
             ),
         )
     }
