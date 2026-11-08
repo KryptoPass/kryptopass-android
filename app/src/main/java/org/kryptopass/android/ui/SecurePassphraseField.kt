@@ -28,6 +28,13 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/**
+ * Whether the system may treat passphrase fields as autofillable. The autofill picker turns it off:
+ * a field announcing itself as a password there makes Android open a session on our own screen,
+ * which cancels the pending fill of the app that asked for it.
+ */
+val LocalPassphraseAutofillable = androidx.compose.runtime.staticCompositionLocalOf { true }
+
 /** Shared password input for unlocking and importing an OpenPGP identity. */
 @Composable
 internal fun SecurePassphraseField(
@@ -39,13 +46,14 @@ internal fun SecurePassphraseField(
     onSubmit: () -> Unit,
 ) {
     val extended = LocalKryptoColors.current
+    val autofillable = LocalPassphraseAutofillable.current
     var visible by remember(state) { mutableStateOf(false) }
     LaunchedEffect(state.text.isEmpty()) {
         if (state.text.isEmpty()) visible = false
     }
     OutlinedSecureTextField(
         state = state,
-        modifier = modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+        modifier = if (autofillable) modifier.fillMaxWidth().semantics { contentType = ContentType.Password } else modifier.fillMaxWidth(),
         enabled = enabled,
         label = { Text(label) },
         isError = error != null,

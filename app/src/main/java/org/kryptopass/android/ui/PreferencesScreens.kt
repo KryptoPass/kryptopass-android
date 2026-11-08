@@ -19,6 +19,7 @@ import org.kryptopass.android.R
 import org.kryptopass.android.security.ClipboardCleanupPreferences
 import org.kryptopass.android.security.ScreenCapturePreferences
 import android.content.Intent
+import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
 
 import androidx.compose.foundation.background
@@ -134,6 +135,7 @@ fun PreferencesScreen(
 
                 // Section 3: Configuraciones y atajos
                 SectionTitle("Configuraciones y atajos")
+                AutofillServiceRow()
                 ActionRow("Acerca de KryptoPass", Icons.Outlined.Info, "Versión, licencias y créditos") { actions.open(UiRoute(Page.ABOUT)) }
 
                 // Section 4: Dispositivos y sincronización
@@ -141,7 +143,7 @@ fun PreferencesScreen(
                 ActionRow("Dispositivos vinculados", Icons.Outlined.Devices, "Equipos autorizados y estado de conexión") { actions.open(UiRoute(Page.DEVICES)) }
                 ActionRow("Progreso de sincronización", Icons.Outlined.Sync, "Actividad y resultado de la última sincronización") { actions.open(UiRoute(Page.SYNC_PROGRESS)) }
                 SectionTitle("Funciones pendientes")
-                ActionRow("Gestionar carpetas", Icons.Outlined.Folder, "Organización desde Desktop; consulta desde la bóveda") { actions.open(UiRoute(Page.FOLDERS)) }
+                ActionRow("Gestionar carpetas", Icons.Outlined.Folder, "Crear y filtrar desde la bóveda; mover desde el detalle") { actions.open(UiRoute(Page.FOLDERS)) }
                 ActionRow("Atajos de teclado", Icons.Outlined.Keyboard, "Pendiente en Android") { actions.open(UiRoute(Page.SHORTCUTS)) }
                 ActionRow("Servicios online", Icons.Outlined.Language, "Pendiente en Android") { actions.open(UiRoute(Page.ONLINE)) }
                 // Section 5: Estados de prueba
@@ -210,5 +212,39 @@ fun PreferencesScreen(
             }
             else -> EmptyPanel(s(R.string.empty_title), s(R.string.empty_hint), s(R.string.new_entry), Icons.Outlined.Add) { actions.open(UiRoute(Page.TYPE_PICKER)) }
         }
+    }
+}
+
+/**
+ * Shows whether KryptoPass is the system autofill service and opens the system setting to pick it.
+ * The state is reread whenever the screen resumes, after returning from that setting.
+ */
+@Composable
+private fun AutofillServiceRow() {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(android.view.autofill.AutofillManager::class.java) }
+    fun enabled() = runCatching { manager?.hasEnabledAutofillServices() == true }.getOrDefault(false)
+    var active by remember { mutableStateOf(enabled()) }
+    val supported = remember(manager) { runCatching { manager?.isAutofillSupported == true }.getOrDefault(false) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) active = enabled()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    val subtitle = when {
+        !supported -> "Este dispositivo no admite servicios de autocompletado."
+        active -> "Activo. En los campos de inicio de sesión aparece «Rellenar con KryptoPass»; siempre pide desbloquear."
+        else -> "Rellena usuario y contraseña en otras apps y navegadores. Toca para elegir KryptoPass como servicio."
+    }
+    ActionRow("Autocompletado", Icons.Outlined.Password, subtitle) {
+        if (!supported) return@ActionRow
+        val settings = Intent(android.provider.Settings.ACTION_SETTINGS)
+        // Once selected, the request screen closes at once without showing anything: open Settings instead.
+        val intent = if (active) settings else Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
+            .setData(("package:" + context.packageName).toUri())
+        runCatching { context.startActivity(intent) }.onFailure { runCatching { context.startActivity(settings) } }
     }
 }

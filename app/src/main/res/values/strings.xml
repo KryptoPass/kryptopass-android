@@ -518,4 +518,10 @@
     <string name="hosting_channel_name">Dispositivos vinculados</string>
     <string name="hosting_notification_title">KryptoPass acepta tus dispositivos</string>
     <string name="hosting_notification_text">Tus equipos vinculados pueden conectarse aunque la app esté cerrada.</string>
+    <string name="autofill_service_label">KryptoPass</string>
+    <string name="autofill_unlock_title">Rellenar con KryptoPass</string>
+    <string name="autofill_unlock_subtitle">Desbloquea para elegir una credencial</string>
+    <string name="autofill_untitled">Sin título</string>
+    <string name="autofill_nothing_to_fill">Esta credencial no tiene datos para estos campos.</string>
+    <string name="autofill_save_unsupported">KryptoPass aún no guarda credenciales desde otras apps.</string>
 </resources>
