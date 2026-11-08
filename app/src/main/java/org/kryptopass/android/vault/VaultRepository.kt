@@ -76,16 +76,27 @@ class VaultRepository(
             ItemMapping.toEntry(item, path(item.state.folder), item.recipients.firstOrNull { it in open })
         }
         for (item in projection.opaque) {
-            val blocked = heldKeys.filter { it.fingerprint in item.recipients && it.fingerprint !in open }
-            val reason = if (blocked.isNotEmpty()) {
-                LOCKED_REASON_PREFIX + " desbloquea la clave de " + blocked.joinToString(", ") { it.name }
-            } else {
-                FOREIGN_KEY_REASON
+            // Why an item cannot be opened comes from its recipients: "foreign" only when none
+            // of its keys is held here. Held and open yet unopened is a fault, never foreign.
+            val held = heldKeys.filter { it.fingerprint in item.recipients }
+            val blocked = held.filter { it.fingerprint !in open }
+            val failed = held.isNotEmpty() && blocked.isEmpty()
+            if (failed) {
+                android.util.Log.w("KryptoPassVault", "An item for an open key on this phone could not be opened")
+            }
+            val reason = when {
+                blocked.isNotEmpty() -> LOCKED_REASON_PREFIX + " desbloquea la clave de " + blocked.joinToString(", ") { it.name }
+                failed -> FAILED_REASON
+                else -> FOREIGN_KEY_REASON
             }
             entries += LocalVaultEntry(
                 id = item.id.toString(),
                 revision = 0,
-                title = if (blocked.isNotEmpty()) "Clave bloqueada" else "No legible en este dispositivo",
+                title = when {
+                    blocked.isNotEmpty() -> "Clave bloqueada"
+                    failed -> "No se pudo abrir"
+                    else -> "No legible en este dispositivo"
+                },
                 kind = LocalEntryKind.UNSUPPORTED,
                 notes = reason,
                 expectedSyncHeads = item.heads,
@@ -186,6 +197,8 @@ class VaultRepository(
         const val MAYBE_LOCKED_REASON = "Puede que necesite desbloquear una clave."
         const val FOREIGN_KEY_REASON_TEXT = "Cifrado con una clave que este teléfono no tiene."
         private const val FOREIGN_KEY_REASON = FOREIGN_KEY_REASON_TEXT
+        private const val FAILED_REASON =
+            "Este elemento está cifrado para una clave de este teléfono, pero no se pudo abrir. Es un fallo y queda en el registro."
     }
 }
 
