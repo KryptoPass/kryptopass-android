@@ -998,11 +998,10 @@ class SyncSession(
             try {
                 val currentCount = binding.store.objectCount()
                 val coveredCount = roundBaselineRevisionCount + receivedUniqueRevisionCount
-                if (currentCount < coveredCount) {
-                    fail(SyncSessionFailure.STORAGE)
-                    return
-                }
-                if (currentCount > coveredCount &&
+                // Permanent deletions purge versions, so the count can drop: a received deletion
+                // (a removed folder, say) or one made here. Any difference is a change to cover
+                // with one more round, whose baseline is the new count; never a storage fault.
+                if (currentCount != coveredCount &&
                     !pendingRoundRequest
                 ) {
                     pendingRoundRequest = true
