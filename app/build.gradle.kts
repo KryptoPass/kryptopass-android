@@ -91,6 +91,7 @@ dependencies {
     implementation(project(":vault-store"))
     implementation(project(":template-core"))
     implementation("io.github.zxing-cpp:android:3.1.1")
+    implementation("io.nayuki:qrcodegen:1.8.0")
     implementation("com.google.zxing:core:3.5.4")
     implementation("androidx.camera:camera-camera2:1.5.2")
     implementation("androidx.camera:camera-lifecycle:1.5.2")

@@ -3,13 +3,17 @@
 package org.kryptopass.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,15 +27,22 @@ import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.core.os.ConfigurationCompat
 import androidx.compose.ui.text.font.FontFamily
@@ -53,6 +64,7 @@ import org.kryptopass.android.vault.LocalEntryKind
 import org.kryptopass.android.vault.LocalVaultEntry
 import org.kryptopass.android.vault.TotpConfig
 import org.kryptopass.android.vault.TotpGenerator
+import org.kryptopass.android.vault.WifiQr
 import org.kryptopass.android.vault.displayRows
 
 /** Badge kind for a real entry; content Android cannot read shows as a custom item. */
@@ -130,7 +142,7 @@ private val RealVaultListStateSaver = mapSaver(
 fun rememberRealVaultListState(): RealVaultListState =
     rememberSaveable(saver = RealVaultListStateSaver) { RealVaultListState() }
 
-/** Compact vault browser; folder tags filter only entries stored at that exact path. */
+/** Vault browser with a fixed search/scopes header and a grouped, lazy entry list. */
 @Composable
 fun RealVaultList(
     entries: List<LocalVaultEntry>,
@@ -207,61 +219,79 @@ fun RealVaultList(
                 onOpenFilters = { focusManager.clearFocus(); filtersOpen = true },
             )
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            PageList(
+            if (!keyboardVisible) {
+                Box(Modifier.padding(horizontal = KryptoSpacing.page, vertical = 6.dp)) {
+                    VaultScopeSelector(
+                        selectedMode = mode,
+                        trashCount = trashCount,
+                        onSelect = { mode = it; resetScroll() },
+                    )
+                }
+            }
+            LazyColumn(
                 Modifier.fillMaxWidth().weight(1f),
                 state = listState.scroll,
-                bottomInset = KryptoSpacing.fabClearance,
+                contentPadding = PaddingValues(
+                    start = KryptoSpacing.page, end = KryptoSpacing.page,
+                    bottom = KryptoSpacing.fabClearance,
+                ),
             ) {
                 if (!keyboardVisible) {
-                    item(key = "vault-scopes") {
-                        VaultScopeSelector(
-                            selectedMode = mode,
-                            trashCount = trashCount,
-                            onSelect = { mode = it; resetScroll() },
-                        )
-                    }
                     if (folders.isNotEmpty()) item(key = "vault-folder-tags") {
-                        VaultFolderTags(
-                            folders = folders,
-                            folderCounts = folderCounts,
-                            selectedFolder = folderFilter,
-                            onSelect = { folderFilter = it; resetScroll() },
-                        )
+                        Box(Modifier.padding(bottom = 4.dp)) {
+                            VaultFolderTags(
+                                folders = folders,
+                                folderCounts = folderCounts,
+                                selectedFolder = folderFilter,
+                                onSelect = { folderFilter = it; resetScroll() },
+                            )
+                        }
                     }
                     if (activeFilterCount > 0) item(key = "vault-active-filters") {
-                        VaultActiveFilterTags(
-                            kind = kind,
-                            folder = folderFilter,
-                            onClearKind = { kind = null; resetScroll() },
-                            onClearFolder = { folderFilter = null; resetScroll() },
-                        )
+                        Box(Modifier.padding(bottom = 4.dp)) {
+                            VaultActiveFilterTags(
+                                kind = kind,
+                                folder = folderFilter,
+                                onClearKind = { kind = null; resetScroll() },
+                                onClearFolder = { folderFilter = null; resetScroll() },
+                            )
+                        }
                     }
                 }
                 item(key = "vault-summary") {
                     Row(
-                        Modifier.fillMaxWidth().height(40.dp),
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            quantityStringResource(R.plurals.entry_count, shown.size, shown.size),
-                            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = extended.textSecondary,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                s(when {
+                                    hasFilters -> R.string.vault_results_title
+                                    mode == "favorites" -> R.string.favorites
+                                    mode == "trash" -> R.string.vault_trash_short
+                                    else -> R.string.vault_elements_title
+                                }),
+                                Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = extended.textPrimary,
+                            )
+                            Text(
+                                quantityStringResource(R.plurals.entry_count, shown.size, shown.size),
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extended.textSecondary,
+                            )
+                        }
                         Box {
-                            TextButton(
+                            IconButton(
                                 onClick = { sortMenuOpen = true },
-                                modifier = Modifier.height(36.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
                             ) {
-                                Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    s(if (sortByName) R.string.vault_sort_by_name else R.string.vault_sort_original),
-                                    style = MaterialTheme.typography.labelLarge,
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.Sort,
+                                    s(R.string.vault_sort_action, s(if (sortByName) R.string.vault_sort_by_name else R.string.vault_sort_original)),
+                                    tint = extended.textSecondary,
                                 )
-                                Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(16.dp))
                             }
                             DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                                 listOf(false to R.string.vault_sort_original, true to R.string.vault_sort_by_name).forEach { (byName, label) ->
@@ -279,9 +309,13 @@ fun RealVaultList(
                     }
                 }
                 if (unsupportedCount > 0) item {
-                    InlineMessage(quantityStringResource(R.plurals.vault_unsupported_count, unsupportedCount, unsupportedCount))
+                    Box(Modifier.padding(bottom = KryptoSpacing.gap)) {
+                        InlineMessage(quantityStringResource(R.plurals.vault_unsupported_count, unsupportedCount, unsupportedCount))
+                    }
                 }
-                if (error != null && shown.isNotEmpty()) item { InlineMessage(error, kind = MessageKind.Error) }
+                if (error != null && shown.isNotEmpty()) item {
+                    Box(Modifier.padding(bottom = KryptoSpacing.gap)) { InlineMessage(error, kind = MessageKind.Error) }
+                }
                 if (shown.isEmpty()) item {
                     val failed = error != null
                     EmptyState(
@@ -317,10 +351,12 @@ fun RealVaultList(
                         },
                     )
                 }
-                items(shown, key = { it.id }, contentType = { "entry" }) { entry ->
+                itemsIndexed(shown, key = { _, entry -> entry.id }, contentType = { _, _ -> "entry" }) { index, entry ->
                     VaultEntryCard(
                         entry = entry,
                         iconImages = iconImages,
+                        first = index == 0,
+                        last = index == shown.lastIndex,
                         onClick = { focusManager.clearFocus(); onOpen(entry) },
                     )
                 }
@@ -352,16 +388,14 @@ private fun VaultSearchBar(
     val extended = LocalKryptoColors.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    Row(
-        Modifier.fillMaxWidth().padding(start = KryptoSpacing.page, end = KryptoSpacing.page - 8.dp, top = 8.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        OutlinedTextField(
+    val searchDescription = s(R.string.vault_search_hint)
+    val largeText = LocalDensity.current.fontScale > 1.2f
+    Box(Modifier.fillMaxWidth().padding(horizontal = KryptoSpacing.page).padding(top = 12.dp)) {
+        TextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.weight(1f).height(52.dp),
-            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { contentDescription = searchDescription },
+            shape = RoundedCornerShape(18.dp),
             textStyle = MaterialTheme.typography.bodyLarge,
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
@@ -371,7 +405,7 @@ private fun VaultSearchBar(
             }),
             placeholder = {
                 Text(
-                    s(R.string.vault_search_hint),
+                    s(if (largeText) R.string.search else R.string.vault_search_placeholder),
                     color = extended.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -380,38 +414,33 @@ private fun VaultSearchBar(
             leadingIcon = {
                 Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = extended.textSecondary)
             },
-            trailingIcon = if (value.isNotEmpty()) {
-                {
-                    IconButton(onClick = { onValueChange("") }) {
-                        Icon(Icons.Outlined.Close, s(R.string.clear_search), tint = extended.textSecondary)
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value.isNotEmpty()) IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Outlined.Close, s(R.string.clear_search), Modifier.size(20.dp), tint = extended.textSecondary)
+                    }
+                    IconButton(onClick = onOpenFilters) {
+                        BadgedBox(badge = { if (activeFilterCount > 0) Badge { Text("$activeFilterCount") } }) {
+                            Icon(
+                                Icons.Outlined.Tune,
+                                contentDescription = if (activeFilterCount > 0) s(R.string.vault_filters_count, activeFilterCount) else s(R.string.vault_filters),
+                                modifier = Modifier.size(20.dp),
+                                tint = if (activeFilterCount > 0) extended.accent else extended.textSecondary,
+                            )
+                        }
                     }
                 }
-            } else null,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = extended.accent,
-                unfocusedBorderColor = extended.cardBorder,
-                focusedContainerColor = extended.cardBackground,
+            },
+            colors = TextFieldDefaults.colors(
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedContainerColor = extended.cardBackgroundPressed,
                 unfocusedContainerColor = extended.cardBackground,
                 focusedTextColor = extended.textPrimary,
                 unfocusedTextColor = extended.textPrimary,
                 cursorColor = extended.accent,
             ),
         )
-        IconButton(onClick = onOpenFilters, modifier = Modifier.size(48.dp)) {
-            BadgedBox(
-                badge = {
-                    if (activeFilterCount > 0) Badge { Text("$activeFilterCount") }
-                },
-            ) {
-                Icon(
-                    Icons.Outlined.Tune,
-                    contentDescription = if (activeFilterCount > 0) {
-                        s(R.string.vault_filters_count, activeFilterCount)
-                    } else s(R.string.vault_filters),
-                    tint = extended.textPrimary,
-                )
-            }
-        }
     }
 }
 
@@ -421,55 +450,65 @@ private fun VaultScopeSelector(
     trashCount: Int,
     onSelect: (String) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         listOf(
-            Triple("all", s(R.string.all_entries), Icons.Outlined.Inventory2),
-            Triple("favorites", s(R.string.favorites), Icons.Outlined.StarOutline),
-            Triple("trash", s(R.string.vault_trash_count, trashCount), Icons.Outlined.DeleteOutline),
-        ).forEach { (id, label, icon) ->
-            VaultScopeChip(
+            "all" to s(R.string.all_entries),
+            "favorites" to s(R.string.favorites),
+            "trash" to if (trashCount > 0) s(R.string.vault_trash_count, trashCount) else s(R.string.vault_trash_short),
+        ).forEach { (id, label) ->
+            VaultFilterBadge(
                 selected = selectedMode == id,
                 onClick = { onSelect(id) },
                 label = label,
-                icon = icon,
-                modifier = Modifier.weight(1f),
+                role = Role.Tab,
             )
         }
     }
 }
 
+/** Compact visual badges; foundation interactions retain the expanded minimum touch target. */
 @Composable
-private fun VaultScopeChip(
+private fun VaultFilterBadge(
     selected: Boolean,
     onClick: () -> Unit,
     label: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    count: Int? = null,
+    role: Role = Role.RadioButton,
+    dismissLabel: String? = null,
 ) {
     val extended = LocalKryptoColors.current
-    val contentColor = if (selected) extended.chipSelectedText else extended.textPrimary
+    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else extended.textSecondary
+    val shape = RoundedCornerShape(8.dp)
     Surface(
-        onClick = onClick,
-        modifier = modifier.height(40.dp).semantics { this.selected = selected },
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) extended.chipSelectedBackground else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) extended.chipSelectedBackground else extended.cardBorder),
+        modifier = Modifier.clip(shape).then(
+            if (dismissLabel == null) Modifier.selectable(selected, role = role, onClick = onClick)
+            else Modifier.clickable(onClickLabel = dismissLabel, role = Role.Button, onClick = onClick),
+        ),
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else extended.cardBorder),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 5.dp),
-            horizontalArrangement = Arrangement.Center,
+            Modifier.heightIn(min = 28.dp).padding(horizontal = 9.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, Modifier.size(16.dp), tint = if (selected) contentColor else extended.accent)
-            Spacer(Modifier.width(4.dp))
+            if (icon != null) Icon(icon, null, Modifier.size(12.dp), tint = contentColor)
             Text(
                 label,
+                Modifier.widthIn(max = 180.dp),
                 color = contentColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (count != null) Text("$count", style = MaterialTheme.typography.labelSmall, color = contentColor)
+            if (dismissLabel != null) Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = contentColor)
         }
     }
 }
@@ -482,7 +521,7 @@ private fun VaultFolderTags(
     onSelect: (List<String>?) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         VaultFolderTag(
@@ -521,44 +560,7 @@ private fun VaultFolderTag(
     icon: ImageVector,
     onClick: () -> Unit,
 ) {
-    val extended = LocalKryptoColors.current
-    val contentColor = if (selected) extended.chipSelectedText else extended.textPrimary
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.height(36.dp).semantics { this.selected = selected },
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) extended.chipSelectedBackground else extended.cardBackground,
-        border = BorderStroke(1.dp, if (selected) extended.chipSelectedBackground else extended.cardBorder),
-    ) {
-        Row(
-            Modifier.padding(start = 10.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(icon, null, Modifier.size(15.dp), tint = if (selected) contentColor else extended.accent)
-            Text(
-                label,
-                Modifier.widthIn(max = 180.dp),
-                color = contentColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (count != null) Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = contentColor.copy(alpha = 0.10f),
-            ) {
-                Text(
-                    "$count",
-                    Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                    color = if (selected) contentColor else extended.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-    }
+    VaultFilterBadge(selected = selected, onClick = onClick, label = label, icon = icon, count = count)
 }
 
 @Composable
@@ -573,31 +575,21 @@ private fun VaultActiveFilterTags(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         kind?.let { current ->
-            InputChip(
+            VaultFilterBadge(
                 selected = true,
                 onClick = onClearKind,
-                label = { Text(s(current.title), style = MaterialTheme.typography.labelMedium) },
-                leadingIcon = { Icon(current.icon, null, Modifier.size(16.dp)) },
-                trailingIcon = { Icon(Icons.Outlined.Close, s(R.string.vault_remove_kind_filter), Modifier.size(16.dp)) },
-                modifier = Modifier.height(36.dp),
+                label = s(current.title),
+                icon = current.icon,
+                dismissLabel = s(R.string.vault_remove_kind_filter),
             )
         }
         folder?.let { path ->
-            InputChip(
+            VaultFilterBadge(
                 selected = true,
                 onClick = onClearFolder,
-                label = {
-                    Text(
-                        path.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
-                        Modifier.widthIn(max = 200.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = { Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp)) },
-                trailingIcon = { Icon(Icons.Outlined.Close, s(R.string.vault_remove_folder_filter), Modifier.size(16.dp)) },
-                modifier = Modifier.height(36.dp),
+                label = path.joinToString(" / ").ifEmpty { s(R.string.no_folder) },
+                icon = Icons.Outlined.Folder,
+                dismissLabel = s(R.string.vault_remove_folder_filter),
             )
         }
     }
@@ -607,56 +599,76 @@ private fun VaultActiveFilterTags(
 private fun VaultEntryCard(
     entry: LocalVaultEntry,
     iconImages: Map<String, android.graphics.Bitmap>,
+    first: Boolean,
+    last: Boolean,
     onClick: () -> Unit,
 ) {
     val extended = LocalKryptoColors.current
-    KryptoRowCard(onClick = onClick) {
-        EntryBadge(
-            entry.badgeKind,
-            appearance = entry.badgeAppearance(iconImages),
-            title = entry.title,
-            size = 44.dp,
-            radius = 12.dp,
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                entry.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = extended.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (entry.subtitle.isNotBlank() || entry.folder.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+    val largeText = LocalDensity.current.fontScale > 1.2f
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(
+            topStart = if (first) 20.dp else 0.dp,
+            topEnd = if (first) 20.dp else 0.dp,
+            bottomStart = if (last) 20.dp else 0.dp,
+            bottomEnd = if (last) 20.dp else 0.dp,
+        ),
+        color = extended.cardBackground,
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                EntryBadge(
+                    entry.badgeKind,
+                    appearance = entry.badgeAppearance(iconImages),
+                    title = entry.title,
+                    size = 44.dp,
+                    radius = 14.dp,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        entry.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = extended.textPrimary,
+                        maxLines = if (largeText) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (entry.subtitle.isNotBlank()) Text(
                         entry.subtitle,
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extended.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (entry.hasConflict) MaterialTheme.colorScheme.error else extended.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    ) else Spacer(Modifier.weight(1f))
+                    )
                     if (entry.folder.isNotEmpty()) VaultEntryFolderTag(entry.folder.joinToString(" / "))
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (entry.hasConflict) Icon(
+                        Icons.Outlined.WarningAmber,
+                        s(R.string.vault_conflict),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    if (entry.favorite) Icon(
+                        Icons.Outlined.Star,
+                        s(R.string.favorites),
+                        tint = extended.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = extended.textSecondary.copy(alpha = 0.6f))
+                }
             }
-        }
-        if (entry.hasConflict || entry.favorite) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (entry.hasConflict) Icon(
-                Icons.Outlined.WarningAmber,
-                s(R.string.vault_conflict),
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(18.dp),
-            )
-            if (entry.favorite) Icon(
-                Icons.Outlined.Star,
-                s(R.string.favorites),
-                tint = extended.accent,
-                modifier = Modifier.size(18.dp),
+            if (!last) HorizontalDivider(
+                modifier = Modifier.padding(start = 74.dp, end = 16.dp),
+                color = extended.cardBorder.copy(alpha = 0.6f),
             )
         }
     }
@@ -665,25 +677,20 @@ private fun VaultEntryCard(
 @Composable
 private fun VaultEntryFolderTag(path: String) {
     val extended = LocalKryptoColors.current
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = extended.chipSelectedBackground.copy(alpha = 0.65f),
+    val description = s(R.string.vault_folder_path, path)
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Icon(Icons.Outlined.Folder, null, Modifier.size(12.dp), tint = extended.chipSelectedText)
-            Text(
-                path,
-                Modifier.widthIn(max = 120.dp),
-                color = extended.chipSelectedText,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Icon(Icons.Outlined.Folder, null, Modifier.size(12.dp), tint = extended.textSecondary)
+        Text(
+            path,
+            color = extended.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -702,6 +709,7 @@ fun RealEntryDetail(
 ) {
     val extended = LocalKryptoColors.current
     var confirmTrash by remember { mutableStateOf(false) }
+    var wifiQr by remember(entry.id, entry.content) { mutableStateOf<WifiQr.Result?>(null) }
     PageBody {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             EntryBadge(
@@ -739,12 +747,7 @@ fun RealEntryDetail(
         else if (entry.isEditable && entry.kind == LocalEntryKind.SSH_KEY) {
             InlineMessage("La clave SSH se importa en Desktop; aquí puedes cambiar el usuario, los hosts y las notas.")
         }
-        if (entry.kind == LocalEntryKind.LOGIN) {
-            SecretValueCard("Usuario", entry.username, notify = notify)
-            SecretValueCard("Contraseña", entry.password, secret = true, notify = notify)
-            (entry.content as? EntryContent.Login)?.totp?.let { TotpCodeCard(it, notify) }
-            entry.urls.forEach { SecretValueCard("Sitio web", it, notify = notify) }
-        } else if (entry.kind == LocalEntryKind.NOTE) {
+        if (entry.kind == LocalEntryKind.NOTE) {
             SectionTitle("Contenido")
             KryptoCard {
                 if (entry.value.isBlank()) {
@@ -753,10 +756,27 @@ fun RealEntryDetail(
                     MarkdownPreview(entry.value)
                 }
             }
-        } else if (entry.kind == LocalEntryKind.TOTP) {
-            (entry.content as? EntryContent.Totp)?.let { TotpCodeCard(it.config, notify) }
         } else {
+            val templated = entry.content as? EntryContent.Templated
+            val totpField = when (entry.kind) {
+                LocalEntryKind.LOGIN -> "totp"
+                LocalEntryKind.TOTP -> "uri"
+                else -> null
+            }
+            if (templated != null && totpField != null) {
+                val config = try { org.kryptopass.android.vault.TotpInput.parse(templated.text(totpField)) }
+                    catch (_: org.kryptopass.android.vault.TotpInputException) { null }
+                config?.let { TotpCodeCard(it, notify) }
+            }
             entry.content?.displayRows()?.forEach { SecretValueCard(it.label, it.value, it.secret, it.multiline, notify) }
+        }
+        if (entry.kind == LocalEntryKind.WIFI) {
+            val wifi = entry.content as? EntryContent.Templated
+            if (wifi != null) TextButton(onClick = { wifiQr = WifiQr.payload(wifi) }) {
+                Icon(Icons.Outlined.QrCode2, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Mostrar QR de Wi-Fi")
+            }
         }
         if (entry.notes.isNotBlank()) {
             SectionTitle("Notas adicionales")
@@ -783,12 +803,48 @@ fun RealEntryDetail(
             )
         }
     }
+    wifiQr?.let { result ->
+        when (result) {
+            is WifiQr.Result.Ready -> WifiQrDialog(result.payload) { wifiQr = null }
+            is WifiQr.Result.Unavailable -> AlertDialog(
+                onDismissRequest = { wifiQr = null }, title = { Text("QR de Wi-Fi no disponible") },
+                text = { Text(result.reason) },
+                confirmButton = { TextButton(onClick = { wifiQr = null }) { Text("Cerrar") } },
+            )
+        }
+    }
     if (confirmTrash) ConfirmDialog(
         "Mover a la papelera",
         "El elemento irá a la papelera en este teléfono y en Desktop. Puedes restaurarlo después.",
         "Mover",
         onDismiss = { confirmTrash = false },
         onConfirm = { confirmTrash = false; onSave(entry.withTrash(true)) },
+    )
+}
+
+@Composable
+private fun WifiQrDialog(payload: String, onDismiss: () -> Unit) {
+    val qr = remember(payload) { runCatching { io.nayuki.qrcodegen.QrCode.encodeText(payload, io.nayuki.qrcodegen.QrCode.Ecc.MEDIUM) }.getOrNull() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("QR de Wi-Fi") },
+        text = {
+            if (qr == null) Text("No se pudo generar el código; comprueba el tamaño de los datos de la red.")
+            else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Escanea el código para conectarte a esta red.")
+                Spacer(Modifier.height(16.dp))
+                Canvas(Modifier.fillMaxWidth().aspectRatio(1f).background(Color.White)) {
+                    val cell = size.minDimension / (qr.size + 8)
+                    for (y in 0 until qr.size) for (x in 0 until qr.size) {
+                        if (qr.getModule(x, y)) drawRect(
+                            Color.Black, topLeft = Offset((x + 4) * cell, (y + 4) * cell),
+                            size = Size(cell + 0.5f, cell + 0.5f),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
     )
 }
 

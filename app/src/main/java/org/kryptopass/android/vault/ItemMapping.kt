@@ -36,15 +36,15 @@ object ItemMapping {
 
     fun toEntry(item: OpenedItem, folderPath: List<String>, heldKey: String?): LocalVaultEntry {
         val content = contentOf(item.document)
-        val login = content as? EntryContent.Login
+        val login = content as? EntryContent.Templated
         return LocalVaultEntry(
             id = item.id.toString(),
             revision = 0,
             title = item.state.title,
             kind = kindOf(item.document.template),
-            username = login?.username.orEmpty(),
-            password = login?.password.orEmpty(),
-            urls = login?.urls.orEmpty(),
+            username = if (item.document.template == "login") login?.text("username").orEmpty().ifEmpty { login?.text("email").orEmpty() } else "",
+            password = if (item.document.template == "login") login?.text("password").orEmpty() else "",
+            urls = if (item.document.template == "login") login?.list("urls").orEmpty() else emptyList(),
             value = (content as? EntryContent.Note)?.value.orEmpty(),
             notes = content.notes,
             favorite = item.state.favorite,
@@ -65,88 +65,23 @@ object ItemMapping {
     }
 
     fun contentOf(document: ItemDocument): EntryContent {
-        val notes = document.text(NOTES)
         return when (document.template) {
-            "login" -> EntryContent.Login(
-                username = document.text("username").ifEmpty { document.text("email") },
-                password = document.text("password"),
-                notes = notes,
-                urls = document.list("urls"),
-                totp = totp(document.text("totp")),
-            )
             "note" -> EntryContent.Note(document.text("body"), "")
-            "card" -> {
-                val (year, month) = document.text("expiry").split('-').let {
-                    it.getOrNull(0)?.toLongOrNull() to it.getOrNull(1)?.toLongOrNull()
-                }
-                EntryContent.Card(
-                    document.text("holder"), document.text("number"), month, year,
-                    document.text("cvv"), document.text("pin"), notes,
-                )
-            }
-            "totp" -> {
-                val config = totp(document.text("uri"))
-                if (config == null) records(document) else EntryContent.Totp(config, notes)
-            }
-            "identity" -> EntryContent.Identity(
-                document.text("first-name"), document.text("last-name"), emptyList(),
-                document.list("email"), document.list("phone"), document.text("street"), notes,
-            )
-            "wifi" -> EntryContent.Wifi(
-                document.text("ssid"),
-                when (val security = document.text("security")) {
-                    "none" -> "open"
-                    "" -> "wpa"
-                    else -> security
-                },
-                document.text("password"),
-                document.text("hidden") == "true",
-                notes,
-            )
-            "license" -> EntryContent.License(
-                document.text("product"), document.text("license-key"), document.text("licensed-to"),
-                document.text("email"), document.text("version"),
-                document.text("purchase-date").ifEmpty { null }, document.text("expiry-date").ifEmpty { null }, notes,
-            )
-            "ssh-key" -> EntryContent.SshKey(
-                document.text("private-key"), document.text("passphrase"), document.text("public-key"),
-                document.text("fingerprint"), document.text("public-key").substringBefore(' '),
-                document.text("user"), document.list("hosts"), notes,
-            )
-            else -> records(document)
+            else -> templated(document)
         }
     }
 
-    /** One record per stored field, then the added fields; the id says which is which on saving. */
-    private fun records(document: ItemDocument): EntryContent.Custom {
-        val fields = document.values.keys.filter { it != NOTES }.map { field ->
-            CustomRecord(
-                "field:$field", fieldLabel(field),
-                document.list(field).joinToString("\n"), multiline = false, concealed = concealedField(field),
-            )
-        }
-        val added = document.custom.map {
-            CustomRecord("custom:${it.id}", it.key, it.value, it.multiline, it.concealed)
-        }
-        return EntryContent.Custom(fields + added, document.text(NOTES))
-    }
-
-    private fun fieldLabel(field: String) =
-        field.replace('-', ' ').replaceFirstChar { it.titlecase() }
-
-    private val CONCEALED = Regex("password|secret|token|pin|cvv|key|seed|passphrase")
-
-    private fun concealedField(field: String) = CONCEALED.containsMatchIn(field)
-
-    private fun totp(input: String): TotpConfig? = try {
-        TotpInput.parse(input)
-    } catch (_: TotpInputException) {
-        null
-    }
+    /** Values by field id as stored, then the added fields; the template gives them meaning. */
+    private fun templated(document: ItemDocument) = EntryContent.Templated(
+        document.template,
+        document.values.filterKeys { it != NOTES }.mapValues { it.value.texts },
+        document.custom.map { CustomRecord("custom:${it.id}", it.key, it.value, it.multiline, it.concealed) },
+        document.text(NOTES),
+    )
 
     /** [base] with what the phone edits; a new item starts from an empty document of its kind. */
     fun document(kind: LocalEntryKind, content: EntryContent, base: ItemDocument?): ItemDocument {
-        var doc = base ?: ItemDocument.empty(templateOf(kind))
+        var doc = base ?: ItemDocument.empty(if (content is EntryContent.Templated) content.template else templateOf(kind))
         fun text(field: String, value: String) { doc = doc.withText(field, value) }
         fun list(field: String, values: List<String>) { doc = doc.withList(field, values) }
         when (content) {
@@ -226,13 +161,31 @@ object ItemMapping {
                 list("hosts", content.hosts)
                 text(NOTES, content.notes)
             }
+            is EntryContent.Templated -> {
+                val template = TemplateRules.library.template(doc.template)
+                for ((field, texts) in content.values) {
+                    if (field == NOTES) continue
+                    val declared = template?.field(field)
+                    // Computed by the app from another field, never typed: what was stored stays.
+                    if (declared?.derived == true) continue
+                    val multiple = declared?.multiple ?: (doc.values[field] is org.kryptopass.vault.FieldValue.Many)
+                    if (multiple) list(field, texts.filter { it.isNotBlank() })
+                    else text(field, texts.firstOrNull().orEmpty())
+                }
+                doc = doc.withCustom(addedFields(doc, content.custom))
+                if (template == null || template.field(NOTES) != null) text(NOTES, content.notes)
+            }
             is EntryContent.Custom -> {
                 val kept = ArrayList<CustomField>()
                 for (record in content.records) {
                     val field = record.id.removePrefix("field:")
                     if (field != record.id) {
-                        val multiple = doc.values[field] is org.kryptopass.vault.FieldValue.Many
-                        if (multiple) list(field, record.value.split('\n')) else text(field, record.value)
+                        // The template says whether a field holds a list; the stored shape only
+                        // when the template does not know the field.
+                        val multiple = TemplateRules.library.template(doc.template)?.field(field)?.multiple
+                            ?: (doc.values[field] is org.kryptopass.vault.FieldValue.Many)
+                        if (multiple) list(field, record.value.split('\n').filter { it.isNotBlank() })
+                        else text(field, record.value)
                         continue
                     }
                     if (record.key.isEmpty() && record.value.isEmpty()) continue
@@ -250,11 +203,23 @@ object ItemMapping {
         return doc
     }
 
+    /** The fields the person added, keeping the id and section of those that already existed. */
+    private fun addedFields(doc: ItemDocument, records: List<CustomRecord>): List<CustomField> =
+        records.filterNot { it.key.isEmpty() && it.value.isEmpty() }.map { record ->
+            val existing = record.id.removePrefix("custom:").takeIf { it != record.id }
+                ?.let { id -> doc.custom.firstOrNull { it.id.toString() == id } }
+            CustomField(
+                existing?.id ?: UUID.randomUUID(), existing?.section ?: CUSTOM_SECTION,
+                record.key, record.value, record.multiline, record.concealed,
+            )
+        }
+
     /** The size [content] takes in storage, for the editor's limit. */
     fun encodedSize(content: EntryContent): Int = when (content) {
         is EntryContent.Login -> document(LocalEntryKind.LOGIN, content, null)
         is EntryContent.Note -> document(LocalEntryKind.NOTE, content, null)
         is EntryContent.Custom -> document(LocalEntryKind.CUSTOM, content, null)
+        is EntryContent.Templated -> document(LocalEntryKind.CUSTOM, content, null)
         is EntryContent.Card -> document(LocalEntryKind.CARD, content, null)
         is EntryContent.Totp -> document(LocalEntryKind.TOTP, content, null)
         is EntryContent.Identity -> document(LocalEntryKind.IDENTITY, content, null)

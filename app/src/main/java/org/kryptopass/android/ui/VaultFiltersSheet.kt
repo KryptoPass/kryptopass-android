@@ -40,6 +40,13 @@ internal fun VaultFiltersSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // M3 1.4 consumes top insets from the animated sheet offset. Keep the
+        // top safety space outside the draggable surface so its measured height
+        // and expanded anchor cannot feed back into a fast upward fling.
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+        contentWindowInsets = {
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+        },
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {

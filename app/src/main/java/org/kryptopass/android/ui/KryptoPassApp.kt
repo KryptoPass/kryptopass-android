@@ -15,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.semantics.heading
@@ -227,6 +229,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     }
     KdeTheme(LocalContext.current, state.theme, state.dynamicColors) {
         val extended = LocalKryptoColors.current
+        val browsingVault = route.page == Page.VAULT && vault.unlocked
         val titleText = when (route.page) {
             Page.VAULT -> if (route.reference.isNotEmpty()) {
                 state.folders.find { it.id == route.reference }?.name ?: s(R.string.folder)
@@ -294,7 +297,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
+                            fontSize = if (browsingVault) 28.sp else 22.sp,
                             modifier = Modifier
                                 .padding(start = if (isRoot) 8.dp else 0.dp)
                                 .semantics { heading() },
@@ -302,7 +305,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     },
                     windowInsets = WindowInsets.statusBars,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = extended.topBarBackground,
+                        containerColor = if (browsingVault) MaterialTheme.colorScheme.background else extended.topBarBackground,
                         titleContentColor = extended.textPrimary,
                         navigationIconContentColor = extended.textPrimary,
                         actionIconContentColor = extended.textPrimary,
@@ -378,10 +381,11 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                     val expanded by remember {
                         derivedStateOf { vaultListState.scroll.firstVisibleItemIndex == 0 }
                     }
+                    val showFabLabel = expanded && LocalConfiguration.current.screenWidthDp >= 360 && LocalDensity.current.fontScale <= 1.2f
                     ExtendedFloatingActionButton(
                         onClick = { realEditorRequest++ },
-                        expanded = expanded,
-                        icon = { Icon(Icons.Outlined.Add, contentDescription = if (expanded) null else s(R.string.new_entry)) },
+                        expanded = showFabLabel,
+                        icon = { Icon(Icons.Outlined.Add, contentDescription = if (showFabLabel) null else s(R.string.new_entry)) },
                         text = { Text(s(R.string.new_entry)) },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,

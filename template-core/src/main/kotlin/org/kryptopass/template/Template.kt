@@ -23,10 +23,16 @@ data class Template(
     val name: Text,
     val icon: String,
     val sections: List<Section>,
+    /** Rules across fields, such as `wifi-password` over `security` and `password`. */
+    val checks: List<CrossCheck> = emptyList(),
 ) {
     val fields: List<Field> get() = sections.flatMap { it.fields }
     fun field(id: String): Field? = fields.firstOrNull { it.id == id }
+    fun section(id: String): Section? = sections.firstOrNull { it.id == id }
 }
+
+/** A `<kp:check ref="…" fields="…"/>`: a built-in rule and the fields it reads, in order. */
+data class CrossCheck(val ref: String, val fields: List<String>)
 
 data class Section(
     val id: String,
@@ -55,7 +61,23 @@ data class Field(
     val choices: List<String>,
     val digitsMin: Int?,
     val digitsMax: Int?,
-)
+    /** Per-field length override on the generator reference. */
+    val generatorLength: Int? = null,
+) {
+    /** Hidden until revealed: the type says so, or the template asks for it. Desktop's rule. */
+    val concealed: Boolean get() = type in CONCEALED_TYPES || conceal
+    /** Values keep line breaks. */
+    val multiline: Boolean get() = type in MULTILINE_TYPES
+    /** Computed by the app from another field; the person never types it. */
+    val derived: Boolean get() = type in DERIVED_TYPES
+    val multiple: Boolean get() = multipleMax != null
+
+    private companion object {
+        val CONCEALED_TYPES = setOf("secret", "secret-multiline", "totp", "card-number", "ssh-private-key")
+        val MULTILINE_TYPES = setOf("multiline", "secret-multiline", "ssh-private-key")
+        val DERIVED_TYPES = setOf("ssh-public-key", "ssh-fingerprint")
+    }
+}
 
 /** A named generator from `generators.xml`. */
 data class Generator(

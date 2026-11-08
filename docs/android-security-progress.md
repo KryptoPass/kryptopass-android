@@ -1938,3 +1938,71 @@ No se escribieron ni ejecutaron tests o instrumentación ni se instaló en
 teléfonos. La comprobación visual en dispositivo, teclado, TalkBack, rotación
 y fuente ampliada sigue pendiente. Las capturas anteriores son referencia,
 no evidencia visual de esta entrega. No se modificó el backend ni el protocolo.
+
+## 2026-11-07 — Bóveda móvil y preferencia de capturas
+
+La bóveda desbloqueada integra los filtros en el buscador, simplifica el selector
+Todos/Favoritos/Papelera y agrupa las entradas con separadores y esquinas en los
+extremos. El usuario y la ruta de carpeta tienen líneas propias. Se mantienen
+las búsquedas, el filtro exacto, los conteos, el orden y la posición al volver
+del detalle. Con letra ampliada, el selector se desplaza horizontalmente, los
+títulos admiten dos líneas y el botón de crear se muestra compacto. Los iconos
+de las barras del sistema siguen el tema claro u oscuro elegido.
+
+«Permitir capturas de pantalla», en Ajustes → Seguridad y privacidad, guarda una
+preferencia local desactivada por defecto. `MainActivity` observa los cambios y
+actualiza `FLAG_SECURE` al momento; el lector de QR aplica la misma elección al
+abrirse. La descripción informa también de su efecto sobre las grabaciones.
+No se modifica el bloqueo de la sesión al salir de la app.
+
+Verificación:
+
+- `just build`: **BUILD SUCCESSFUL**, APK debug actualizado.
+- `just check`: **BUILD SUCCESSFUL**, sin errores de lint ni reglas suprimidas.
+  Una ejecución inicial falló dentro de `ExperimentalDetector`; las ejecuciones
+  completas posteriores aprobaron.
+- `git diff --check`: aprobado.
+- Revisión visual en un emulador API 36 con datos de ejemplo en memoria: claro,
+  oscuro, ajustes y 320 dp con fuente al 150 %. El renderizador temporal está
+  fuera del repositorio y se comprobó que su actividad no figura en el APK final.
+
+No se escribieron ni ejecutaron tests o instrumentación ni se instaló en
+teléfonos. La revisión visual no comprueba el flujo de desbloqueo ni el bloqueo
+de capturas en hardware; su comprobación en el Samsung queda pendiente.
+
+### Ajuste posterior — filtros como badges
+
+Por petición del usuario, los modos, las carpetas y los filtros activos usan
+badges ajustados al texto, de 28 dp de altura mínima y con menos margen vertical.
+Se elimina la bandeja de fondo del selector y el reparto a todo el ancho. Las
+filas se desplazan horizontalmente; con letra ampliada, los badges crecen para
+alojar el texto. Se conservan la selección accesible, los conteos y la acción de
+quitar filtros.
+
+`just build`, `just check` y `git diff --check` aprobaron. Se revisó la vista
+oscura con datos de ejemplo en el emulador, y se verificó que el renderizador
+temporal no figura en el APK final. No se ejecutaron tests o instrumentación.
+La primera instalación se aplazó porque el Samsung dejó de aparecer en ADB y en
+el descubrimiento mDNS. El usuario reactivó la depuración inalámbrica y se
+completó `just install` en su Samsung SM-S918U: instalación con `-r -d`
+conservando los datos, resultado **Success**, y apertura de `MainActivity`.
+La comprobación de los flujos reales de la bóveda queda a cargo del usuario.
+
+### Corrección posterior — rebote continuo de la hoja de filtros
+
+El usuario observó que un lanzamiento fuerte hacia arriba deja la hoja de
+filtros oscilando. La revisión del código fuente publicado de Material 3 1.4.0
+indica un ciclo entre el margen superior consumido según el desplazamiento, la
+altura medida del contenido y el anclaje expandido. En `VaultFiltersSheet`, el
+margen superior de `safeDrawing` se aplica ahora fuera de la superficie
+arrastrable; el contenido solo aplica los márgenes horizontal e inferior. Así
+su altura no depende del desplazamiento superior de la hoja. Se mantienen el
+arrastre, el scroll, los filtros en borrador y las acciones existentes.
+
+Fuente revisada: [fuentes oficiales de Material 3 Android 1.4.0](https://dl.google.com/dl/android/maven2/androidx/compose/material3/material3-android/1.4.0/material3-android-1.4.0-sources.jar),
+`ModalBottomSheet.kt` y `SheetDefaults.kt`.
+
+`just build`, `just check` y `git diff --check` aprobaron. `just install` completó
+la actualización en el Samsung SM-S918U con **Success**, conservando los datos
+con `-r -d`, y lanzó `MainActivity`. No se ejecutaron tests o instrumentación;
+queda pendiente que el usuario repita el gesto fuerte en el teléfono.

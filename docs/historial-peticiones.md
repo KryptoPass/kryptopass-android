@@ -166,3 +166,22 @@ El módulo `pairing-lab` pasa a llamarse `peers`, como `kp-peers` en Desktop: la
 palabra «lab» no va, tampoco en disco (`peers-v1`). Estamos en desarrollo: un
 cambio de formato o de ruta se resuelve volviendo a vincular, sin migraciones. Ante una instrucción vieja de este
 archivo que parezca chocar con el producto, preguntar al usuario.
+
+Petición del usuario (2026-11-07): mejorar la interfaz de la bóveda desbloqueada
+en el teléfono y permitir activar o desactivar las capturas de pantalla. La lista
+real mantiene búsqueda, carpetas, filtros, favoritos y papelera con una cabecera
+más simple y entradas agrupadas. «Permitir capturas de pantalla», en Ajustes →
+Seguridad y privacidad, es una preferencia persistente, desactivada por defecto,
+que actualiza la ventana abierta y también se aplica al lector de QR. Se ajusta
+el contraste de los iconos del sistema al elegir el tema de la aplicación.
+
+Ampliación del usuario (2026-11-07): los filtros deben ser badges pequeños y
+bajos, ajustados al texto, con menos espacio vertical y sin apariencia de botones
+grandes. Aplicar a Todos/Favoritos/Papelera, carpetas y filtros activos. Autoriza
+compilar e instalar la actualización en su Samsung, conservando los datos.
+
+Corrección solicitada (2026-11-07): la hoja de filtros rebota indefinidamente
+al lanzarla con fuerza hacia arriba. Separar el margen superior del sistema de
+la superficie arrastrable para que el desplazamiento no altere la altura medida
+y el anclaje expandido de Material 3 1.4. Mantener los gestos, el scroll y las
+acciones de aplicar, limpiar y descartar; actualizar el Samsung conservando datos.

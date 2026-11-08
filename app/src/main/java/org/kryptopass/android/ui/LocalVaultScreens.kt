@@ -62,11 +62,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.kryptopass.android.vault.AuthenticateVault
+import org.kryptopass.android.vault.EntryContent
 import org.kryptopass.android.vault.LocalEntryKind
 import org.kryptopass.android.vault.LocalVaultController
 import org.kryptopass.android.vault.LocalVaultEntry
 import org.kryptopass.android.vault.LocalVaultEntryCodec
 import org.kryptopass.android.vault.NormalizedIcon
+import org.kryptopass.android.vault.TemplateRules
 import org.kryptopass.android.vault.VaultIcon
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.layout.heightIn
@@ -98,6 +100,7 @@ fun LocalVaultScreen(
     val owner = LocalLifecycleOwner.current
     var unlockDialog by remember { mutableStateOf(false) }
     var chooseKind by remember { mutableStateOf(false) }
+    var chooseTemplate by remember { mutableStateOf(false) }
     var handledEditorRequest by remember { mutableIntStateOf(editorRequest) }
     var editor by remember { mutableStateOf<LocalVaultEntry?>(null) }
     val importing = snapshot.importCandidate != null
@@ -118,7 +121,7 @@ fun LocalVaultScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(snapshot.unlocked) {
-        if (!snapshot.unlocked) { editor = null; chooseKind = false }
+        if (!snapshot.unlocked) { editor = null; chooseKind = false; chooseTemplate = false }
         else unlockDialog = false
     }
     LaunchedEffect(editorRequest) {
@@ -250,10 +253,36 @@ fun LocalVaultScreen(
             }
             if (!snapshot.busy) {
                 chooseKind = false
-                editor = LocalVaultEntry(UUID.randomUUID().toString(), 0, "", localKind)
+                if (kind == EntryKind.CUSTOM) chooseTemplate = true
+                else editor = LocalVaultEntry(UUID.randomUUID().toString(), 0, "", localKind)
             }
         },
     )
+    if (chooseTemplate && snapshot.unlocked) {
+        val dedicated = setOf("login", "note", "card", "totp", "identity", "wifi", "license", "ssh-key")
+        val templates = TemplateRules.library.templates.values.filter { it.id !in dedicated }
+            .sortedBy { TemplateRules.library.name(it, "es") }
+        AlertDialog(
+            onDismissRequest = { chooseTemplate = false },
+            title = { Text("Elegir plantilla") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    templates.forEach { template ->
+                        TextButton(onClick = {
+                            chooseTemplate = false
+                            editor = LocalVaultEntry(
+                                UUID.randomUUID().toString(), 0, "", LocalEntryKind.CUSTOM,
+                                content = EntryContent.Templated(template.id, emptyMap(), emptyList(), ""),
+                            )
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(TemplateRules.library.name(template, "es"))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseTemplate = false }) { Text("Cancelar") } },
+        )
+    }
     if ((importing || unlockDialog) && !snapshot.unlocked) {
         UnlockPassphraseDialog(
             importing = importing,

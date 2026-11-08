@@ -38,6 +38,9 @@ class TemplateLibrary private constructor(
     fun name(template: Template, language: String): String = text(template.name, language) ?: template.id
     fun label(field: Field, language: String): String = text(field.label, language) ?: field.id
     fun sectionTitle(section: Section, language: String): String = text(section.title, language) ?: section.id
+    /** An option of a `choice` field; its id when no catalog names it, as Desktop shows it. */
+    fun optionLabel(choice: String, language: String): String =
+        text(Text.Key(MessageScope.OPTION, choice), language) ?: choice
 
     companion object {
         private const val ROOT = "org/kryptopass/template/"
@@ -116,6 +119,9 @@ internal object TemplateParser {
             name = text(meta, "name", MessageScope.TEMPLATE, id, builtin),
             icon = meta.child("icon")?.attr("name").orEmpty(),
             sections = sections,
+            checks = root.child("checks")?.children("check").orEmpty().map { check ->
+                CrossCheck(check.required("ref"), check.required("fields").split(' ').filter { it.isNotEmpty() })
+            },
         )
     }
 
@@ -160,6 +166,7 @@ internal object TemplateParser {
             choices = if (type == "choice") props["options"].orEmpty().split(',').filter { it.isNotEmpty() } else emptyList(),
             digitsMin = if (type == "digits") element.attr("min-length")?.toIntOrNull() ?: 1 else null,
             digitsMax = if (type == "digits") element.attr("max-length")?.toIntOrNull() ?: 64 else null,
+            generatorLength = element.child("generator")?.attr("length")?.toIntOrNull(),
         )
     }
 

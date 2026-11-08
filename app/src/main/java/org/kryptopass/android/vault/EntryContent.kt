@@ -36,6 +36,20 @@ sealed class EntryContent {
 
     data class Note(val value: String, override val notes: String) : EntryContent()
     data class Custom(val records: List<CustomRecord>, override val notes: String) : EntryContent()
+    /**
+     * An item edited through the form built from its template: values by the template's field
+     * ids, then the fields the person added. The template, not this class, says what each field is.
+     */
+    data class Templated(
+        val template: String,
+        val values: Map<String, List<String>>,
+        val custom: List<CustomRecord>,
+        override val notes: String,
+    ) : EntryContent() {
+        fun text(field: String): String = values[field]?.firstOrNull().orEmpty()
+        fun list(field: String): List<String> = values[field].orEmpty()
+        fun with(field: String, texts: List<String>): Templated = copy(values = values + (field to texts))
+    }
     data class Card(
         val holder: String, val number: String, val expiryMonth: Long?, val expiryYear: Long?,
         val cvv: String, val pin: String, override val notes: String,
@@ -68,6 +82,7 @@ val EntryContent.kindName: String
         is EntryContent.Login -> "login"
         is EntryContent.Note -> "note"
         is EntryContent.Custom -> "custom"
+        is EntryContent.Templated -> template
         is EntryContent.Card -> "card"
         is EntryContent.Totp -> "totp"
         is EntryContent.Identity -> "identity"
@@ -82,7 +97,23 @@ fun EntryContent.displayRows(): List<DisplayRow> = when (this) {
         DisplayRow("Usuario", username), DisplayRow("Contraseña", password, secret = true),
     ) + urls.map { DisplayRow("Sitio web", it) }
     is EntryContent.Note -> emptyList()
-    is EntryContent.Custom -> records.map { DisplayRow(it.key, it.value, secret = it.concealed, multiline = it.multiline) }
+    // Rows from the template: its label, concealment and order; only fields with a value.
+    is EntryContent.Templated -> {
+        val template = TemplateRules.library.template(this.template)
+        val declared = template?.fields.orEmpty().filter { it.id != "notes" }.flatMap { field ->
+            list(field.id).filter { it.isNotEmpty() }.map { value ->
+                DisplayRow(TemplateRules.label(field), TemplateRules.display(field, value), secret = field.concealed, multiline = field.multiline)
+            }
+        }
+        val unknown = values.filterKeys { id -> id != "notes" && template?.field(id) == null }.flatMap { (id, texts) ->
+            texts.filter { it.isNotEmpty() }.map { DisplayRow(id, it, secret = false, multiline = false) }
+        }
+        declared + unknown + custom.filter { it.value.isNotEmpty() }
+            .map { DisplayRow(it.key, it.value, secret = it.concealed, multiline = it.multiline) }
+    }
+    // The editor offers every field of the template; the detail shows only those with a value.
+    is EntryContent.Custom -> records.filter { it.value.isNotEmpty() }
+        .map { DisplayRow(it.key, it.value, secret = it.concealed, multiline = it.multiline) }
     is EntryContent.Card -> listOfNotNull(
         DisplayRow("Titular", holder), DisplayRow("Número", number, secret = true),
         if (expiryMonth != null || expiryYear != null) DisplayRow("Caducidad", "${expiryMonth ?: "—"}/${expiryYear ?: "—"}") else null,
