@@ -22,6 +22,8 @@ object SyncActivity {
 
     data class Snapshot(
         val connected: Boolean = false,
+        /** The session was lost and the phone is trying to get it back; not connected meanwhile. */
+        val reconnecting: Boolean = false,
         val syncEnabled: Boolean = false,
         val running: Boolean = false,
         val settling: Boolean = false,
@@ -62,7 +64,8 @@ object SyncActivity {
         handler.removeCallbacks(finishSettling)
         mutable.update {
             it.copy(
-                connected = true, syncEnabled = syncEnabled, failure = null, running = false, settling = false,
+                connected = true, reconnecting = false, syncEnabled = syncEnabled, failure = null,
+                running = false, settling = false,
                 receivedThisRound = 0, sentThisRound = 0, receivedThisSession = 0, sentThisSession = 0,
                 receivedThisActivity = 0, sentThisActivity = 0,
             )
@@ -76,9 +79,26 @@ object SyncActivity {
         handler.removeCallbacks(clearStale)
         handler.removeCallbacks(finishSettling)
         mutable.update {
-            it.copy(connected = false, running = false, settling = false, phase = null)
+            it.copy(connected = false, reconnecting = false, running = false, settling = false, phase = null)
                 .withEvent("Conexión cerrada ($reason)")
         }
+        android.util.Log.i("KryptoPassSync", "indicator=disconnected reason=$reason")
+        refreshActive()
+    }
+
+    /**
+     * The session was lost and the phone is reconnecting. Said at once, not when the recovery
+     * window gives up minutes later: until a new session says hello, nothing is synced.
+     */
+    @Synchronized
+    fun sessionInterrupted(reason: String) {
+        handler.removeCallbacks(clearStale)
+        handler.removeCallbacks(finishSettling)
+        mutable.update {
+            it.copy(connected = false, reconnecting = true, running = false, settling = false, phase = null)
+                .withEvent("Conexión perdida ($reason); reconectando")
+        }
+        android.util.Log.i("KryptoPassSync", "indicator=reconnecting reason=$reason")
         refreshActive()
     }
 

@@ -1522,7 +1522,11 @@ class PairingController(
             )
         }
 
-    /** One-tap retry: ends the session as SUPERSEDED so both ends renegotiate; ignored for ~2 s. */
+    /**
+     * One-tap resync: one more round over the live session, which stays up. Resyncing is not
+     * reconnecting. With no live session there is nothing to resync, so it asks for the
+     * connection instead. Ignored for ~2 s.
+     */
     fun retryVaultSync(deviceId: DeviceId, callback: (Boolean?) -> Unit) = vaultSyncTask(callback) {
         val now = System.nanoTime()
         val previous = lastRetryNanos[deviceId]
@@ -1531,8 +1535,12 @@ class PairingController(
         autoRenegotiated.remove(deviceId)
         android.util.Log.i("KryptoPassSync", "state=retry_requested")
         val runtime = synchronized(operationLock) { activeSession?.takeIf { it.deviceId == deviceId } }
-        if (runtime != null) runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
-        else mainHandler.post { reconnectDevice(deviceId) }
+        if (runtime != null) {
+            val accepted = runtime.requestSyncRound()
+            android.util.Log.i("KryptoPassSync", "state=round_requested accepted=$accepted")
+        } else {
+            mainHandler.post { reconnectDevice(deviceId) }
+        }
         true
     }
 
@@ -3144,6 +3152,7 @@ class PairingController(
             networkProbeRequested.set(true)
         }
 
+
         fun requestDisconnect(reason: SessionCloseReason): Boolean {
             var persistenceOk = true
             var newlyRequested = false
@@ -3189,6 +3198,9 @@ class PairingController(
                         termination = result
                         return
                     }
+                    // The indicator learns now that this session is gone; a recovered one says
+                    // hello again and marks it connected.
+                    org.kryptopass.android.sync.SyncActivity.sessionInterrupted(result.reason.name)
                     // Do not send an authenticated close on a recoverable failure; the peer's
                     // resume listener owns replacing this transport with fresh Noise state.
                     session.close()

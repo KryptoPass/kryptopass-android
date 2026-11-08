@@ -32,6 +32,7 @@ internal fun syncVisual(sync: SyncActivity.Snapshot): SyncVisual {
     val extended = LocalKryptoColors.current
     return when {
         sync.failure != null -> SyncVisual(Icons.Outlined.SyncProblem, "Sync detenido", Color(0xFFEF4444), false)
+        sync.reconnecting -> SyncVisual(Icons.Outlined.CloudSync, "Reconectando con Desktop", extended.textSecondary, true)
         !sync.connected -> SyncVisual(Icons.Outlined.CloudOff, "Sin conexión con Desktop", extended.textSecondary, false)
         !sync.syncEnabled -> SyncVisual(Icons.Outlined.SyncDisabled, "Sync no está activado", extended.textSecondary, false)
         sync.busy -> SyncVisual(Icons.Outlined.CloudSync, "Sincronizando", extended.accent, true)
