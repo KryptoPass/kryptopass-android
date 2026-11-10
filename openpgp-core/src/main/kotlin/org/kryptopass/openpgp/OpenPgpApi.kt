@@ -124,6 +124,39 @@ class OpenPgpEngine {
         emptySet()
     }
 
+    /** GnuPG identifiers derived locally from the primary key and every subkey. */
+    fun certificateKeyGrips(encodedCertificate: ByteArray): Set<String> = runSanitized(OpenPgpErrorCode.MALFORMED_KEY) {
+        val certificate = parsePublicCertificate(encodedCertificate)
+        certificate.pgpPublicKeyRing.publicKeys.asSequence().map { keyGrip(it) }.toSet()
+    }
+
+    /** Only components actually opened by this passphrase may share its remembered value. */
+    fun verifiedKeyGrips(encodedKey: ByteArray, passphrase: CharArray, expectedFingerprint: String): Set<String> {
+        val key = parsePrivateKey(encodedKey)
+        val info = validatePrivateKey(key)
+        if (info.fingerprint.fingerprint.uppercase(Locale.ROOT) != normalizeFingerprint(expectedFingerprint)) {
+            throw OpenPgpException(OpenPgpErrorCode.FINGERPRINT_MISMATCH)
+        }
+        val copy = passphrase.copyOf()
+        try {
+            val decryptor = org.bouncycastle.openpgp.operator.bc.BcPBESecretKeyDecryptorBuilder(
+                org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider(),
+            ).build(copy)
+            return key.pgpSecretKeyRing.secretKeys.asSequence().filter { !it.isPrivateKeyEmpty }.mapNotNull { secret ->
+                try {
+                    if (secret.extractPrivateKey(decryptor) != null) keyGrip(secret.publicKey) else null
+                } catch (_: PGPException) { null }
+            }.toSet()
+        } finally { copy.fill('\u0000') }
+    }
+
+    private fun keyGrip(key: org.bouncycastle.openpgp.PGPPublicKey): String {
+        val digest = org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider()
+            .get(org.bouncycastle.bcpg.HashAlgorithmTags.SHA1)
+        return org.bouncycastle.gpg.KeyGripCalculator(digest).calculateKeygrip(key.publicKeyPacket.key)
+            .joinToString("") { "%02X".format(it) }
+    }
+
     /**
      * Key IDs the message is addressed to, read from its public-key encrypted session key packets
      * without any secret. Null when they cannot be known (hidden recipient, malformed, not encrypted).
