@@ -85,6 +85,13 @@ import org.kryptopass.protocol.v1.SyncChunk
 import org.kryptopass.protocol.v1.SyncAck
 import org.kryptopass.protocol.v1.SyntheticKeyAbort
 import org.kryptopass.protocol.v1.AbortCode
+import org.kryptopass.protocol.v1.ApprovalCancel
+import org.kryptopass.protocol.v1.ApprovalRequest
+import org.kryptopass.protocol.v1.ApprovalResponse
+import org.kryptopass.android.approval.ApprovalCenter
+import org.kryptopass.android.approval.ApprovalLink
+import org.kryptopass.android.approval.ApprovalPassphraseStore
+import org.kryptopass.android.approval.ApprovalWire
 import org.kryptopass.protocol.v1.SyntheticKeyReceipt
 import org.kryptopass.protocol.v1.SyntheticKeyDecision
 import org.kryptopass.protocol.v1.SyntheticKeyChunk
@@ -2529,6 +2536,13 @@ class PairingController(
         runtime?.markHumanStopPending()
         val attemptToCancel: DurableRecoveryAttempt?
         val forgetHex = forget?.let(::deviceIdHex)
+        // Stored approval passphrases go first: forgetting a computer must not leave them behind.
+        try {
+            val passphrases = ApprovalPassphraseStore(appContext)
+            if (forgetHex == null) passphrases.forgetAll() else passphrases.forgetDevice(forgetHex)
+        } catch (error: Exception) {
+            android.util.Log.w("KryptoPassApproval", "Approval: stored passphrases not removed reason=${error.javaClass.simpleName}")
+        }
         synchronized(operationLock) {
             if (forget == null) {
                 syncBindings.clear()
@@ -3100,6 +3114,9 @@ class PairingController(
             private set
         @Volatile
         private var metadataCommitFailed = false
+        /** Approvals of the current Noise session; null until both sides advertised approval_version 1. */
+        @Volatile
+        private var approvalLink: ApprovalLink? = null
         private var hasConnectedOnce = false
         private var recoveryAttempts = 0
         private var recoveryWindowStarted = false
@@ -3357,6 +3374,8 @@ class PairingController(
                             sync_version = localSyncVersion,
                             sync_rounds_version = localSyncRoundsVersion,
                             vault_keys_version = VAULT_KEYS_VERSION,
+                            // The phone always answers approvals; the vault is never needed for it.
+                            approval_version = ApprovalWire.VERSION,
                         ),
                         SESSION_IO_TIMEOUT_MS,
                     )
@@ -3404,6 +3423,9 @@ class PairingController(
                     SessionCloseReason.PROTOCOL_ERROR,
                 )
             } finally {
+                // Open approvals die with the session: notifications go, nothing is answered late.
+                approvalLink?.let { ApprovalCenter.closeLink(it, "session_end") }
+                approvalLink = null
                 keyTransfer?.close()
                 if (syntheticKeyTransfer === keyTransfer) syntheticKeyTransfer = null
                 keySender.disconnected()
@@ -3483,6 +3505,28 @@ class PairingController(
             // Remote advertised VaultKeys support; the last list sent is kept to send once per change.
             var remoteVaultKeysVersion = 0
             var lastSentVaultKeys: List<ByteString>? = null
+            var remoteApprovalVersion = 0
+
+            /** Sends one queued approval answer on this session; its passphrase copy is wiped after. */
+            fun sendApprovalPending(): Boolean {
+                val link = approvalLink ?: return false
+                val pending = link.pollOutbound() ?: return false
+                try {
+                    session.sendMessage(
+                        MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE,
+                        ApprovalResponse(
+                            request_id = ByteString.of(*pending.requestId),
+                            decision = pending.decision,
+                            passphrase = pending.passphrase?.let { ByteString.of(*it) } ?: ByteString.EMPTY,
+                        ),
+                        SESSION_IO_TIMEOUT_MS,
+                    )
+                    android.util.Log.i("KryptoPassApproval", "Approval: response sent decision=${pending.decision}")
+                } finally {
+                    pending.wipe()
+                }
+                return true
+            }
 
             /** Sends the held-private-key fingerprints when they differ from what the peer last received. */
             fun sendVaultKeysIfChanged() {
@@ -3587,6 +3631,7 @@ class PairingController(
                     )
                     return null
                 }
+                if (sendApprovalPending()) return null
                 if (sendSyntheticPending()) return null
                 if (syncSuspended) return null
                 val engine = syncSession ?: return null
@@ -3665,6 +3710,9 @@ class PairingController(
                         SessionPong(nonce = pendingPongs.removeFirst()),
                         SESSION_IO_TIMEOUT_MS,
                     )
+                    sentOutboundFrame = true
+                }
+                if (connected && !sentOutboundFrame && sendApprovalPending()) {
                     sentOutboundFrame = true
                 }
                 if (connected && !sentOutboundFrame && sendSyntheticPending()) {
@@ -3865,6 +3913,12 @@ class PairingController(
                                 }
                             }
                         }
+                        remoteApprovalVersion = hello.approval_version
+                        if (remoteApprovalVersion >= ApprovalWire.VERSION) {
+                            approvalLink?.let { ApprovalCenter.closeLink(it, "replaced") }
+                            approvalLink = ApprovalCenter.openLink(deviceIdHex(peerId))
+                        }
+                        android.util.Log.i("KryptoPassApproval", "Approval: negotiated local=${ApprovalWire.VERSION} remote=$remoteApprovalVersion")
                         startDurableRecoveryDiscovery()
                         startInternetNetworkMonitor()
                         if (notifyReconnected && request.get() == null && !humanStopRequested.get()) {
@@ -3890,6 +3944,37 @@ class PairingController(
                         if (!connected || remoteVaultKeysVersion < 1 || decoded.payload !is VaultKeys) {
                             return protocolFailure()
                         }
+                    }
+                    MessageType.MESSAGE_TYPE_APPROVAL_REQUEST -> {
+                        val link = approvalLink
+                        val approval = decoded.payload as? ApprovalRequest
+                        if (!connected || remoteApprovalVersion < ApprovalWire.VERSION || link == null || approval == null) {
+                            android.util.Log.w(
+                                "KryptoPassApproval",
+                                "Approval: request outside a negotiated session connected=$connected remote=$remoteApprovalVersion",
+                            )
+                            return protocolFailure()
+                        }
+                        val outcome = ApprovalCenter.onRequest(link, approval)
+                        android.util.Log.i("KryptoPassApproval", "Approval: request received kind=${approval.kind} outcome=$outcome")
+                    }
+                    MessageType.MESSAGE_TYPE_APPROVAL_CANCEL -> {
+                        val link = approvalLink
+                        val cancel = decoded.payload as? ApprovalCancel
+                        if (!connected || remoteApprovalVersion < ApprovalWire.VERSION || link == null || cancel == null) {
+                            return protocolFailure()
+                        }
+                        val id = cancel.request_id.toByteArray()
+                        try {
+                            ApprovalCenter.onCancel(link, id)
+                        } finally {
+                            id.fill(0)
+                        }
+                    }
+                    MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> {
+                        // The phone never asks, so every response names an unknown request: ignored.
+                        if (!connected || remoteApprovalVersion < ApprovalWire.VERSION) return protocolFailure()
+                        android.util.Log.i("KryptoPassApproval", "Approval: response for unknown request ignored")
                     }
                     MessageType.MESSAGE_TYPE_SESSION_PONG -> {
                         if (!connected) return protocolFailure()

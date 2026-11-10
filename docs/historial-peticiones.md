@@ -185,3 +185,13 @@ al lanzarla con fuerza hacia arriba. Separar el margen superior del sistema de
 la superficie arrastrable para que el desplazamiento no altere la altura medida
 y el anclaje expandido de Material 3 1.4. Mantener los gestos, el scroll y las
 acciones de aplicar, limpiar y descartar; actualizar el Samsung conservando datos.
+
+Petición del usuario (2026-11-09): aprobar desde el teléfono, niveles 1 y 2
+(contrato en `../kryptopass-desktop/docs/aprobacion-desde-telefono.md`). El
+teléfono anuncia `approval_version = 1` y solo responde: notificación propia
+(«Aprobaciones») con equipo, solicitante, clave y descripción; confirmar exige
+biometría o bloqueo de pantalla; la contraseña se escribe en el teléfono o se
+envía la guardada tras biometría (guardarla es opcional, cifrada con una clave
+del Keystore que exige biometría, por equipo y `key_info`). Sin respuesta no se
+envía nada; al caducar o cerrarse la sesión se retira la notificación. Las
+contraseñas guardadas se olvidan desde el detalle del equipo y al desvincularlo.

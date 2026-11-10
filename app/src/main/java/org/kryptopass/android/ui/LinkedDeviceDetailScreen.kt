@@ -139,6 +139,8 @@ internal fun LinkedDeviceDetailScreen(
                     SectionTitle("Sincronización")
                     VaultSyncSettings(id, vaultController, device.connectionStatus, onOpenVault)
                 }
+                SectionTitle("Aprobaciones")
+                org.kryptopass.android.approval.ApprovalDeviceSettings(device.id)
                 SectionTitle("Identidad del dispositivo")
                 KryptoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

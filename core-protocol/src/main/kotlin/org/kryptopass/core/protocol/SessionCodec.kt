@@ -7,6 +7,9 @@ import okio.Buffer
 import okio.ByteString
 import org.kryptopass.protocol.v1.AbortCode
 import org.kryptopass.protocol.v1.AckStatus
+import org.kryptopass.protocol.v1.ApprovalCancel
+import org.kryptopass.protocol.v1.ApprovalRequest
+import org.kryptopass.protocol.v1.ApprovalResponse
 import org.kryptopass.protocol.v1.Envelope
 import org.kryptopass.protocol.v1.KeyTransferAbort
 import org.kryptopass.protocol.v1.KeyTransferChunk
@@ -254,7 +257,7 @@ class SessionCodec(sessionId: ByteArray) {
             fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
         }
         var repeatedCount = 0
-        val capabilitiesSeen = BooleanArray(4)
+        val capabilitiesSeen = BooleanArray(5)
         try {
             while (true) {
                 val tag = reader.nextTag()
@@ -265,7 +268,7 @@ class SessionCodec(sessionId: ByteArray) {
                         1 -> SESSION_HELLO_VERSION_FIELD
                         2 -> SESSION_HELLO_DEVICE_ID_FIELD
                         3 -> SESSION_HELLO_RECONNECT_PORT_FIELD
-                        in 4..7 -> SESSION_CAPABILITY_FIELD
+                        in 4..8 -> SESSION_CAPABILITY_FIELD
                         else -> null
                     }
                     MessageType.MESSAGE_TYPE_SESSION_PING,
@@ -300,7 +303,7 @@ class SessionCodec(sessionId: ByteArray) {
                                 fail(ProtocolErrorCode.MALFORMED_PAYLOAD)
                             }
                             capabilitiesSeen[tag - 4] = true
-                            val capabilityMax = if (tag == VAULT_KEYS_VERSION_TAG) 1L else 0xffff_ffffL
+                            val capabilityMax = if (tag == VAULT_KEYS_VERSION_TAG || tag == APPROVAL_VERSION_TAG) 1L else 0xffff_ffffL
                             if (reader.readVarint64() !in 0L..capabilityMax) {
                                 fail(ProtocolErrorCode.INVALID_FIELD, "session_capability")
                             }
@@ -399,6 +402,9 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SESSION_PONG -> SessionPong.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_SESSION_CLOSE -> SessionClose.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_VAULT_KEYS -> VaultKeys.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_APPROVAL_REQUEST -> ApprovalRequest.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> ApprovalResponse.ADAPTER.decode(payload)
+            MessageType.MESSAGE_TYPE_APPROVAL_CANCEL -> ApprovalCancel.ADAPTER.decode(payload)
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> fail(ProtocolErrorCode.OUT_OF_BAND_MESSAGE)
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> fail(ProtocolErrorCode.UNKNOWN_MESSAGE_TYPE)
         }
@@ -437,6 +443,9 @@ class SessionCodec(sessionId: ByteArray) {
             MessageType.MESSAGE_TYPE_SESSION_PONG -> payload is SessionPong
             MessageType.MESSAGE_TYPE_SESSION_CLOSE -> payload is SessionClose
             MessageType.MESSAGE_TYPE_VAULT_KEYS -> payload is VaultKeys
+            MessageType.MESSAGE_TYPE_APPROVAL_REQUEST -> payload is ApprovalRequest
+            MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> payload is ApprovalResponse
+            MessageType.MESSAGE_TYPE_APPROVAL_CANCEL -> payload is ApprovalCancel
             MessageType.MESSAGE_TYPE_PAIRING_INVITE -> false
             MessageType.MESSAGE_TYPE_UNSPECIFIED -> false
         }
@@ -599,6 +608,7 @@ class SessionCodec(sessionId: ByteArray) {
                     fail(ProtocolErrorCode.INVALID_FIELD, "reconnect_port")
                 }
                 if (value.vault_keys_version !in 0..1) fail(ProtocolErrorCode.INVALID_FIELD, "vault_keys_version")
+                if (value.approval_version !in 0..1) fail(ProtocolErrorCode.INVALID_FIELD, "approval_version")
             }
             MessageType.MESSAGE_TYPE_VAULT_KEYS -> {
                 val fingerprints = (payload as VaultKeys).openpgp_fingerprints
@@ -611,6 +621,35 @@ class SessionCodec(sessionId: ByteArray) {
                     }
                 }
             }
+            MessageType.MESSAGE_TYPE_APPROVAL_REQUEST -> {
+                val value = payload as ApprovalRequest
+                requireId(value.request_id, ID_SIZE, "request_id")
+                if (value.kind !in APPROVAL_KIND_CONFIRM..APPROVAL_KIND_PASSPHRASE) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "kind")
+                }
+                requireUtf8Max(value.key_info, MAX_APPROVAL_KEY_INFO, "key_info")
+                requireUtf8Max(value.description, MAX_APPROVAL_DESCRIPTION, "description")
+                requireUtf8Max(value.requester, MAX_APPROVAL_REQUESTER, "requester")
+                requireUtf8Max(value.host_name, MAX_APPROVAL_HOST_NAME, "host_name")
+                if (value.expires_in_millis !in 1..MAX_APPROVAL_EXPIRES_MILLIS) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "expires_in_millis")
+                }
+            }
+            MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> {
+                val value = payload as ApprovalResponse
+                requireId(value.request_id, ID_SIZE, "request_id")
+                if (value.decision !in APPROVAL_DECISION_APPROVED..APPROVAL_DECISION_UNAVAILABLE) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "decision")
+                }
+                val passphraseSize = value.passphrase.size
+                if (value.decision == APPROVAL_DECISION_PASSPHRASE) {
+                    if (passphraseSize !in 1..MAX_APPROVAL_PASSPHRASE) fail(ProtocolErrorCode.INVALID_FIELD, "passphrase")
+                } else if (passphraseSize != 0) {
+                    fail(ProtocolErrorCode.INVALID_FIELD, "passphrase")
+                }
+            }
+            MessageType.MESSAGE_TYPE_APPROVAL_CANCEL ->
+                requireId((payload as ApprovalCancel).request_id, ID_SIZE, "request_id")
             MessageType.MESSAGE_TYPE_SESSION_PING ->
                 if ((payload as SessionPing).nonce == 0L) fail(ProtocolErrorCode.INVALID_FIELD, "nonce")
             MessageType.MESSAGE_TYPE_SESSION_PONG ->
@@ -648,6 +687,12 @@ class SessionCodec(sessionId: ByteArray) {
         val total = totalSize.toInt()
         if (total < chunkCount || total > chunkCount * ProtocolLimits.MAX_FRAGMENT_SIZE || data.size > total) {
             fail(ProtocolErrorCode.INVALID_FIELD, "total_size")
+        }
+    }
+
+    private fun requireUtf8Max(value: String, maxBytes: Int, field: String) {
+        if (value.length > maxBytes || value.toByteArray(Charsets.UTF_8).size > maxBytes) {
+            fail(ProtocolErrorCode.INVALID_FIELD, field)
         }
     }
 
@@ -696,7 +741,19 @@ class SessionCodec(sessionId: ByteArray) {
         private const val SESSION_CLOSE_REASON_FIELD = 5
         private const val SESSION_CAPABILITY_FIELD = 6
         private const val VAULT_KEYS_VERSION_TAG = 7
+        private const val APPROVAL_VERSION_TAG = 8
         private const val MAX_VAULT_KEYS = 8
+        private const val APPROVAL_KIND_CONFIRM = 1
+        private const val APPROVAL_KIND_PASSPHRASE = 2
+        private const val APPROVAL_DECISION_APPROVED = 1
+        private const val APPROVAL_DECISION_PASSPHRASE = 3
+        private const val APPROVAL_DECISION_UNAVAILABLE = 4
+        private const val MAX_APPROVAL_KEY_INFO = 128
+        private const val MAX_APPROVAL_DESCRIPTION = 2048
+        private const val MAX_APPROVAL_REQUESTER = 256
+        private const val MAX_APPROVAL_HOST_NAME = 128
+        private const val MAX_APPROVAL_EXPIRES_MILLIS = 120_000
+        private const val MAX_APPROVAL_PASSPHRASE = 1024
         private const val MAX_SYNC_KEYS = 32
         private const val ENVELOPE_MESSAGE_TYPE_TAG = 4
         private const val SYNTHETIC_MAX_SIZE = 1024L * 1024

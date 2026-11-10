@@ -516,6 +516,8 @@
     <item quantity="other">%1$d elementos se muestran en solo lectura porque no se pueden editar en este teléfono.</item>
   </plurals>
     <string name="hosting_channel_name">Dispositivos vinculados</string>
+    <string name="approval_channel_name">Aprobaciones</string>
+    <string name="approval_channel_description">Peticiones de tus equipos vinculados para confirmar el uso de una clave o enviar su contraseña.</string>
     <string name="hosting_notification_title">KryptoPass acepta tus dispositivos</string>
     <string name="hosting_notification_text">Tus equipos vinculados pueden conectarse aunque la app esté cerrada.</string>
     <string name="autofill_service_label">KryptoPass</string>
