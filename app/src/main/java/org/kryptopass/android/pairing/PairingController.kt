@@ -118,38 +118,38 @@ class PairingController(
         fun requestSasApproval(choices: List<SasEmoji>): CompletionStage<LocalDecision>
     }
 
-    private val appContext = context.applicationContext
-    private val identityStore = PairingIdentityStore(appContext)
+    internal val appContext = context.applicationContext
+    internal val identityStore = PairingIdentityStore(appContext)
     @Volatile
     private var hostingForeground = false
     @Volatile
     private var hostingKeepAlive = false
-    private val recoveryMetadata = RecoveryMetadataStore(
+    internal val recoveryMetadata = RecoveryMetadataStore(
         appContext,
         instrumentedTestProfile?.value ?: PairingIdentityStore.DEVICE_PROFILE_NAME,
     )
-    private val instrumentedTestMode = instrumentedTestProfile != null
+    internal val instrumentedTestMode = instrumentedTestProfile != null
     // Instrumented regressions use separate identity/Keystore/trust records, never the user's profile.
-    private val profileId = instrumentedTestProfile?.also {
+    internal val profileId = instrumentedTestProfile?.also {
         require(it.value.startsWith(PairingIdentityStore.TEST_PROFILE_PREFIX))
     } ?: parseProfileId(PairingIdentityStore.DEVICE_PROFILE_NAME)
-    private val closed = AtomicBoolean(false)
+    internal val closed = AtomicBoolean(false)
     private val shutdownCompletion = CompletableFuture<Unit>()
     // The user's vault opt-in persists per Desktop; trust is still checked on every use.
-    private val vaultSync = org.kryptopass.android.sync.VaultSync(appContext, profileId) { heldFingerprintStrings() }
+    internal val vaultSync = org.kryptopass.android.sync.VaultSync(appContext, profileId) { heldFingerprintStrings() }
     private val sessionWorker: ExecutorService = Executors.newSingleThreadExecutor { command ->
         Thread(command, "pairing-session").apply { isDaemon = true }
     }
     private val durableRecoveryWorker: ExecutorService = Executors.newSingleThreadExecutor { command ->
         Thread(command, "pairing-durable-resume").apply { isDaemon = true }
     }
-    private val mainHandler = Handler(Looper.getMainLooper())
+    internal val mainHandler = Handler(Looper.getMainLooper())
     private val statusRevision = AtomicLong()
     private val nextSessionGeneration = AtomicLong()
-    private val syntheticTransferManifest by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    internal val syntheticTransferManifest by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         if (instrumentedTestMode) null else SyntheticFixtureManifest.load(appContext)
     }
-    private val syntheticTransferScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val syntheticTransferScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val syntheticTransferObservers = java.util.concurrent.CopyOnWriteArrayList<(SyntheticKeyTransferSnapshot?) -> Unit>()
     private val syntheticTransferSnapshot = AtomicReference<SyntheticKeyTransferSnapshot?>(null)
     @Volatile
@@ -195,14 +195,14 @@ class PairingController(
      * itself is refused later, before any secret byte, if its target store cannot take it.
      */
     /** The phone can offer its vault identity to another device once it stores one. */
-    private fun canSendVaultKey(): Boolean {
+    internal fun canSendVaultKey(): Boolean {
         if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return false
         val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
         return stored is SecurityResult.Success && stored.value.isNotEmpty()
     }
 
     /** Fingerprints (hex) of every private identity held here, in stored order; empty when none or unreadable. */
-    private fun heldFingerprintStrings(): List<String> {
+    internal fun heldFingerprintStrings(): List<String> {
         if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return emptyList()
         val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
         return (stored as? SecurityResult.Success)?.value?.map { it.fingerprint }.orEmpty()
@@ -216,7 +216,7 @@ class PairingController(
      * Raw fingerprints of every private identity held here, the default key first. The order is
      * irrelevant for Sync: Desktop only reads the set. Empty means this phone holds no key.
      */
-    private fun heldPrivateKeyFingerprints(): List<ByteString> {
+    internal fun heldPrivateKeyFingerprints(): List<ByteString> {
         val held = heldFingerprintStrings()
         val default = org.kryptopass.android.vault.DefaultKeyPreference.resolve(appContext, held)
         val ordered = listOfNotNull(default) + held.filter { it != default }
@@ -235,7 +235,7 @@ class PairingController(
         return result.take(MAX_VAULT_KEYS)
     }
 
-    private fun keyTransferReceiverReady(): Boolean {
+    internal fun keyTransferReceiverReady(): Boolean {
         if (syntheticKeyTransferAvailability().ready) return true
         if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return false
         if (BiometricManager.from(appContext).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
@@ -245,32 +245,32 @@ class PairingController(
         val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
         return stored is SecurityResult.Success && stored.value.size < OpenPgpKeyRing.MAX_IDENTITIES
     }
-    private val operationLock = Any()
+    internal val operationLock = Any()
     private val networkPrivacyObservers = java.util.concurrent.CopyOnWriteArrayList<(DeviceNetworkPrivacyState) -> Unit>()
-    private val networkPrivacy = NetworkPrivacyController(appContext, ::onNetworkPrivacyChanged)
-    private var operation: Operation? = null
+    internal val networkPrivacy = NetworkPrivacyController(appContext, ::onNetworkPrivacyChanged)
+    internal var operation: Operation? = null
     private var deviceDirectory: DeviceDirectory? = null
     private var deviceDirectorySubscription: DeviceSubscription? = null
-    private var activeSession: SessionRuntime? = null
+    internal var activeSession: SessionRuntime? = null
     private var durableDiscovery: DurableRecoveryDiscovery? = null
-    private val recoverySignal = RecoverySignal()
-    private val durableEndpoints = LinkedHashMap<String, LanPeerEndpoint>()
+    internal val recoverySignal = RecoverySignal()
+    internal val durableEndpoints = LinkedHashMap<String, LanPeerEndpoint>()
     private val pendingManualReconnectIds = LinkedHashSet<String>()
     private val pendingManualGenerations = LinkedHashMap<String, Long>()
     private val manualReconnectTimeouts = LinkedHashMap<String, Runnable>()
-    private val blockedDurablePeerIds = LinkedHashSet<String>()
-    private val syncBindings = ConcurrentHashMap<DeviceId, SyncBinding>()
+    internal val blockedDurablePeerIds = LinkedHashSet<String>()
+    internal val syncBindings = ConcurrentHashMap<DeviceId, SyncBinding>()
     /** Vault ID a trusted Desktop announced that differs from the binding; applied only after a tap. */
     /** Sync version the connected Desktop announced in this session; absent while not connected. */
-    private val remoteSyncVersions = ConcurrentHashMap<DeviceId, Int>()
+    internal val remoteSyncVersions = ConcurrentHashMap<DeviceId, Int>()
     /** Peers already auto-renegotiated once while pending; cleared when the wait ends or Sync is toggled. */
     private val autoRenegotiated = ConcurrentHashMap.newKeySet<DeviceId>()
     private val lastRetryNanos = ConcurrentHashMap<DeviceId, Long>()
     private val loggedPhases = ConcurrentHashMap<DeviceId, String>()
-    private val syncProgressByPeer = ConcurrentHashMap<DeviceId, SyncSession.Progress>()
-    private val autoTriedEndpointKeys = LinkedHashSet<String>()
+    internal val syncProgressByPeer = ConcurrentHashMap<DeviceId, SyncSession.Progress>()
+    internal val autoTriedEndpointKeys = LinkedHashSet<String>()
     private var durableAttempt: DurableRecoveryAttempt? = null
-    private var resumeRequested = false
+    internal var resumeRequested = false
     @Volatile
     private var internetAvailable = false
     private val deviceObservers = LinkedHashMap<Long, DeviceObserverSlot>()
@@ -566,7 +566,7 @@ class PairingController(
         }
     }
 
-    private fun startDurableRecoveryDiscovery(): Boolean {
+    internal fun startDurableRecoveryDiscovery(): Boolean {
         if (closed.get() || instrumentedTestMode || !profileReady || !hasLanPermission() ||
             !networkPrivacy.isLanAllowed() || networkPrivacy.currentState().settings.relayOnly) return false
         if (synchronized(operationLock) { operation?.maintenance == true }) return false
@@ -615,7 +615,7 @@ class PairingController(
         return true
     }
 
-    private fun startInternetNetworkMonitor() {
+    internal fun startInternetNetworkMonitor() {
         if (closed.get() || instrumentedTestMode) return
         networkPrivacy.start()
         val available = networkPrivacy.currentState().internetAllowed
@@ -1114,7 +1114,7 @@ class PairingController(
         }
     }
 
-    private fun ensureEndpointPolicy(endpoint: RecoveryEndpoint) {
+    internal fun ensureEndpointPolicy(endpoint: RecoveryEndpoint) {
         val state = networkPrivacy.currentState()
         if (endpoint.isInternetMode && !state.internetAllowed ||
             !endpoint.isInternetMode && (!state.lanAllowed || state.settings.relayOnly)) {
@@ -1122,7 +1122,7 @@ class PairingController(
         }
     }
 
-    private fun trustMatchesExact(
+    internal fun trustMatchesExact(
         identity: DeviceIdentity,
         trust: TrustRepository,
         expectedPeer: PublicIdentity,
@@ -1244,7 +1244,7 @@ class PairingController(
         return current != null
     }
 
-    private fun disableRecoveryIntent(deviceId: DeviceId): Boolean {
+    internal fun disableRecoveryIntent(deviceId: DeviceId): Boolean {
         val localId = synchronized(operationLock) { deviceDirectory?.snapshot()?.localDeviceId?.copyBytes() }
             ?: return false
         return try {
@@ -1267,7 +1267,7 @@ class PairingController(
         }
     }
 
-    private fun deviceIdHex(deviceId: DeviceId): String {
+    internal fun deviceIdHex(deviceId: DeviceId): String {
         val bytes = deviceId.copyBytes()
         return try { bytes.toLowerHex() } finally { bytes.fill(0) }
     }
@@ -1300,7 +1300,7 @@ class PairingController(
             )
         }
 
-    private fun isValidRecoveryEndpoint(endpoint: RecoveryEndpoint): Boolean =
+    internal fun isValidRecoveryEndpoint(endpoint: RecoveryEndpoint): Boolean =
         if (endpoint.isInternetMode) {
             endpoint.host.isEmpty() && endpoint.port == 0 && !endpoint.durableMode &&
                 endpoint.relayOrigin?.let(InternetTransportConfig::isValidRelayOrigin) == true &&
@@ -1310,7 +1310,7 @@ class PairingController(
                 LanAddress.isAllowed(endpoint.host) && endpoint.port in 1..65535
         }
 
-    private fun decodeLowerHex(value: String, expectedBytes: Int): ByteArray? {
+    internal fun decodeLowerHex(value: String, expectedBytes: Int): ByteArray? {
         if (value.length != expectedBytes * 2 || !LOWER_HEX_PATTERN.matches(value)) return null
         return ByteArray(expectedBytes) { index ->
             val high = value[index * 2].digitToIntOrNull(16) ?: return null
@@ -1327,7 +1327,7 @@ class PairingController(
         return try { DeviceId(bytes) } catch (_: Exception) { null } finally { bytes.fill(0) }
     }
 
-    private fun ByteArray.toLowerHex(): String = joinToString(separator = "") { byte ->
+    internal fun ByteArray.toLowerHex(): String = joinToString(separator = "") { byte ->
         val value = byte.toInt() and 0xff
         "${LOWER_HEX[value ushr 4]}${LOWER_HEX[value and 0x0f]}"
     }
@@ -1392,7 +1392,7 @@ class PairingController(
         currentSyntheticTransfer()?.second?.cancelForBackground()
     }
 
-    private fun canApproveSyntheticKeyTransfer(): Boolean =
+    internal fun canApproveSyntheticKeyTransfer(): Boolean =
         syntheticUiForeground && syntheticTransferObservers.isNotEmpty()
 
     private fun currentSyntheticTransfer(): Pair<SessionRuntime, SyntheticKeyTransfer>? =
@@ -1403,7 +1403,7 @@ class PairingController(
             runtime to transfer
         }
 
-    private fun publishSyntheticTransfer(
+    internal fun publishSyntheticTransfer(
         runtime: SessionRuntime,
         transfer: SyntheticKeyTransfer,
         snapshot: SyntheticKeyTransferSnapshot?,
@@ -1427,7 +1427,7 @@ class PairingController(
         }
     }
 
-    private fun clearSyntheticTransferFor(runtime: SessionRuntime) {
+    internal fun clearSyntheticTransferFor(runtime: SessionRuntime) {
         val accepted = synchronized(operationLock) {
             if (activeSession !== runtime) false else {
                 syntheticTransferSnapshot.set(null)
@@ -2628,14 +2628,14 @@ class PairingController(
         runtime?.requestDisconnect(sessionReason)
     }
 
-    private fun prepareLanPolicy(transport: WebRtcTransport, host: String) {
+    internal fun prepareLanPolicy(transport: WebRtcTransport, host: String) {
         val capture = networkPrivacy.captureLan(host)
             ?: throw PairingTransportException(PairingTransportError.CANCELLED)
         transport.configureLanNetworkPolicy(capture, networkPrivacy::isLanCurrent)
     }
 
     /** Obtains local TURN ICE settings before an Internet carrier starts gathering candidates. */
-    private fun prepareInternetIce(
+    internal fun prepareInternetIce(
         transport: WebRtcTransport,
         identity: DeviceIdentity,
         isCancelled: () -> Boolean,
@@ -2812,7 +2812,7 @@ class PairingController(
         observers.forEach { it.deliver(snapshot) }
     }
 
-    private fun ensurePersistedTrustMatches(trust: TrustRepository, expected: PublicIdentity) {
+    internal fun ensurePersistedTrustMatches(trust: TrustRepository, expected: PublicIdentity) {
         val id = expected.deviceId()
         val persisted = try {
             trust.lookupTrustedPeer(id)
@@ -2829,7 +2829,7 @@ class PairingController(
         }
     }
 
-    private fun samePublicIdentity(left: PublicIdentity, right: PublicIdentity): Boolean {
+    internal fun samePublicIdentity(left: PublicIdentity, right: PublicIdentity): Boolean {
         val leftId = left.deviceId()
         val rightId = right.deviceId()
         val leftSigning = left.signingPublicKey()
@@ -2882,6 +2882,7 @@ class PairingController(
                 throw PairingException(PairingErrorCode.TRUST_FAILURE)
             }
             val runtime = SessionRuntime(
+                this,
                 initialSession = session,
                 trust = trust,
                 directory = directory,
@@ -3003,7 +3004,7 @@ class PairingController(
         else -> PairingUiStatus.FAILED
     }
 
-    private fun postStatus(status: PairingUiStatus) {
+    internal fun postStatus(status: PairingUiStatus) {
         android.util.Log.i("KryptoPassPairing", "Device state: ${status.name}")
         val revision = statusRevision.incrementAndGet()
         mainHandler.post {
@@ -3011,1506 +3012,13 @@ class PairingController(
         }
     }
 
-    private fun recoveryLog(phase: String, reason: String, durationNanos: Long? = null) {
+    internal fun recoveryLog(phase: String, reason: String, durationNanos: Long? = null) {
         val duration = durationNanos?.let {
             " duration_ms=${TimeUnit.NANOSECONDS.toMillis(it).coerceAtLeast(0L)}"
         }.orEmpty()
         android.util.Log.i("KryptoPassRecovery", "phase=$phase reason=$reason$duration")
     }
 
-    private inner class SessionRuntime(
-        initialSession: EstablishedSession,
-        private val trust: TrustRepository,
-        private val directory: DeviceDirectory,
-        val generation: Long,
-        private val originalLanHost: String?,
-        initialAuthenticatedEndpoint: RecoveryEndpoint?,
-        recoveringSession: Boolean,
-    ) {
-        @Volatile
-        private var session = initialSession
-        fun connectionInfo(): org.kryptopass.peers.ConnectionInfo? {
-            val connection = directory.snapshot().devices.firstOrNull { it.deviceId == deviceId }?.connection
-            if (connection?.status != DeviceConnectionStatus.CONNECTED || !isCurrent() || completed.get() || request.get() != null) return null
-            return session.connectionInfo()
-        }
-        private val expectedPeer = initialSession.peer
-        private val request = AtomicReference<SessionCloseReason?>(null)
-        private val completed = AtomicBoolean(false)
-        private val pendingSyncRoundRequest = AtomicBoolean(false)
-        @Volatile
-        private var continuousSyncRoundsAvailable = false
-        private val peerIdBytes = expectedPeer.deviceId()
-        private val peerId = DeviceId(peerIdBytes)
-        private val metadataTransitionLock = Any()
-        private val humanStopRequested = AtomicBoolean(false)
-        val deviceId: DeviceId
-            get() = peerId
-        private val recoveryEndpoint = AtomicReference<RecoveryEndpoint?>(null)
-        private val authenticatedEndpoint = AtomicReference(initialAuthenticatedEndpoint)
-        private val recoveryTransport = AtomicReference<WebRtcTransport?>(null)
-        private val recoveryCancellation = AtomicReference<PairingCancellation?>(null)
-        private val networkProbeRequested = AtomicBoolean(false)
-        private var recoverySignalRevision = recoverySignal.snapshot().revision
-        private val retryRandom = SecureRandom()
-        @Volatile
-        var syntheticKeyTransfer: SyntheticKeyTransfer? = null
-            private set
-        /** Phone → Desktop sender of this session; enabled only with extension version 3. */
-        val keySender = KeyTransferSender()
-        @Volatile
-        var keySenderEnabled = false
-            private set
-        @Volatile
-        private var metadataCommitFailed = false
-        /** Approvals of the current Noise session; null until both sides advertised approval_version 1. */
-        @Volatile
-        private var approvalLink: ApprovalLink? = null
-        private var hasConnectedOnce = false
-        private var recoveryAttempts = 0
-        private var recoveryWindowStarted = false
-        private var recoveryWindowDeadlineNanos = 0L
-        private var recoveringSession = recoveringSession
-        private var connectedSince = 0L
-        val handle = SessionHandle(
-            deviceId = peerId,
-            generation = generation,
-            isActiveProvider = { isCurrent() && !completed.get() && request.get() == null },
-            disconnectRequest = { reason -> if (isCurrent()) requestDisconnect(reason) },
-        )
-
-        fun isCompleted(): Boolean = completed.get()
-
-        fun supportsContinuousSyncRounds(): Boolean =
-            continuousSyncRoundsAvailable && isCurrent() && !completed.get() && request.get() == null
-
-        fun requestSyncRound(): Boolean {
-            if (!supportsContinuousSyncRounds()) return false
-            pendingSyncRoundRequest.set(true)
-            return true
-        }
-
-        fun markHumanStopPending() {
-            humanStopRequested.set(true)
-            request.compareAndSet(null, SessionCloseReason.USER_REQUESTED)
-        }
-
-        fun updateDurableEndpoint(endpoint: LanPeerEndpoint) {
-            val idHex = deviceIdHex(peerId)
-            if (endpoint.mode != DURABLE_MODE || endpoint.deviceIdHint != idHex ||
-                !LanAddress.isAllowed(endpoint.host) || endpoint.port !in 1..65535
-            ) return
-            val lanEndpoint = RecoveryEndpoint(endpoint.host, endpoint.port, durableMode = true)
-            while (true) {
-                val current = recoveryEndpoint.get()
-                val state = networkPrivacy.currentState()
-                if (!RecoveryRoutePolicy.preferLan(current?.isInternetMode == true, true,
-                        state.lanAllowed, state.settings.relayOnly)) return
-                if (current == lanEndpoint) return
-                if (recoveryEndpoint.compareAndSet(current, lanEndpoint)) {
-                    recoverySignal.signal()
-                    return
-                }
-            }
-        }
-
-        fun requestNetworkProbe() {
-            networkProbeRequested.set(true)
-        }
-
-
-        fun requestDisconnect(reason: SessionCloseReason): Boolean {
-            var persistenceOk = true
-            var newlyRequested = false
-            synchronized(metadataTransitionLock) {
-                // Set the stop request before writing the disabled tombstone. A racing Hello
-                // commit uses this same lock and can never re-enable intent after the stop.
-                if (reason == SessionCloseReason.USER_REQUESTED) {
-                    humanStopRequested.set(true)
-                }
-                if (request.get() == null) {
-                    newlyRequested = request.compareAndSet(null, reason)
-                }
-                if (reason == SessionCloseReason.USER_REQUESTED && !instrumentedTestMode) {
-                    persistenceOk = disableRecoveryIntent(peerId)
-                    if (!persistenceOk) {
-                        metadataCommitFailed = true
-                        synchronized(operationLock) { blockedDurablePeerIds += deviceIdHex(peerId) }
-                    }
-                }
-                if (newlyRequested && !completed.get()) {
-                    directory.updateConnectionState(
-                        peerIdBytes,
-                        generation,
-                        DeviceConnectionState(DeviceConnectionStatus.CLOSING, disconnectReason(reason)),
-                    )
-                }
-            }
-            if (!persistenceOk) postStatus(PairingUiStatus.TRUST_ERROR)
-            syntheticKeyTransfer?.cancelForSessionStop()
-            if (!newlyRequested && request.get() == null && completed.get()) return persistenceOk
-            recoveryCancellation.get()?.cancel()
-            recoveryTransport.get()?.cancel()
-            recoverySignal.signal()
-            return persistenceOk
-        }
-
-        fun run() {
-            var termination: Termination? = null
-            try {
-                while (true) {
-                    val result = runCurrentSession()
-                    if (!canRecover(result)) {
-                        termination = result
-                        return
-                    }
-                    // The indicator learns now that this session is gone; a recovered one says
-                    // hello again and marks it connected.
-                    org.kryptopass.android.sync.SyncActivity.sessionInterrupted(result.reason.name)
-                    // Do not send an authenticated close on a recoverable failure; the peer's
-                    // resume listener owns replacing this transport with fresh Noise state.
-                    session.close()
-                    val recovery = recover(result.reason)
-                    if (recovery.session != null) {
-                        session = recovery.session
-                        recoveringSession = true
-                        continue
-                    }
-                    termination = recovery.termination ?: result
-                    return
-                }
-            } catch (_: Exception) {
-                termination = Termination(
-                    DeviceConnectionStatus.FAILURE,
-                    DeviceDisconnectReason.PROTOCOL_ERROR,
-                    SessionCloseReason.PROTOCOL_ERROR,
-                )
-            } finally {
-                val result = termination ?: Termination(
-                    DeviceConnectionStatus.DISCONNECTED,
-                    DeviceDisconnectReason.CANCELLED,
-                )
-                recoveryLog("session_end", "${result.status.name}_${result.reason.name}")
-                org.kryptopass.android.sync.SyncActivity.sessionEnded(result.reason.name)
-                if (result.recoveryTrigger == null) {
-                    result.closeReason?.let(::sendClose)
-                }
-                session.close()
-                directory.updateConnectionState(
-                    peerIdBytes,
-                    generation,
-                    DeviceConnectionState(result.status, result.reason),
-                )
-                completed.set(true)
-                synchronized(operationLock) {
-                    if (activeSession === this) {
-                        activeSession = null
-                        if (operation == null) postStatus(
-                            if (result.status == DeviceConnectionStatus.FAILURE) PairingUiStatus.CONNECTION_ERROR
-                            else PairingUiStatus.CLOSED,
-                        )
-                    }
-                    if (result.reason == DeviceDisconnectReason.TRUST_REVOKED ||
-                        result.reason == DeviceDisconnectReason.PROTOCOL_ERROR || metadataCommitFailed
-                    ) {
-                        blockedDurablePeerIds += deviceIdHex(peerId)
-                    }
-                }
-                if (metadataCommitFailed || result.reason == DeviceDisconnectReason.TRUST_REVOKED) {
-                    postStatus(PairingUiStatus.TRUST_ERROR)
-                }
-                if (!closed.get() && !humanStopRequested.get()) {
-                    mainHandler.post { if (!closed.get()) resumeConnections() }
-                }
-                // Device ids are public and remain usable by a retained, now-inactive handle.
-            }
-        }
-
-        private fun runCurrentSession(): Termination {
-            val helloDeadline = deadlineAfter(System.nanoTime(), HELLO_TIMEOUT_NANOS)
-            continuousSyncRoundsAvailable = false
-            pendingSyncRoundRequest.set(false)
-            var syncWanted = false
-            if (!instrumentedTestMode) {
-                try { syncWanted = vaultSync.enabled(peerId) } catch (_: Exception) { return protocolFailure() }
-            }
-            // Without any private key Sync does not start: no engine, no SyncHello, no store writes.
-            // The session renegotiates once a key appears.
-            val pausedNoKeys = syncWanted && heldFingerprintStrings().isEmpty()
-            if (!instrumentedTestMode && !pausedNoKeys && syncBindings[peerId] == null) {
-                try {
-                    vaultSync.binding(peerId)?.let { syncBindings.putIfAbsent(peerId, it) }
-                } catch (_: Exception) {
-                    return protocolFailure()
-                }
-            }
-            val syncBinding = if (pausedNoKeys) null else syncBindings[peerId]
-            if (syncBinding == null) syncProgressByPeer.remove(peerId)
-            request.get()?.let { reason ->
-                return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(reason), reason)
-            }
-            if (!trustMatches()) {
-                return Termination(
-                    DeviceConnectionStatus.DISCONNECTED,
-                    DeviceDisconnectReason.TRUST_REVOKED,
-                    SessionCloseReason.TRUST_REVOKED,
-                )
-            }
-            var syncSession: SyncSession? = null
-            var keyTransfer: SyntheticKeyTransfer? = null
-            var localSyncVersion = 0
-            var localSyncRoundsVersion = 0
-            return try {
-                request.get()?.let { reason ->
-                    return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(reason), reason)
-                }
-                val localId = session.localDeviceId()
-                try {
-                    keyTransfer = if (keyTransferReceiverReady()) {
-                        var created: SyntheticKeyTransfer? = null
-                        created = SyntheticKeyTransfer(
-                            context = appContext,
-                            manifest = syntheticTransferManifest,
-                            peer = peerId,
-                            generation = generation,
-                            scope = syntheticTransferScope,
-                            isCurrent = { created?.let(::ownsSyntheticKeyTransfer) == true },
-                            publish = { _, snapshot ->
-                                created?.let { transfer -> publishSyntheticTransfer(this, transfer, snapshot) }
-                            },
-                        )
-                        syntheticKeyTransfer = created
-                        clearSyntheticTransferFor(this)
-                        created
-                    } else {
-                        syntheticKeyTransfer = null
-                        clearSyntheticTransferFor(this)
-                        null
-                    }
-                    syncSession = syncBinding?.let { binding ->
-                        val peerDeviceId = expectedPeer.deviceId()
-                        try {
-                            SyncSession(
-                                SyncSession.Binding(
-                                    store = binding.store,
-                                    trust = binding.trust,
-                                    localDeviceId = ByteString.of(*localId),
-                                    authenticatedPeerDeviceId = ByteString.of(*peerDeviceId),
-                                    expectedPeerIdentity = syncPublicIdentity(expectedPeer),
-                                    keys = binding.keys,
-                                ),
-                            )
-                        } finally {
-                            peerDeviceId.fill(0)
-                        }
-                    }
-                    localSyncVersion = if (syncSession != null) SyncSession.SYNC_VERSION else 0
-                    localSyncRoundsVersion = if (syncSession != null) CONTINUOUS_SYNC_ROUNDS_VERSION else 0
-                    syncSession?.let {
-                        if (syncBindings[peerId] === syncBinding) syncProgressByPeer[peerId] = it.progress()
-                    }
-                    session.sendMessage(
-                        MessageType.MESSAGE_TYPE_SESSION_HELLO,
-                        SessionHello(
-                            session_version = SESSION_VERSION,
-                            device_id = ByteString.of(*localId),
-                            reconnect_port = 0,
-                            // Version 3 also lets this phone send its own vault identity, so it is
-                            // advertised whenever either direction can work on this device.
-                            synthetic_key_transfer_version = if (keyTransfer != null || canSendVaultKey()) {
-                                KeyTransferSender.CAPABILITY_VERSION
-                            } else 0,
-                            sync_version = localSyncVersion,
-                            sync_rounds_version = localSyncRoundsVersion,
-                            vault_keys_version = VAULT_KEYS_VERSION,
-                            // The phone always answers approvals; the vault is never needed for it.
-                            approval_version = ApprovalWire.VERSION,
-                        ),
-                        SESSION_IO_TIMEOUT_MS,
-                    )
-                } finally {
-                    localId.fill(0)
-                }
-                runLoop(
-                    helloDeadline, syncSession, localSyncVersion, localSyncRoundsVersion, syncBinding, keyTransfer,
-                    syncWanted = syncWanted, keysHeldAtStart = !pausedNoKeys,
-                )
-            } catch (_: TrustStoreException) {
-                Termination(
-                    DeviceConnectionStatus.DISCONNECTED,
-                    DeviceDisconnectReason.TRUST_REVOKED,
-                    SessionCloseReason.TRUST_REVOKED,
-                )
-            } catch (error: PairingTransportException) {
-                transportTermination(error.error)
-            } catch (error: PairingException) {
-                when (error.code) {
-                    PairingErrorCode.CANCELLED -> requestedTermination()
-                    PairingErrorCode.IDENTITY_MISMATCH,
-                    PairingErrorCode.TRUST_FAILURE -> Termination(
-                        DeviceConnectionStatus.DISCONNECTED,
-                        DeviceDisconnectReason.TRUST_REVOKED,
-                        SessionCloseReason.TRUST_REVOKED,
-                    )
-                    PairingErrorCode.PROTOCOL -> Termination(
-                        DeviceConnectionStatus.FAILURE,
-                        DeviceDisconnectReason.PROTOCOL_ERROR,
-                        SessionCloseReason.PROTOCOL_ERROR,
-                    )
-                    PairingErrorCode.TRANSPORT,
-                    PairingErrorCode.TIMEOUT,
-                    PairingErrorCode.CLOSED -> {
-                        if (hasConnectedOnce) recoverableTransportTermination()
-                        else Termination(DeviceConnectionStatus.FAILURE, DeviceDisconnectReason.TRANSPORT_ERROR)
-                    }
-                    else -> Termination(DeviceConnectionStatus.FAILURE, DeviceDisconnectReason.PROTOCOL_ERROR)
-                }
-            } catch (_: Exception) {
-                Termination(
-                    DeviceConnectionStatus.FAILURE,
-                    DeviceDisconnectReason.PROTOCOL_ERROR,
-                    SessionCloseReason.PROTOCOL_ERROR,
-                )
-            } finally {
-                // Open approvals die with the session: notifications go, nothing is answered late.
-                approvalLink?.let { ApprovalCenter.closeLink(it, "session_end") }
-                approvalLink = null
-                keyTransfer?.close()
-                if (syntheticKeyTransfer === keyTransfer) syntheticKeyTransfer = null
-                keySender.disconnected()
-                keySenderEnabled = false
-                continuousSyncRoundsAvailable = false
-                pendingSyncRoundRequest.set(false)
-                syncSession?.let {
-                    it.close()
-                    if (syncBindings[peerId] === syncBinding) {
-                        syncProgressByPeer[peerId] = it.progress()
-                    } else {
-                        syncProgressByPeer.remove(peerId)
-                    }
-                }
-                remoteSyncVersions.remove(peerId)
-            }
-        }
-
-        /** Engine and binding created mid-session by an adoption; closed with the session. */
-
-        private fun transportTermination(error: PairingTransportError): Termination {
-            request.get()?.let { return Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(it), it) }
-            if (error == PairingTransportError.CANCELLED) {
-                return Termination(DeviceConnectionStatus.DISCONNECTED, DeviceDisconnectReason.CANCELLED)
-            }
-            return if (hasConnectedOnce) recoverableTransportTermination()
-            else Termination(DeviceConnectionStatus.FAILURE, DeviceDisconnectReason.TRANSPORT_ERROR)
-        }
-
-        private fun recoverableTransportTermination() = Termination(
-            DeviceConnectionStatus.RECONNECTING,
-            DeviceDisconnectReason.TRANSPORT_ERROR,
-            recoveryTrigger = DeviceDisconnectReason.TRANSPORT_ERROR,
-        )
-
-        private fun requestedTermination(): Termination {
-            val reason = request.get()
-            return if (reason == null) {
-                Termination(DeviceConnectionStatus.DISCONNECTED, DeviceDisconnectReason.CANCELLED)
-            } else {
-                Termination(DeviceConnectionStatus.DISCONNECTED, disconnectReason(reason), reason)
-            }
-        }
-
-        private fun canRecover(termination: Termination): Boolean =
-            hasConnectedOnce && termination.recoveryTrigger != null && recoveryEndpoint.get() != null &&
-                request.get() == null && !closed.get()
-
-        private fun runLoop(
-            helloDeadline: Long,
-            initialSyncSession: SyncSession?,
-            localSyncVersion: Int,
-            localSyncRoundsVersion: Int,
-            initialSyncBinding: SyncBinding?,
-            keyTransfer: SyntheticKeyTransfer?,
-            syncWanted: Boolean,
-            keysHeldAtStart: Boolean,
-        ): Termination {
-            var syncSession = initialSyncSession
-            var syncBinding = initialSyncBinding
-            var negotiatedRemoteSyncVersion = 0
-            var negotiatedContinuous = false
-            var pendingWaitStart = 0L
-            var nextTrustCheck = deadlineAfter(System.nanoTime(), TRUST_CHECK_INTERVAL_NANOS)
-            var connected = false
-            var syntheticTransferNegotiated = false
-            var keyTransferVersion = 0
-            var lastReceivedNonce: Long? = null
-            var pendingNonce: Long? = null
-            var nextOutboundNonce = 1L
-            var nextPingAt = Long.MAX_VALUE
-            var pongDeadline = Long.MAX_VALUE
-            val pendingPongs = java.util.ArrayDeque<Long>()
-            val rateLimiter = ControlRateLimiter()
-            val syncRateLimiter = ControlRateLimiter(2_048)
-            val dataRateLimiter = ControlRateLimiter(4_096)
-            // Remote advertised VaultKeys support; the last list sent is kept to send once per change.
-            var remoteVaultKeysVersion = 0
-            var lastSentVaultKeys: List<ByteString>? = null
-            var remoteApprovalVersion = 0
-
-            /** Sends one queued approval answer on this session; its passphrase copy is wiped after. */
-            fun sendApprovalPending(): Boolean {
-                val link = approvalLink ?: return false
-                val pending = link.pollOutbound() ?: return false
-                try {
-                    session.sendMessage(
-                        MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE,
-                        ApprovalResponse(
-                            request_id = ByteString.of(*pending.requestId),
-                            decision = pending.decision,
-                            passphrase = pending.passphrase?.let { ByteString.of(*it) } ?: ByteString.EMPTY,
-                        ),
-                        SESSION_IO_TIMEOUT_MS,
-                    )
-                    android.util.Log.i("KryptoPassApproval", "Approval: response sent decision=${pending.decision}")
-                } finally {
-                    pending.wipe()
-                }
-                return true
-            }
-
-            /** Sends the held-private-key fingerprints when they differ from what the peer last received. */
-            fun sendVaultKeysIfChanged() {
-                if (remoteVaultKeysVersion < 1) return
-                val current = heldPrivateKeyFingerprints()
-                if (current == lastSentVaultKeys) return
-                session.sendMessage(
-                    MessageType.MESSAGE_TYPE_VAULT_KEYS,
-                    VaultKeys(openpgp_fingerprints = current),
-                    SESSION_IO_TIMEOUT_MS,
-                )
-                lastSentVaultKeys = current
-            }
-
-            fun failedSyncTermination(failure: SyncSessionFailure?): Termination =
-                if (failure == SyncSessionFailure.UNTRUSTED_PEER) {
-                    Termination(
-                        DeviceConnectionStatus.DISCONNECTED,
-                        DeviceDisconnectReason.TRUST_REVOKED,
-                        SessionCloseReason.TRUST_REVOKED,
-                    )
-                } else protocolFailure()
-
-            var loggedSyncProgress: SyncSession.Progress? = null
-            var loggedSyncPhase: String? = null
-            fun publishSyncProgress() {
-                syncSession?.let {
-                    if (syncBindings[peerId] === syncBinding) {
-                        val progress = it.progress()
-                        syncProgressByPeer[peerId] = progress
-                        org.kryptopass.android.sync.SyncActivity.progress(progress, it.phaseName)
-                        if (progress != loggedSyncProgress || it.phaseName != loggedSyncPhase) {
-                            android.util.Log.i("KryptoPassSync", "Progress ${it.diagnostics()}")
-                            loggedSyncProgress = progress
-                            loggedSyncPhase = it.phaseName
-                        }
-                    } else {
-                        syncProgressByPeer.remove(peerId)
-                        org.kryptopass.android.sync.SyncActivity.syncStopped()
-                    }
-                }
-            }
-
-            // A Sync failure suspends Sync for the rest of this session; the authenticated
-            // connection stays up. Only a revoked peer still ends the session.
-            var syncSuspended = false
-            fun suspendSyncOrTerminate(failure: SyncSessionFailure?): Termination? {
-                if (failure == SyncSessionFailure.UNTRUSTED_PEER) return failedSyncTermination(failure)
-                if (!syncSuspended) {
-                    android.util.Log.w("KryptoPassSync", "Sync failed; suspended for this session failure=${failure?.name} ${syncSession?.diagnostics().orEmpty()}")
-                    org.kryptopass.android.sync.SyncActivity.failed(failure?.name ?: "UNKNOWN")
-                    publishSyncProgress()
-                    syncSuspended = true
-                    continuousSyncRoundsAvailable = false
-                }
-                return null
-            }
-
-            fun sendSyntheticPending(): Boolean {
-                if (keySenderEnabled) {
-                    keySender.nextOutbound()?.let { (type, payload) ->
-                        session.sendMessage(type, payload, SESSION_IO_TIMEOUT_MS)
-                        return true
-                    }
-                }
-                val transfer = keyTransfer ?: return false
-                val frame = transfer.pollOutbound() ?: return false
-                val receiptId = frame.receiptId
-                if (receiptId != null) {
-                    transfer.sendReceipt(receiptId) {
-                        session.sendMessage(frame.type, frame.payload, SESSION_IO_TIMEOUT_MS)
-                    }
-                } else if (frame.decisionId != null && frame.decisionAccepted != null) {
-                    transfer.sendDecision(frame.decisionId, frame.decisionAccepted) {
-                        session.sendMessage(frame.type, frame.payload, SESSION_IO_TIMEOUT_MS)
-                    }
-                } else {
-                    session.sendMessage(frame.type, frame.payload, SESSION_IO_TIMEOUT_MS)
-                }
-                return true
-            }
-
-            fun logSyncFrame(direction: String, type: MessageType, payload: com.squareup.wire.Message<*, *>) {
-                if (payload is SyncChunk && payload.chunk_index != 0 && payload.chunk_index + 1 != payload.chunk_count) return
-                val details = when (payload) {
-                    is SyncHello -> "revisions=${payload.known_object_count}"
-                    is SyncManifest -> "page=${payload.page_index} last=${payload.last_page} heads=${payload.heads.size}"
-                    is SyncRequest -> "revisions=${payload.wanted.size}"
-                    is SyncChunk -> "chunk=${payload.chunk_index} chunks=${payload.chunk_count} bytes=${payload.data_.size}"
-                    is SyncAck -> "status=${payload.status.name}"
-                    else -> ""
-                }
-                android.util.Log.d("KryptoPassSync", "$direction type=${type.name} $details ${syncSession?.diagnostics().orEmpty()}")
-            }
-
-            fun sendOnePendingFrame(): Termination? {
-                if (pendingPongs.isNotEmpty()) {
-                    session.sendMessage(
-                        MessageType.MESSAGE_TYPE_SESSION_PONG,
-                        SessionPong(nonce = pendingPongs.removeFirst()),
-                        SESSION_IO_TIMEOUT_MS,
-                    )
-                    return null
-                }
-                if (sendApprovalPending()) return null
-                if (sendSyntheticPending()) return null
-                if (syncSuspended) return null
-                val engine = syncSession ?: return null
-                engine.tick()
-                publishSyncProgress()
-                if (engine.state == SyncSession.State.FAILED) {
-                    return suspendSyncOrTerminate(engine.failureCode)
-                }
-                val outbound = engine.poll()
-                publishSyncProgress()
-                if (engine.state == SyncSession.State.FAILED) {
-                    return suspendSyncOrTerminate(engine.failureCode)
-                }
-                if (outbound != null) {
-                    logSyncFrame("tx_queued", outbound.type, outbound.payload)
-                    session.sendMessage(outbound.type, outbound.payload, SESSION_IO_TIMEOUT_MS)
-                    logSyncFrame("tx_sent", outbound.type, outbound.payload)
-                }
-                return null
-            }
-
-            while (true) {
-                var sentOutboundFrame = false
-                request.get()?.let { reason ->
-                    runCatching { sendSyntheticPending() }
-                    return Termination(
-                        DeviceConnectionStatus.DISCONNECTED,
-                        disconnectReason(reason),
-                        reason,
-                    )
-                }
-
-                var now = System.nanoTime()
-                if (connected && pendingSyncRoundRequest.getAndSet(false)) {
-                    if (syncSuspended || syncSession?.requestRound() != true) continuousSyncRoundsAvailable = false
-                }
-                if (connected && connectedSince != 0L) resetBudgetAfterStableConnection(now, connectedSince)
-                if (now - nextTrustCheck >= 0L) {
-                    if (!trustMatches()) {
-                        return Termination(
-                            DeviceConnectionStatus.DISCONNECTED,
-                            DeviceDisconnectReason.TRUST_REVOKED,
-                            SessionCloseReason.TRUST_REVOKED,
-                        )
-                    }
-                    nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
-                    if (connected) sendVaultKeysIfChanged()
-                    // Gaining or losing the last key changes whether Sync may run: renegotiate.
-                    // Never while a key import/transfer, a removal or another operation is running: it
-                    // must finish its challenge and receipt first; the next check then renegotiates.
-                    val keyWorkRunning = keyTransfer?.inProgress == true || keySender.active ||
-                        synchronized(operationLock) { operation != null }
-                    if (connected && syncWanted && !keyWorkRunning &&
-                        heldFingerprintStrings().isNotEmpty() != keysHeldAtStart
-                    ) {
-                        android.util.Log.i("KryptoPassSync", "Key availability changed; renegotiating session")
-                        return Termination(
-                            DeviceConnectionStatus.DISCONNECTED,
-                            disconnectReason(SessionCloseReason.SUPERSEDED),
-                            SessionCloseReason.SUPERSEDED,
-                        )
-                    }
-                }
-                val ticking = syncSession
-                if (connected && ticking != null && !syncSuspended) {
-                    if (syncBindings[peerId] !== syncBinding) return requestedTermination()
-                    ticking.tick()
-                    publishSyncProgress()
-                    if (ticking.state == SyncSession.State.FAILED) {
-                        suspendSyncOrTerminate(ticking.failureCode)?.let { return it }
-                    }
-                }
-                if (connected && pendingPongs.isNotEmpty()) {
-                    session.sendMessage(
-                        MessageType.MESSAGE_TYPE_SESSION_PONG,
-                        SessionPong(nonce = pendingPongs.removeFirst()),
-                        SESSION_IO_TIMEOUT_MS,
-                    )
-                    sentOutboundFrame = true
-                }
-                if (connected && !sentOutboundFrame && sendApprovalPending()) {
-                    sentOutboundFrame = true
-                }
-                if (connected && !sentOutboundFrame && sendSyntheticPending()) {
-                    sentOutboundFrame = true
-                }
-                if (!connected && now - helloDeadline >= 0L) {
-                    return Termination(
-                        DeviceConnectionStatus.FAILURE,
-                        DeviceDisconnectReason.HELLO_TIMEOUT,
-                        SessionCloseReason.PROTOCOL_ERROR,
-                    )
-                }
-                if (connected && pendingNonce != null && now - pongDeadline >= 0L) {
-                    return Termination(
-                        DeviceConnectionStatus.RECONNECTING,
-                        DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
-                        recoveryTrigger = DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
-                    )
-                }
-                if (connected && !sentOutboundFrame && pendingNonce == null &&
-                    (now - nextPingAt >= 0L || networkProbeRequested.get())
-                ) {
-                    if (nextOutboundNonce == 0L) {
-                        return Termination(
-                            DeviceConnectionStatus.FAILURE,
-                            DeviceDisconnectReason.PROTOCOL_ERROR,
-                            SessionCloseReason.PROTOCOL_ERROR,
-                        )
-                    }
-                    val probeRequested = networkProbeRequested.getAndSet(false)
-                    recoveryLog("heartbeat", if (probeRequested) "network_change" else "interval")
-                    val nonce = nextOutboundNonce
-                    session.sendMessage(
-                        MessageType.MESSAGE_TYPE_SESSION_PING,
-                        SessionPing(nonce = nonce),
-                        SESSION_IO_TIMEOUT_MS,
-                    )
-                    sentOutboundFrame = true
-                    nextOutboundNonce++ // uint64 wrap is ordered until the non-zero space is exhausted.
-                    pendingNonce = nonce
-                    now = System.nanoTime()
-                    pongDeadline = deadlineAfter(now, PONG_TIMEOUT_NANOS)
-                    nextPingAt = deadlineAfter(now, PING_INTERVAL_NANOS)
-                }
-
-                val currentTime = System.nanoTime()
-                var waitNanos = RECEIVE_POLL_NANOS
-                waitNanos = minRemaining(waitNanos, nextTrustCheck, currentTime)
-                if (!connected) waitNanos = minRemaining(waitNanos, helloDeadline, currentTime)
-                if (connected && pendingNonce != null) waitNanos = minRemaining(waitNanos, pongDeadline, currentTime)
-                if (connected && pendingNonce == null) waitNanos = minRemaining(waitNanos, nextPingAt, currentTime)
-                if (connected && keySenderEnabled && keySender.hasPendingOutput) {
-                    waitNanos = minRemaining(waitNanos, deadlineAfter(currentTime, SYNC_OUTBOUND_POLL_NANOS), currentTime)
-                }
-                if (connected && !syncSuspended && syncSession?.hasPendingOutput() == true) {
-                    waitNanos = minRemaining(
-                        waitNanos,
-                        deadlineAfter(currentTime, SYNC_OUTBOUND_POLL_NANOS),
-                        currentTime,
-                    )
-                }
-                val timeoutMillis = ((waitNanos + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
-                    .coerceIn(1L, MAX_RECEIVE_TIMEOUT_MILLIS)
-                val decoded = session.receiveMessage(timeoutMillis)
-                if (decoded == null) {
-                    if (connected && !sentOutboundFrame) {
-                        sendOnePendingFrame()?.let { return it }
-                    }
-                    continue
-                }
-                request.get()?.let { reason ->
-                    return Termination(
-                        DeviceConnectionStatus.DISCONNECTED,
-                        disconnectReason(reason),
-                        reason,
-                    )
-                }
-                now = System.nanoTime()
-                if (!connected && now - helloDeadline >= 0L) {
-                    return Termination(
-                        DeviceConnectionStatus.FAILURE,
-                        DeviceDisconnectReason.HELLO_TIMEOUT,
-                        SessionCloseReason.PROTOCOL_ERROR,
-                    )
-                }
-                if (connected && pendingNonce != null && now - pongDeadline >= 0L) {
-                    return Termination(
-                        DeviceConnectionStatus.RECONNECTING,
-                        DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
-                        recoveryTrigger = DeviceDisconnectReason.HEARTBEAT_TIMEOUT,
-                    )
-                }
-                val isSyncChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNC_CHUNK
-                val isSyntheticKeyChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK
-                val isSyncControl = when (decoded.messageType) {
-                    MessageType.MESSAGE_TYPE_SYNC_HELLO, MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
-                    MessageType.MESSAGE_TYPE_SYNC_REQUEST, MessageType.MESSAGE_TYPE_SYNC_COMMIT,
-                    MessageType.MESSAGE_TYPE_SYNC_ACK, MessageType.MESSAGE_TYPE_SYNC_ACK -> true
-                    else -> false
-                }
-                if (decoded.channel == Channel.DATA) {
-                    if (!(isSyncChunk || isSyntheticKeyChunk) || !dataRateLimiter.allow(now)) return protocolFailure()
-                } else if (isSyncChunk || isSyntheticKeyChunk || !(if (isSyncControl) syncRateLimiter else rateLimiter).allow(now)) {
-                    return Termination(
-                        DeviceConnectionStatus.FAILURE,
-                        DeviceDisconnectReason.PROTOCOL_ERROR,
-                        SessionCloseReason.PROTOCOL_ERROR,
-                    )
-                }
-
-                when (decoded.messageType) {
-                    MessageType.MESSAGE_TYPE_SESSION_HELLO -> {
-                        if (connected) {
-                            return Termination(
-                                DeviceConnectionStatus.FAILURE,
-                                DeviceDisconnectReason.PROTOCOL_ERROR,
-                                SessionCloseReason.PROTOCOL_ERROR,
-                            )
-                        }
-                        val hello = decoded.payload as? SessionHello ?: return protocolFailure()
-                        val remoteId = hello.device_id.toByteArray()
-                        val authenticatedId = expectedPeer.deviceId()
-                        val valid = try {
-                            hello.session_version == SESSION_VERSION && MessageDigest.isEqual(remoteId, authenticatedId)
-                        } finally {
-                            remoteId.fill(0)
-                            authenticatedId.fill(0)
-                        }
-                        if (!valid) return protocolFailure()
-                        val continuousRoundsNegotiated = syncSession != null &&
-                            localSyncVersion == SyncSession.SYNC_VERSION && hello.sync_version == SyncSession.SYNC_VERSION &&
-                            localSyncRoundsVersion == CONTINUOUS_SYNC_ROUNDS_VERSION &&
-                            hello.sync_rounds_version == CONTINUOUS_SYNC_ROUNDS_VERSION
-                        negotiatedRemoteSyncVersion = hello.sync_version
-                        remoteSyncVersions[peerId] = hello.sync_version
-                        negotiatedContinuous = continuousRoundsNegotiated
-                        if (continuousRoundsNegotiated && syncSession?.enableContinuousRounds() == false) {
-                            return protocolFailure()
-                        }
-                        keyTransferVersion = if (keyTransfer != null || canSendVaultKey()) {
-                            minOf(hello.synthetic_key_transfer_version, KeyTransferSender.CAPABILITY_VERSION)
-                        } else 0
-                        syntheticTransferNegotiated = keyTransferVersion >= 1
-                        keySenderEnabled = keyTransferVersion >= KeyTransferSender.CAPABILITY_VERSION
-                        android.util.Log.i(
-                            "KryptoPassKeySend",
-                            "Key transfer negotiated version=$keyTransferVersion receiver=${keyTransfer != null} sender=$keySenderEnabled",
-                        )
-                        android.util.Log.i("KryptoPassSync", "Negotiated local_version=$localSyncVersion remote_version=${hello.sync_version} continuous=$continuousRoundsNegotiated")
-                        org.kryptopass.android.sync.SyncActivity.sessionConnected(
-                            syncSession != null && hello.sync_version == SyncSession.SYNC_VERSION,
-                        )
-                        remoteVaultKeysVersion = hello.vault_keys_version
-                        // Must precede the first SyncHello, which only leaves through the polling below.
-                        sendVaultKeysIfChanged()
-                        val startedEngine = syncSession
-                        startedEngine?.start(localSyncVersion, hello.sync_version)
-                        continuousSyncRoundsAvailable = continuousRoundsNegotiated &&
-                            startedEngine?.state == SyncSession.State.RUNNING
-                        publishSyncProgress()
-                        if (startedEngine?.state == SyncSession.State.FAILED) {
-                            suspendSyncOrTerminate(startedEngine.failureCode)?.let { return it }
-                        }
-                        var notifyReconnected = false
-                        synchronized(metadataTransitionLock) {
-                            synchronized(operationLock) {
-                                if (request.get() != null || humanStopRequested.get() || activeSession !== this) {
-                                    return requestedTermination()
-                                }
-                                if (!persistAuthenticatedRecoveryRoute(hello.reconnect_port)) {
-                                    if (request.get() != null || humanStopRequested.get() || activeSession !== this) {
-                                        return requestedTermination()
-                                    }
-                                    metadataCommitFailed = true
-                                    return Termination(
-                                        DeviceConnectionStatus.FAILURE,
-                                        DeviceDisconnectReason.TRUST_REVOKED,
-                                    )
-                                }
-                                connected = true
-                                connectedSince = now
-                                hasConnectedOnce = true
-                                if (!directory.updateConnectionState(
-                                        peerIdBytes,
-                                        generation,
-                                        DeviceConnectionState(DeviceConnectionStatus.CONNECTED),
-                                        DeviceRuntimeMetadata(System.currentTimeMillis()),
-                                    )
-                                ) {
-                                    return Termination(
-                                        DeviceConnectionStatus.DISCONNECTED,
-                                        DeviceDisconnectReason.SUPERSEDED,
-                                    )
-                                }
-                                if (recoveringSession) {
-                                    recoveringSession = false
-                                    notifyReconnected = true
-                                }
-                            }
-                        }
-                        remoteApprovalVersion = hello.approval_version
-                        if (remoteApprovalVersion >= ApprovalWire.VERSION) {
-                            approvalLink?.let { ApprovalCenter.closeLink(it, "replaced") }
-                            approvalLink = ApprovalCenter.openLink(deviceIdHex(peerId))
-                        }
-                        android.util.Log.i("KryptoPassApproval", "Approval: negotiated local=${ApprovalWire.VERSION} remote=$remoteApprovalVersion")
-                        startDurableRecoveryDiscovery()
-                        startInternetNetworkMonitor()
-                        if (notifyReconnected && request.get() == null && !humanStopRequested.get()) {
-                            postStatus(PairingUiStatus.RECONNECTED)
-                        }
-                        nextPingAt = deadlineAfter(now, PING_INTERVAL_NANOS)
-                    }
-                    MessageType.MESSAGE_TYPE_SESSION_PING -> {
-                        if (!connected) return protocolFailure()
-                        val ping = decoded.payload as? SessionPing ?: return protocolFailure()
-                        val nonce = ping.nonce
-                        val previous = lastReceivedNonce
-                        val expectedNonce = if (previous == null) 1L else previous + 1L
-                        if (nonce == 0L || nonce != expectedNonce) {
-                            return protocolFailure()
-                        }
-                        lastReceivedNonce = nonce
-                        if (pendingPongs.size >= MAX_PENDING_PONGS) return protocolFailure()
-                        pendingPongs.addLast(nonce)
-                    }
-                    MessageType.MESSAGE_TYPE_VAULT_KEYS -> {
-                        // Validated by the codec; this phone never acts on the peer's list.
-                        if (!connected || remoteVaultKeysVersion < 1 || decoded.payload !is VaultKeys) {
-                            return protocolFailure()
-                        }
-                    }
-                    MessageType.MESSAGE_TYPE_APPROVAL_REQUEST -> {
-                        val link = approvalLink
-                        val approval = decoded.payload as? ApprovalRequest
-                        if (!connected || remoteApprovalVersion < ApprovalWire.VERSION || link == null || approval == null) {
-                            android.util.Log.w(
-                                "KryptoPassApproval",
-                                "Approval: request outside a negotiated session connected=$connected remote=$remoteApprovalVersion",
-                            )
-                            return protocolFailure()
-                        }
-                        val outcome = ApprovalCenter.onRequest(link, approval)
-                        android.util.Log.i("KryptoPassApproval", "Approval: request received kind=${approval.kind} outcome=$outcome")
-                    }
-                    MessageType.MESSAGE_TYPE_APPROVAL_CANCEL -> {
-                        val link = approvalLink
-                        val cancel = decoded.payload as? ApprovalCancel
-                        if (!connected || remoteApprovalVersion < ApprovalWire.VERSION || link == null || cancel == null) {
-                            return protocolFailure()
-                        }
-                        val id = cancel.request_id.toByteArray()
-                        try {
-                            ApprovalCenter.onCancel(link, id)
-                        } finally {
-                            id.fill(0)
-                        }
-                    }
-                    MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> {
-                        // The phone never asks, so every response names an unknown request: ignored.
-                        if (!connected || remoteApprovalVersion < ApprovalWire.VERSION) return protocolFailure()
-                        android.util.Log.i("KryptoPassApproval", "Approval: response for unknown request ignored")
-                    }
-                    MessageType.MESSAGE_TYPE_SESSION_PONG -> {
-                        if (!connected) return protocolFailure()
-                        val pong = decoded.payload as? SessionPong ?: return protocolFailure()
-                        if (pendingNonce == null || pong.nonce != pendingNonce) return protocolFailure()
-                        pendingNonce = null
-                        nextPingAt = deadlineAfter(now, PING_INTERVAL_NANOS)
-                    }
-                    MessageType.MESSAGE_TYPE_SESSION_CLOSE -> {
-                        val close = decoded.payload as? SessionClose ?: return protocolFailure()
-                        val closeReason = SessionCloseReason.entries.firstOrNull { it.wireValue == close.reason }
-                        recoveryLog("remote_close", closeReason?.name ?: "UNKNOWN")
-                        return when (close.reason) {
-                            SessionCloseReason.USER_REQUESTED.wireValue -> {
-                                if (!disableIntentForRemoteUserRequest()) {
-                                    metadataCommitFailed = true
-                                    synchronized(operationLock) { blockedDurablePeerIds += deviceIdHex(peerId) }
-                                }
-                                Termination(
-                                    DeviceConnectionStatus.DISCONNECTED,
-                                    DeviceDisconnectReason.REMOTE_CLOSED,
-                                )
-                            }
-                            SessionCloseReason.TRUST_REVOKED.wireValue -> Termination(
-                                DeviceConnectionStatus.DISCONNECTED,
-                                DeviceDisconnectReason.TRUST_REVOKED,
-                            )
-                            SessionCloseReason.PROTOCOL_ERROR.wireValue -> Termination(
-                                DeviceConnectionStatus.DISCONNECTED,
-                                DeviceDisconnectReason.PROTOCOL_ERROR,
-                            )
-                            else -> Termination(
-                                DeviceConnectionStatus.DISCONNECTED,
-                                DeviceDisconnectReason.REMOTE_CLOSED,
-                            )
-                        }
-                    }
-                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_OFFER -> {
-                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
-                        val offer = decoded.payload as? SyntheticKeyOffer ?: return protocolFailure()
-                        val transfer = keyTransfer
-                        // One operation per session across both directions (docs/key-transfer-v3.md).
-                        if (transfer == null || keySender.active) {
-                            android.util.Log.w(
-                                "KryptoPassKeySend",
-                                "Incoming key offer refused receiver=${transfer != null} sending=${keySender.active}",
-                            )
-                            session.sendMessage(
-                                MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT,
-                                SyntheticKeyAbort(transfer_id = offer.transfer_id, code = AbortCode.ABORT_CODE_FAILED),
-                                SESSION_IO_TIMEOUT_MS,
-                            )
-                            continue
-                        }
-                        if (!transfer.onOffer(
-                                offer,
-                                negotiatedVersion = minOf(keyTransferVersion, SyntheticKeyTransfer.CAPABILITY_VERSION),
-                                allowHumanAcceptance = canApproveSyntheticKeyTransfer(),
-                            )
-                        ) return protocolFailure()
-                    }
-                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK -> {
-                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
-                        val transfer = keyTransfer ?: return protocolFailure()
-                        val chunk = decoded.payload as? SyntheticKeyChunk ?: return protocolFailure()
-                        if (!transfer.onChunk(chunk)) return protocolFailure()
-                    }
-                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_COMPLETE -> {
-                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
-                        val transfer = keyTransfer ?: return protocolFailure()
-                        val complete = decoded.payload as? SyntheticKeyComplete ?: return protocolFailure()
-                        transfer.onComplete(complete)?.let { abort ->
-                            session.sendMessage(abort.type, abort.payload, SESSION_IO_TIMEOUT_MS)
-                        }
-                    }
-                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_ABORT -> {
-                        if (!connected || !syntheticTransferNegotiated) return protocolFailure()
-                        val abort = decoded.payload as? SyntheticKeyAbort ?: return protocolFailure()
-                        if (keySender.owns(abort.transfer_id.toByteArray())) {
-                            keySender.onAbort(abort)
-                        } else {
-                            val transfer = keyTransfer ?: return protocolFailure()
-                            if (!transfer.onRemoteAbort(abort)) return protocolFailure()
-                        }
-                    }
-                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_DECISION -> {
-                        if (!connected || !keySenderEnabled) return protocolFailure()
-                        val decision = decoded.payload as? SyntheticKeyDecision ?: return protocolFailure()
-                        // A stale decision is a transfer error, never a session teardown.
-                        keySender.onDecision(decision)
-                    }
-                    MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_RECEIPT -> {
-                        if (!connected || !keySenderEnabled) return protocolFailure()
-                        val receipt = decoded.payload as? SyntheticKeyReceipt ?: return protocolFailure()
-                        keySender.onReceipt(receipt)
-                    }
-                    MessageType.MESSAGE_TYPE_SYNC_HELLO,
-                    MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
-                    MessageType.MESSAGE_TYPE_SYNC_REQUEST,
-                    MessageType.MESSAGE_TYPE_SYNC_CHUNK,
-                    MessageType.MESSAGE_TYPE_SYNC_COMMIT,
-                    MessageType.MESSAGE_TYPE_SYNC_ACK -> {
-                        if (!connected) return protocolFailure()
-                        // Paused without keys: a late peer message is ignored, never answered.
-                        if (syncSession == null && syncWanted && !keysHeldAtStart) continue
-                        val engine = syncSession ?: return protocolFailure()
-                        // After a local Sync failure the peer may still send its pending round.
-                        if (!syncSuspended) {
-                            logSyncFrame("rx", decoded.messageType, decoded.payload)
-                            engine.onMessage(decoded.messageType, decoded.payload)
-                            publishSyncProgress()
-                            if (engine.state == SyncSession.State.FAILED) {
-                                suspendSyncOrTerminate(engine.failureCode)?.let { return it }
-                            }
-                        }
-                    }
-                    else -> return protocolFailure()
-                }
-
-                if (connected && !sentOutboundFrame) {
-                    sendOnePendingFrame()?.let { return it }
-                }
-            }
-        }
-
-        private fun disableIntentForRemoteUserRequest(): Boolean = synchronized(metadataTransitionLock) {
-            humanStopRequested.set(true)
-            instrumentedTestMode || disableRecoveryIntent(peerId)
-        }
-
-        /** Only a Noise-authenticated SessionHello may commit routing metadata. */
-        private fun persistAuthenticatedRecoveryRoute(reconnectPort: Int): Boolean =
-            synchronized(metadataTransitionLock) {
-                if (instrumentedTestMode) return@synchronized true
-                if (request.get() != null || humanStopRequested.get() || !isCurrent()) return@synchronized false
-                val localId = session.localDeviceId()
-                try {
-                    val localHex = localId.toLowerHex()
-                    val remoteHex = deviceIdHex(peerId)
-                    val candidate = synchronized(operationLock) { durableEndpoints[remoteHex] }
-                        ?.takeIf { it.mode == DURABLE_MODE && it.deviceIdHint == remoteHex }
-                        ?.let { RecoveryEndpoint(it.host, it.port, durableMode = true) }
-                    val actualHandshakeEndpoint = authenticatedEndpoint.get()
-                    val routeHost = actualHandshakeEndpoint?.host ?: originalLanHost
-                    val routePort = if (actualHandshakeEndpoint?.durableMode == true) {
-                        actualHandshakeEndpoint.port
-                    } else {
-                        reconnectPort.takeIf { it in 1..65535 } ?: 0
-                    }
-                    val modeMatchesAdvertisedEndpoint = candidate != null &&
-                        candidate.host == routeHost && candidate.port == routePort
-                    val endpoint = if (actualHandshakeEndpoint?.isInternetMode == true) {
-                        actualHandshakeEndpoint.takeIf(::isValidRecoveryEndpoint)
-                    } else if (routeHost != null && routePort in 1..65535) {
-                        RecoveryEndpoint(
-                            routeHost,
-                            routePort,
-                            durableMode = actualHandshakeEndpoint?.durableMode == true || modeMatchesAdvertisedEndpoint,
-                        )
-                    } else null
-                    val record = RecoveryRoute(
-                        remoteDeviceIdHex = remoteHex,
-                        localDeviceIdHex = localHex,
-                        host = endpoint?.host.orEmpty(),
-                        port = endpoint?.port ?: 0,
-                        durableMode = endpoint?.durableMode == true,
-                        enabled = true,
-                        relayOrigin = endpoint?.relayOrigin,
-                        roomHex = endpoint?.roomHex,
-                    )
-                    if (!recoveryMetadata.save(record)) return@synchronized false
-                    recoveryEndpoint.set(endpoint)
-                    synchronized(operationLock) {
-                        resumeRequested = true
-                        autoTriedEndpointKeys.removeAll { it.startsWith("$remoteHex|") }
-                    }
-                    true
-                } finally {
-                    localId.fill(0)
-                }
-            }
-
-        private fun protocolFailure() = Termination(
-            DeviceConnectionStatus.FAILURE,
-            DeviceDisconnectReason.PROTOCOL_ERROR,
-            SessionCloseReason.PROTOCOL_ERROR,
-        )
-
-        private fun trustMatches(): Boolean {
-            val current = try {
-                trust.lookupTrustedPeer(peerIdBytes)
-            } catch (_: Exception) {
-                return false
-            } ?: return false
-            return try {
-                current.validate()
-                samePublicIdentity(expectedPeer, current)
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        private fun sendClose(reason: SessionCloseReason) {
-            try {
-                session.sendMessage(
-                    MessageType.MESSAGE_TYPE_SESSION_CLOSE,
-                    SessionClose(reason = reason.wireValue),
-                    SESSION_IO_TIMEOUT_MS,
-                )
-            } catch (_: Exception) {
-                // Closing is best-effort; local resources are still released by the owner worker.
-            }
-        }
-
-        private fun isCurrent(): Boolean = synchronized(operationLock) {
-            activeSession === this && activeSession?.generation == generation
-        }
-
-        fun ownsSyntheticKeyTransfer(transfer: SyntheticKeyTransfer): Boolean =
-            syntheticKeyTransfer === transfer && isCurrent() && request.get() == null &&
-                !humanStopRequested.get() && !completed.get()
-
-        private fun disconnectReason(reason: SessionCloseReason): DeviceDisconnectReason = when (reason) {
-            SessionCloseReason.USER_REQUESTED -> DeviceDisconnectReason.USER_REQUESTED
-            SessionCloseReason.APP_CLOSING -> DeviceDisconnectReason.APP_CLOSING
-            SessionCloseReason.SUPERSEDED -> DeviceDisconnectReason.SUPERSEDED
-            SessionCloseReason.TRUST_REVOKED -> DeviceDisconnectReason.TRUST_REVOKED
-            SessionCloseReason.PROTOCOL_ERROR -> DeviceDisconnectReason.PROTOCOL_ERROR
-        }
-
-        private fun minRemaining(current: Long, deadline: Long, now: Long): Long =
-            minOf(current, maxOf(1L, deadline - now))
-
-        private fun deadlineAfter(now: Long, durationNanos: Long): Long = now + durationNanos
-
-        private fun resetBudgetAfterStableConnection(now: Long, connectedSince: Long) {
-            if (recoveryWindowStarted && recoveryAttempts > 0 && now - connectedSince >= STABLE_CONNECTION_RESET_NANOS) {
-                recoveryAttempts = 0
-                recoveryWindowStarted = false
-                recoveryWindowDeadlineNanos = 0L
-            }
-        }
-
-        private fun recover(triggerReason: DeviceDisconnectReason): RecoveryResult {
-            if (recoveryEndpoint.get() == null) return RecoveryResult(
-                termination = Termination(DeviceConnectionStatus.FAILURE, DeviceDisconnectReason.TRANSPORT_ERROR),
-            )
-            if (!recoveryWindowStarted) {
-                val nowNanos = System.nanoTime()
-                recoveryWindowDeadlineNanos = deadlineAfter(nowNanos, RECOVERY_WINDOW_NANOS)
-                recoveryWindowStarted = true
-            }
-            // The legacy callback enum remains stable; the device snapshot carries RECONNECTING.
-            postStatus(PairingUiStatus.CONNECTING)
-
-            while (request.get() == null && !closed.get()) {
-                val now = System.nanoTime()
-                val remainingNanos = recoveryWindowDeadlineNanos - now
-                if (remainingNanos <= 0L || recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
-                    return RecoveryResult(
-                        termination = Termination(
-                            DeviceConnectionStatus.FAILURE,
-                            DeviceDisconnectReason.TRANSPORT_ERROR,
-                        ),
-                    )
-                }
-                val attempt = recoveryAttempts + 1
-                val signalSnapshot = recoverySignal.snapshot()
-                val eventBeforeBackoff = signalSnapshot.revision != recoverySignalRevision
-                recoverySignalRevision = signalSnapshot.revision
-                val endpointAtSchedule = recoveryEndpoint.get() ?: continue
-                val requiresInternet = endpointAtSchedule.isInternetMode
-                val delayMillis = if (eventBeforeBackoff) 0L else jitteredBackoffMillis(attempt)
-                val delayNanos = TimeUnit.MILLISECONDS.toNanos(delayMillis)
-                val retryAtNanos = deadlineAfter(now, delayNanos)
-                if (retryAtNanos - recoveryWindowDeadlineNanos >= 0L) {
-                    return RecoveryResult(
-                        termination = Termination(
-                            DeviceConnectionStatus.FAILURE,
-                            DeviceDisconnectReason.TRANSPORT_ERROR,
-                        ),
-                    )
-                }
-                val nowEpochMillis = System.currentTimeMillis()
-                val retryAtEpochMillis = nowEpochMillis + TimeUnit.NANOSECONDS.toMillis(delayNanos)
-                val displayDeadlineEpochMillis = nowEpochMillis +
-                    ((remainingNanos + NANOS_PER_MILLI - 1L) / NANOS_PER_MILLI)
-                directory.updateConnectionState(
-                    peerIdBytes,
-                    generation,
-                    DeviceConnectionState(
-                        status = DeviceConnectionStatus.RECONNECTING,
-                        reason = triggerReason,
-                        recovery = DeviceRecoveryInfo(
-                            attempt = attempt,
-                            maxAttempts = MAX_RECOVERY_ATTEMPTS,
-                            nextAttemptAtEpochMillis = retryAtEpochMillis,
-                            deadlineEpochMillis = displayDeadlineEpochMillis,
-                            triggerReason = triggerReason,
-                        ),
-                    ),
-                )
-                recoveryLog(
-                    "session_backoff",
-                    if (eventBeforeBackoff) "network_change" else "scheduled",
-                )
-                if (!waitUntil(retryAtNanos, recoveryWindowDeadlineNanos, signalSnapshot.revision, requiresInternet)) {
-                    return if (request.get() != null || closed.get()) {
-                        requestedRecoveryTermination()
-                    } else {
-                        RecoveryResult(termination = trustRevokedTermination())
-                    }
-                }
-                if (request.get() != null || closed.get()) return requestedRecoveryTermination()
-                if (recoveryWindowDeadlineNanos - System.nanoTime() <= 0L) {
-                    return RecoveryResult(
-                        termination = Termination(
-                            DeviceConnectionStatus.FAILURE,
-                            DeviceDisconnectReason.TRANSPORT_ERROR,
-                        ),
-                    )
-                }
-
-                recoveryAttempts = attempt
-                val timeoutMillis = remainingRecoveryMillis()
-                if (timeoutMillis <= 0L) break
-                val endpoint = recoveryEndpoint.get() ?: continue
-                // Capture immediately before starting the attempt. Events during connect then
-                // remain visible to the next iteration and can shorten exactly one later wait.
-                recoverySignalRevision = recoverySignal.snapshot().revision
-                val attemptStartedAt = System.nanoTime()
-                when (val result = reconnectOnce(endpoint, timeoutMillis)) {
-                    is ReconnectAttemptResult.Success -> {
-                        recoveryLog("session_attempt", "connected", System.nanoTime() - attemptStartedAt)
-                        // This endpoint has completed a fresh Noise handshake. A TXT result may
-                        // guide this attempt, but is never saved unless it is the exact route used.
-                        authenticatedEndpoint.set(result.endpoint)
-                        return RecoveryResult(session = result.session)
-                    }
-                    is ReconnectAttemptResult.Stop -> {
-                        recoveryLog("session_attempt", "stopped", System.nanoTime() - attemptStartedAt)
-                        return RecoveryResult(termination = result.termination)
-                    }
-                    ReconnectAttemptResult.Retry -> {
-                        recoveryLog("session_attempt", "retry", System.nanoTime() - attemptStartedAt)
-                        if (request.get() != null) return requestedRecoveryTermination()
-                    }
-                }
-            }
-            return requestedRecoveryTermination()
-        }
-
-        private fun reconnectOnce(endpoint: RecoveryEndpoint, timeoutMillis: Long): ReconnectAttemptResult {
-            if (timeoutMillis <= 0L) return ReconnectAttemptResult.Retry
-            val attemptDeadlineNanos = deadlineAfter(System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(timeoutMillis))
-            var transport: WebRtcTransport? = null
-            var identity: DeviceIdentity? = null
-            var sessionId: ByteArray? = null
-            var pendingEstablished: EstablishedSession? = null
-            var transferred = false
-            val cancellation = PairingCancellation()
-            try {
-                if (request.get() != null) {
-                    return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                }
-                identity = when (val loaded = identityStore.loadExisting(profileId)) {
-                    is SecurityResult.Success -> loaded.value
-                    is SecurityResult.Failure -> throw PairingException(PairingErrorCode.TRUST_FAILURE)
-                }
-                trust.validateExistingProfile()
-                if (!trustMatchesExact(checkNotNull(identity), trust, expectedPeer)) {
-                    throw PairingException(PairingErrorCode.TRUST_FAILURE)
-                }
-                if (request.get() != null) {
-                    return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                }
-                ensureEndpointPolicy(endpoint)
-                val attemptTransport = if (endpoint.isInternetMode) {
-                    val localId = checkNotNull(identity).publicIdentity().deviceId()
-                    val roomId = decodeLowerHex(checkNotNull(endpoint.roomHex), INTERNET_ROOM_BYTES)
-                        ?: throw PairingException(PairingErrorCode.PROTOCOL)
-                    try {
-                        WebRtcTransport.forInternetReconnect(
-                            appContext,
-                            checkNotNull(endpoint.relayOrigin),
-                            roomId,
-                            localId,
-                        )
-                    } finally {
-                        localId.fill(0)
-                        roomId.fill(0)
-                    }
-                } else if (endpoint.durableMode) {
-                    val localId = checkNotNull(identity).publicIdentity().deviceId()
-                    try {
-                        WebRtcTransport.forDurableReconnect(
-                            appContext,
-                            endpoint.host,
-                            endpoint.port,
-                            localId,
-                        )
-                    } finally {
-                        localId.fill(0)
-                    }
-                } else {
-                    WebRtcTransport.forReconnect(appContext, endpoint.host, endpoint.port)
-                }
-                if (!endpoint.isInternetMode) prepareLanPolicy(attemptTransport, endpoint.host)
-                transport = attemptTransport
-                recoveryTransport.set(attemptTransport)
-                recoveryCancellation.set(cancellation)
-                if (request.get() != null) {
-                    return ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                }
-                if (endpoint.isInternetMode) {
-                    prepareInternetIce(attemptTransport, checkNotNull(identity)) {
-                        request.get() != null || closed.get()
-                    }
-                }
-                val connectRemainingMillis = TimeUnit.NANOSECONDS.toMillis(attemptDeadlineNanos - System.nanoTime())
-                if (connectRemainingMillis <= 0L) return ReconnectAttemptResult.Retry
-                attemptTransport.connect(minOf(connectRemainingMillis, MAX_RESUME_CONNECT_MILLIS))
-                sessionId = attemptTransport.copyNegotiatedSessionId()
-                val clientTimeout = minOf(
-                    remainingRecoveryMillis(),
-                    TimeUnit.NANOSECONDS.toMillis(attemptDeadlineNanos - System.nanoTime()),
-                    SESSION_TIMEOUT_MS,
-                )
-                if (clientTimeout <= 0L) return ReconnectAttemptResult.Retry
-                val established = PairingClient(checkNotNull(identity)).reconnect(
-                    expectedPeer = expectedPeer,
-                    sessionId = checkNotNull(sessionId),
-                    transport = attemptTransport,
-                    trust = trust,
-                    cancellation = cancellation,
-                    timeoutMillis = clientTimeout,
-                )
-                pendingEstablished = established
-                if (request.get() != null || recoveryWindowDeadlineNanos - System.nanoTime() <= 0L) {
-                    established.close()
-                    pendingEstablished = null
-                    return if (request.get() != null) {
-                        ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                    } else {
-                        ReconnectAttemptResult.Retry
-                    }
-                }
-                ensurePersistedTrustMatches(trust, expectedPeer)
-                transferred = true
-                pendingEstablished = null
-                return ReconnectAttemptResult.Success(established, endpoint)
-            } catch (error: PairingTransportException) {
-                return if (error.error == PairingTransportError.CANCELLED) {
-                    ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                } else {
-                    ReconnectAttemptResult.Retry
-                }
-            } catch (error: PairingException) {
-                return when (error.code) {
-                    PairingErrorCode.IDENTITY_MISMATCH,
-                    PairingErrorCode.TRUST_FAILURE -> ReconnectAttemptResult.Stop(Termination(
-                        DeviceConnectionStatus.DISCONNECTED,
-                        DeviceDisconnectReason.TRUST_REVOKED,
-                        SessionCloseReason.TRUST_REVOKED,
-                    ))
-                    PairingErrorCode.PROTOCOL,
-                    PairingErrorCode.CRYPTO,
-                    PairingErrorCode.REMOTE_ABORTED -> ReconnectAttemptResult.Stop(Termination(
-                        DeviceConnectionStatus.FAILURE,
-                        DeviceDisconnectReason.PROTOCOL_ERROR,
-                        SessionCloseReason.PROTOCOL_ERROR,
-                    ))
-                    PairingErrorCode.CANCELLED,
-                    PairingErrorCode.CLOSED -> ReconnectAttemptResult.Stop(
-                        requestedRecoveryTermination().termination!!,
-                    )
-                    PairingErrorCode.TRANSPORT,
-                    PairingErrorCode.TIMEOUT -> ReconnectAttemptResult.Retry
-                    else -> ReconnectAttemptResult.Stop(Termination(
-                        DeviceConnectionStatus.FAILURE,
-                        DeviceDisconnectReason.PROTOCOL_ERROR,
-                    ))
-                }
-            } catch (_: TrustStoreException) {
-                return ReconnectAttemptResult.Stop(Termination(
-                    DeviceConnectionStatus.DISCONNECTED,
-                    DeviceDisconnectReason.TRUST_REVOKED,
-                    SessionCloseReason.TRUST_REVOKED,
-                ))
-            } catch (_: Exception) {
-                return if (request.get() != null) {
-                    ReconnectAttemptResult.Stop(requestedRecoveryTermination().termination!!)
-                } else {
-                    ReconnectAttemptResult.Retry
-                }
-            } finally {
-                pendingEstablished?.close()
-                identity?.close()
-                sessionId?.fill(0)
-                recoveryCancellation.compareAndSet(cancellation, null)
-                transport?.let {
-                    recoveryTransport.compareAndSet(it, null)
-                    if (!transferred) {
-                        runCatching { it.cancel() }
-                        runCatching { it.close() }
-                    }
-                }
-            }
-            return ReconnectAttemptResult.Retry
-        }
-
-        private fun requestedRecoveryTermination(): RecoveryResult {
-            return RecoveryResult(termination = requestedTermination())
-        }
-
-        private fun waitUntil(
-            deadlineNanos: Long,
-            recoveryDeadlineNanos: Long,
-            observedSignalRevision: Long,
-            requiresInternet: Boolean,
-        ): Boolean {
-            var currentRevision = observedSignalRevision
-            var nextTrustCheck = deadlineAfter(System.nanoTime(), TRUST_CHECK_INTERVAL_NANOS)
-            var offlineSince: Long? = null
-            while (request.get() == null && !closed.get()) {
-                var now = System.nanoTime()
-                if (now - nextTrustCheck >= 0L) {
-                    if (!trustMatches()) return false
-                    nextTrustCheck = deadlineAfter(now, TRUST_CHECK_INTERVAL_NANOS)
-                }
-                val snapshot = recoverySignal.snapshot()
-                val action = RecoverySignal.decide(
-                    snapshot = snapshot,
-                    requiresInternet = requiresInternet,
-                    mayContinue = request.get() == null && !closed.get(),
-                )
-                if (action == RecoverySignal.Action.STOP) return false
-                if (snapshot.revision != currentRevision) {
-                    currentRevision = snapshot.revision
-                    if (action == RecoverySignal.Action.ATTEMPT) {
-                        offlineSince?.let { recoveryLog("session_backoff", "internet_restored", now - it) }
-                        return true
-                    }
-                }
-                if (action == RecoverySignal.Action.WAIT_FOR_INTERNET && offlineSince == null) {
-                    offlineSince = now
-                    recoveryLog("session_backoff", "internet_unavailable")
-                }
-                val backoffRemaining = deadlineNanos - now
-                val recoveryRemaining = recoveryDeadlineNanos - now
-                if (recoveryRemaining <= 0L) return true
-                if (action == RecoverySignal.Action.ATTEMPT && backoffRemaining <= 0L) return true
-                val waitRemaining = when {
-                    action == RecoverySignal.Action.WAIT_FOR_INTERNET -> recoveryRemaining
-                    else -> minOf(backoffRemaining.coerceAtLeast(1L), recoveryRemaining)
-                }
-                now = System.nanoTime()
-                val trustRemaining = (nextTrustCheck - now).coerceAtLeast(1L)
-                val waitNanos = minOf(waitRemaining, trustRemaining)
-                when (recoverySignal.awaitChange(currentRevision, waitNanos).outcome) {
-                    RecoverySignal.Outcome.CHANGED -> Unit
-                    RecoverySignal.Outcome.TIMED_OUT -> Unit
-                    RecoverySignal.Outcome.INTERRUPTED -> return false
-                }
-            }
-            return false
-        }
-
-        private fun trustRevokedTermination() = Termination(
-            DeviceConnectionStatus.DISCONNECTED,
-            DeviceDisconnectReason.TRUST_REVOKED,
-            SessionCloseReason.TRUST_REVOKED,
-        )
-
-        private fun remainingRecoveryMillis(): Long {
-            val remaining = recoveryWindowDeadlineNanos - System.nanoTime()
-            return if (remaining <= 0L) 0L else TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1L)
-        }
-
-        private fun jitteredBackoffMillis(attempt: Int): Long {
-            val base = RECOVERY_BACKOFF_MILLIS[attempt - 1]
-            val range = (base / 5L).toInt()
-            val jitter = if (range == 0) 0 else retryRandom.nextInt(range * 2 + 1) - range
-            return (base + jitter).coerceAtLeast(1L)
-        }
-
-    }
 
     private fun parseProfileId(value: String): ProfileId = when (val result = ProfileId.parse(value)) {
         is SecurityResult.Success -> result.value
@@ -4631,40 +3139,40 @@ class PairingController(
     companion object {
         private const val INVITATION_LIFETIME_MILLIS = 5 * 60 * 1000L
         private const val DEFAULT_RELAY_ORIGIN = "wss://signal.kryptopass.org"
-        private const val SESSION_TIMEOUT_MS = 120_000L
+        internal const val SESSION_TIMEOUT_MS = 120_000L
         // Short enough that an unreachable LAN address falls back to the relay quickly.
         private const val AUTO_LAN_TIMEOUT_MS = 8_000L
-        private const val MAX_RESUME_CONNECT_MILLIS = 30_000L
-        private const val SESSION_VERSION = 1
-        private const val CONTINUOUS_SYNC_ROUNDS_VERSION = 1
-        private const val SESSION_IO_TIMEOUT_MS = 3_000L
-        private const val HELLO_TIMEOUT_NANOS = 30_000_000_000L
-        private const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
-        private const val VAULT_KEYS_VERSION = 1
+        internal const val MAX_RESUME_CONNECT_MILLIS = 30_000L
+        internal const val SESSION_VERSION = 1
+        internal const val CONTINUOUS_SYNC_ROUNDS_VERSION = 1
+        internal const val SESSION_IO_TIMEOUT_MS = 3_000L
+        internal const val HELLO_TIMEOUT_NANOS = 30_000_000_000L
+        internal const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
+        internal const val VAULT_KEYS_VERSION = 1
         private const val MAX_VAULT_KEYS = 8
         private val PENDING_HELLO_GRACE_NANOS = TimeUnit.SECONDS.toNanos(20)
         private val STALE_MAINTENANCE_NANOS = TimeUnit.SECONDS.toNanos(30)
-        private const val RECEIVE_POLL_NANOS = 250_000_000L
-        private const val SYNC_OUTBOUND_POLL_NANOS = 1_000_000L
-        private const val MAX_RECEIVE_TIMEOUT_MILLIS = 250L
-        private const val PING_INTERVAL_NANOS = 3_000_000_000L
-        private const val PONG_TIMEOUT_NANOS = 6_000_000_000L
-        private const val NANOS_PER_MILLI = 1_000_000L
-        private const val MAX_PENDING_PONGS = 32
-        private const val MAX_RECOVERY_ATTEMPTS = 5
+        internal const val RECEIVE_POLL_NANOS = 250_000_000L
+        internal const val SYNC_OUTBOUND_POLL_NANOS = 1_000_000L
+        internal const val MAX_RECEIVE_TIMEOUT_MILLIS = 250L
+        internal const val PING_INTERVAL_NANOS = 3_000_000_000L
+        internal const val PONG_TIMEOUT_NANOS = 6_000_000_000L
+        internal const val NANOS_PER_MILLI = 1_000_000L
+        internal const val MAX_PENDING_PONGS = 32
+        internal const val MAX_RECOVERY_ATTEMPTS = 5
         private const val MAX_DURABLE_DRAIN_SECONDS = 8L
         private const val DRAIN_POLL_MILLIS = 25L
         private const val MANUAL_DISCOVERY_TIMEOUT_MILLIS = 30_000L
         private const val MAX_AUTO_TRIED_ENDPOINT_KEYS = 1_024
         private const val CACHED_RECOVERY_SERVICE_NAME = "cached-durable-route"
-        private const val DURABLE_MODE = DURABLE_RECOVERY_MODE
+        internal const val DURABLE_MODE = DURABLE_RECOVERY_MODE
         private const val LOWER_HEX = "0123456789abcdef"
         private val LOWER_HEX_PATTERN = Regex("[0-9a-f]*")
         private val INTERNET_ROOM_ID = Regex("[0-9a-f]{64}")
-        private const val INTERNET_ROOM_BYTES = 32
+        internal const val INTERNET_ROOM_BYTES = 32
         private const val RECOVERY_WINDOW_MILLIS = 5 * 60_000L
-        private const val RECOVERY_WINDOW_NANOS = 300_000_000_000L
-        private const val STABLE_CONNECTION_RESET_NANOS = 30_000_000_000L
-        private val RECOVERY_BACKOFF_MILLIS = longArrayOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
+        internal const val RECOVERY_WINDOW_NANOS = 300_000_000_000L
+        internal const val STABLE_CONNECTION_RESET_NANOS = 30_000_000_000L
+        internal val RECOVERY_BACKOFF_MILLIS = longArrayOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
     }
 }
