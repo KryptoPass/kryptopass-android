@@ -8,14 +8,24 @@ import org.kryptopass.openpgp.OpenPgpRecipient
 import org.kryptopass.openpgp.UnlockedOpenPgpKey
 import org.kryptopass.sync.SyncIdentity
 import org.kryptopass.vault.ItemEdit
+import org.kryptopass.vault.FolderState
 import org.kryptopass.vault.ItemIcon
 import org.kryptopass.vault.ItemState
+import org.kryptopass.vault.ItemRevision
+import okio.ByteString
 import org.kryptopass.vault.OpenedItem
 import org.kryptopass.vault.Vault
 import org.kryptopass.vault.VaultCipher
 import org.kryptopass.vault.VaultException
 import org.kryptopass.vault.VaultProjection
 import org.kryptopass.vault.VaultStore
+import org.kryptopass.vaultstore.AndroidVaultStore
+import org.kryptopass.vaultstore.DesktopBackupSnapshot
+import org.kryptopass.vaultstore.DesktopBackupImport
+import org.kryptopass.vaultstore.BackupImportException
+import android.content.Context
+import android.net.Uri
+import java.io.ByteArrayOutputStream
 
 /** Sanitized error intended for the vault UI. */
 class VaultFailureMessage(val safeMessage: String) : Exception("vault_operation_failed") {
@@ -23,7 +33,11 @@ class VaultFailureMessage(val safeMessage: String) : Exception("vault_operation_
 }
 
 /** What the vault screen shows. */
-class VaultEntries(entries: List<LocalVaultEntry>, val unreadableCount: Int) {
+data class LocalFolder(val id: String, val path: List<String>) {
+    override fun toString() = "LocalFolder(<redacted>)"
+}
+
+class VaultEntries(entries: List<LocalVaultEntry>, val unreadableCount: Int, val folders: List<LocalFolder> = emptyList()) {
     val entries: List<LocalVaultEntry> = java.util.Collections.unmodifiableList(ArrayList(entries))
 
     override fun toString(): String = "VaultEntries(count=${entries.size}, unreadable=$unreadableCount)"
@@ -46,6 +60,47 @@ class VaultRepository(
 
     /** Grows when this device or a Sync session stores an object. */
     fun changeCount(): Int = store.objectCount()
+
+    /** A recovered vault uses the same local signer but its own store and no Sync binding. */
+    fun isolated(recovered: VaultStore): VaultRepository = VaultRepository(recovered, identity, engine)
+
+    /** A Desktop-format OpenPGP backup; its snapshot contains ciphertext and the full graph. */
+    fun exportBackup(context: Context, certificate: ByteArray, fingerprint: String): ByteArray {
+        val source = store as? AndroidVaultStore ?: throw VaultFailureMessage("La bóveda no admite copias en esta versión.")
+        val plaintext = DesktopBackupSnapshot.create(context, source, fingerprint)
+        return try { engine.encryptBackup(plaintext, listOf(OpenPgpRecipient(certificate, fingerprint))) }
+        finally { plaintext.fill(0) }
+    }
+
+    fun restoreBackup(context: Context, uri: Uri, keys: List<UnlockedOpenPgpKey>, ensureActive: () -> Unit): String {
+        val ciphertext = context.contentResolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                if (count > OpenPgpEngine.MAX_BACKUP_CIPHERTEXT_BYTES - output.size()) {
+                    throw VaultFailureMessage("La copia supera el tamaño permitido.")
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        } ?: throw VaultFailureMessage("No se pudo abrir la copia elegida.")
+        try {
+            var plaintext: ByteArray? = null
+            for (key in keys) {
+                ensureActive()
+                try { plaintext = engine.decryptBackup(ciphertext, key); break }
+                catch (_: OpenPgpException) { /* Another open key may be the recipient. */ }
+            }
+            val opened = plaintext ?: throw VaultFailureMessage("No se pudo descifrar la copia con las claves desbloqueadas en este teléfono.")
+            return try { DesktopBackupImport.import(context, opened, ensureActive) }
+            catch (failure: BackupImportException) { throw VaultFailureMessage(failure.safeMessage) }
+            finally { opened.fill(0) }
+        } finally { ciphertext.fill(0) }
+    }
 
     private fun vault(keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) =
         Vault(store, KeysCipher(engine, keys, certificates), identity)
@@ -105,7 +160,72 @@ class VaultRepository(
                 unavailableReason = reason,
             )
         }
-        return VaultEntries(entries, projection.opaque.size)
+        val visibleFolders = projection.folders.map { LocalFolder(it.id.toString(), path(it.id)) }
+        return VaultEntries(entries, projection.opaque.size, visibleFolders)
+    }
+
+    /** Creates an independently synced folder under a currently readable parent. */
+    fun createFolder(name: String, parent: String?, keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>, defaultKey: String) = guarded {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.toByteArray(Charsets.UTF_8).size > 256 || clean.any { Character.isISOControl(it) }) {
+            throw VaultFailureMessage("Escribe un nombre de carpeta válido de hasta 256 bytes.")
+        }
+        val vault = vault(keys, certificates)
+        val parentId = parent?.let(UUID::fromString)
+        if (parentId != null && vault.open(lastProjection).folders.none { it.id == parentId }) {
+            throw VaultFailureMessage("La carpeta elegida ya no está disponible. Recarga y vuelve a intentarlo.")
+        }
+        vault.createFolder(FolderState(clean, parentId, FolderState.DEFAULT_ICON, FolderState.DEFAULT_COLOR, emptyList()), listOf(defaultKey))
+    }
+
+    /** Moves only the item state; the existing encrypted content and recipients are retained. */
+    fun moveEntry(entry: LocalVaultEntry, destination: String?, keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) = guarded {
+        val vault = vault(keys, certificates)
+        val projection = vault.open(lastProjection)
+        val folderId = destination?.let(UUID::fromString)
+        if (folderId != null && projection.folders.none { it.id == folderId }) {
+            throw VaultFailureMessage("La carpeta elegida ya no está disponible. Recarga y vuelve a intentarlo.")
+        }
+        val item = projection.items.firstOrNull { it.id.toString() == entry.id } ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        vault.update(ItemEdit(id = item.id, expectedHeads = entry.expectedSyncHeads, folder = folderId, moveFolder = true))
+    }
+
+    fun history(entry: LocalVaultEntry, keys: List<UnlockedOpenPgpKey>): List<ItemRevision> =
+        vault(keys, emptyMap()).history(UUID.fromString(entry.id))
+
+    fun openRevision(entry: LocalVaultEntry, revision: ByteString, keys: List<UnlockedOpenPgpKey>): LocalVaultEntry {
+        val opened = vault(keys, emptyMap()).openRevision(UUID.fromString(entry.id), revision)
+        return ItemMapping.toEntry(opened, emptyList(), opened.recipients.firstOrNull { fp -> keys.any { it.fingerprint == fp } })
+    }
+
+    fun restoreRevision(entry: LocalVaultEntry, revision: ByteString, keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) = guarded {
+        vault(keys, certificates).restoreRevision(UUID.fromString(entry.id), entry.expectedSyncHeads, revision)
+    }
+
+    internal fun openConflict(entry: LocalVaultEntry, keys: List<UnlockedOpenPgpKey>, folders: List<LocalFolder>): ConflictReview {
+        val vault = vault(keys, emptyMap())
+        val conflict = vault.openConflict(UUID.fromString(entry.id), entry.expectedSyncHeads)
+        requireConsistentSsh(conflict)
+        return ConflictReview(conflict, folders)
+    }
+
+    internal fun resolveConflict(entry: LocalVaultEntry, choices: Map<String, Int>, keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) = guarded {
+        val vault = vault(keys, certificates)
+        // Reopen the reviewed heads so a changed or unreadable side can never be silently merged.
+        val conflict = vault.openConflict(UUID.fromString(entry.id), entry.expectedSyncHeads)
+        requireConsistentSsh(conflict)
+        val review = ConflictReview(conflict, emptyList())
+        val (state, document) = review.combine(choices)
+        vault.resolveConflict(UUID.fromString(entry.id), entry.expectedSyncHeads, state, TemplateRules.prepare(document))
+    }
+
+    private fun requireConsistentSsh(conflict: org.kryptopass.vault.ItemConflict) {
+        val first = conflict.first.document
+        val second = conflict.second.document
+        if (first.template != "ssh-key" || first.values["private-key"] != second.values["private-key"]) return
+        if (listOf("public-key", "fingerprint").any { first.values[it] != second.values[it] }) {
+            throw VaultFailureMessage("La clave SSH derivada no coincide entre versiones. Resuelve el conflicto en Desktop.")
+        }
     }
 
     /**
@@ -187,6 +307,8 @@ class VaultRepository(
                         "Este elemento también está cifrado para una clave cuyo certificado no está en este teléfono."
                     VaultException.Code.NOT_READABLE ->
                         "Este elemento está cifrado para una clave que no está abierta en este teléfono."
+                    VaultException.Code.CONFLICT_UNSUPPORTED ->
+                        "Este conflicto tiene más de dos versiones, plantillas distintas o destinatarios diferentes. Resuélvelo en Desktop."
                     VaultException.Code.NOT_FOUND -> "Este elemento ya no existe."
                     else -> "No se pudo guardar el elemento."
                 },

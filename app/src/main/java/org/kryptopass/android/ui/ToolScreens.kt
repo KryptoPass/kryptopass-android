@@ -51,11 +51,11 @@ fun ToolsScreen(actions: UiActions, scrollState: ScrollState = rememberScrollSta
         ActionRow("Generador de contraseñas", Icons.Outlined.Key, "Genera claves seguras, aleatorias y personalizadas") { actions.open(UiRoute(Page.PASSWORD_GENERATOR)) }
         ActionRow("Dispositivos vinculados", Icons.Outlined.Devices, "Conecta Android con tus otros equipos") { actions.open(UiRoute(Page.DEVICES)) }
         ActionRow("Importar clave OpenPGP", Icons.Outlined.VpnKey, "Añade una identidad desde un archivo") { actions.open(UiRoute(Page.KEY_IMPORT)) }
+        ActionRow("Crear copia de seguridad", Icons.Outlined.Save, "Guarda una copia cifrada de la bóveda") { actions.open(UiRoute(Page.BACKUP)) }
+        ActionRow("Restaurar copia", Icons.Outlined.Restore, "Abre una copia en una bóveda independiente") { actions.open(UiRoute(Page.RESTORE)) }
         SectionTitle("Funciones pendientes en Android")
         Text("Estas funciones todavía no operan sobre tu bóveda en este teléfono.", color = extended.textSecondary)
         ActionRow("Importar datos", Icons.Outlined.FileDownload, "Pendiente en Android") { actions.open(UiRoute(Page.IMPORT)) }
-        ActionRow("Crear copia de seguridad", Icons.Outlined.Save, "Pendiente en Android") { actions.open(UiRoute(Page.BACKUP)) }
-        ActionRow("Restaurar copia", Icons.Outlined.Restore, "Pendiente en Android") { actions.open(UiRoute(Page.RESTORE)) }
         ActionRow("Extensión de navegador", Icons.Outlined.Language, "Pendiente en Android") { actions.open(UiRoute(Page.BROWSER)) }
         ActionRow("Contactos OpenPGP", Icons.Outlined.Person, "Pendiente en Android") { actions.open(UiRoute(Page.CONTACTS)) }
     }

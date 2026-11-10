@@ -16,7 +16,7 @@ import org.kryptopass.sync.freshId
 
 /** Why a vault operation was refused. [code] is stable and carries no value. */
 class VaultException(val code: Code) : Exception("vault:${code.name}") {
-    enum class Code { NOT_FOUND, STALE, CONFLICTED, NOT_READABLE, MISSING_CERTIFICATE, NO_RECIPIENTS, UNKNOWN_FOLDER }
+    enum class Code { NOT_FOUND, STALE, CONFLICTED, NOT_READABLE, MISSING_CERTIFICATE, NO_RECIPIENTS, UNKNOWN_FOLDER, CONFLICT_UNSUPPORTED }
 
     override fun toString(): String = "VaultException(${code.name})"
 }
@@ -67,6 +67,13 @@ class OpenedFolder(val id: UUID, val heads: List<ByteString>, val state: FolderS
     override fun toString(): String = "OpenedFolder(<redacted>)"
 }
 
+/** History metadata contains no decrypted content. */
+class ItemRevision(val id: ByteString, val clock: Clock, val isHead: Boolean)
+
+class ItemConflict(val first: OpenedItem, val second: OpenedItem, val base: OpenedItem?) {
+    override fun toString() = "ItemConflict(<redacted>)"
+}
+
 class VaultProjection(
     val items: List<OpenedItem>,
     val opaque: List<OpaqueItem>,
@@ -106,6 +113,77 @@ class Vault(
 ) {
     /** A change hint: grows with every stored object. */
     fun changeCount(): Int = store.objectCount()
+
+    /** All revisions of an item, newest first. The encrypted payload is opened on demand. */
+    fun history(id: UUID): List<ItemRevision> {
+        val record = bytes(id)
+        val heads = store.heads(record).toSet()
+        return store.index().versions.asSequence()
+            .filter { it.recordKind == RecordKind.ITEM && it.recordId == record }
+            .map { meta -> store.version(meta.versionId) ?: throw VaultException(VaultException.Code.NOT_FOUND) }
+            .sortedWith(compareByDescending<Version> { it.clock }.thenByDescending(UNSIGNED_BYTES) { it.versionId })
+            .map { ItemRevision(it.versionId, it.clock, it.versionId in heads) }.toList()
+    }
+
+    /** Opens exactly one revision of this item; another item's revision can never be substituted. */
+    fun openRevision(id: UUID, versionId: ByteString): OpenedItem {
+        val version = store.version(versionId) ?: throw VaultException(VaultException.Code.NOT_FOUND)
+        if (version.recordKind != RecordKind.ITEM || version.recordId != bytes(id)) throw VaultException(VaultException.Code.NOT_FOUND)
+        return openItem(id, version, store.heads(bytes(id))) ?: throw VaultException(VaultException.Code.NOT_READABLE)
+    }
+
+    /** Restores old state and content as a new revision, retaining the current recipients. */
+    fun restoreRevision(id: UUID, expectedHeads: List<ByteString>, versionId: ByteString) {
+        if (expectedHeads.size != 1) throw VaultException(VaultException.Code.CONFLICTED)
+        val previous = openRevision(id, versionId)
+        update(ItemEdit(id = id, expectedHeads = expectedHeads, title = previous.state.title,
+            folder = previous.state.folder, moveFolder = true, favorite = previous.state.favorite,
+            trashed = previous.state.trashed, icon = previous.state.icon, changeIcon = true,
+            document = previous.document))
+    }
+
+    /** Opens both heads and their newest common ancestor. Refuses unsupported recipient changes. */
+    fun openConflict(id: UUID, expectedHeads: List<ByteString>): ItemConflict {
+        val record = bytes(id)
+        val current = store.heads(record).sortedWith(UNSIGNED_BYTES)
+        if (current != expectedHeads.sortedWith(UNSIGNED_BYTES)) throw VaultException(VaultException.Code.STALE)
+        if (current.size != 2) throw VaultException(VaultException.Code.CONFLICT_UNSUPPORTED)
+        val heads = current.map { store.version(it) ?: throw VaultException(VaultException.Code.NOT_FOUND) }
+            .sortedWith(compareByDescending<Version> { it.clock }.thenByDescending(UNSIGNED_BYTES) { it.versionId })
+        if (heads.any { it.recordId != record || it.recordKind != RecordKind.ITEM } || heads[0].recipients != heads[1].recipients) {
+            throw VaultException(VaultException.Code.CONFLICT_UNSUPPORTED)
+        }
+        val first = openItem(id, heads[0], current) ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        val second = openItem(id, heads[1], current) ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        if (first.document.template != second.document.template || first.document.templateVersion != second.document.templateVersion) {
+            throw VaultException(VaultException.Code.CONFLICT_UNSUPPORTED)
+        }
+        val graph = store.index().versions.filter { it.recordId == record }.associateBy { it.versionId }
+        fun ancestors(start: ByteString): Set<ByteString> {
+            val seen = HashSet<ByteString>()
+            val pending = ArrayDeque<ByteString>()
+            pending.add(start)
+            while (pending.isNotEmpty()) {
+                val next = pending.removeFirst()
+                if (seen.add(next)) graph[next]?.parents?.forEach(pending::addLast)
+            }
+            return seen
+        }
+        val common = ancestors(heads[0].versionId).intersect(ancestors(heads[1].versionId))
+        val baseVersion = common.mapNotNull(store::version)
+            .maxWithOrNull(compareBy<Version> { it.clock }.thenBy(UNSIGNED_BYTES) { it.versionId })
+        val base = baseVersion?.let { openItem(id, it, current) }
+            ?.takeIf { it.document.template == first.document.template && it.document.templateVersion == first.document.templateVersion }
+        return ItemConflict(first, second, base)
+    }
+
+    /** Joins exactly the reviewed heads in a single new signed revision. */
+    fun resolveConflict(id: UUID, expectedHeads: List<ByteString>, state: ItemState, document: ItemDocument) {
+        if (expectedHeads.size != 2 || state.template != document.template) throw VaultException(VaultException.Code.CONFLICT_UNSUPPORTED)
+        update(ItemEdit(id = id, expectedHeads = expectedHeads, title = state.title, folder = state.folder,
+            moveFolder = true, favorite = state.favorite, trashed = state.trashed,
+            icon = state.icon, changeIcon = true, document = document, mergeWith = expectedHeads))
+    }
 
     /** Decrypts every record this device can read. [previous] avoids reopening unchanged heads. */
     fun open(previous: VaultProjection? = null, ensureActive: () -> Unit = {}): VaultProjection {

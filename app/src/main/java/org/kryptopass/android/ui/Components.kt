@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
@@ -920,26 +921,29 @@ fun EmptyState(
     error: Boolean = false,
     action: EmptyStateAction? = null,
     secondaryAction: EmptyStateAction? = null,
+    contentSpacing: Dp = 16.dp,
+    iconSize: Dp = 64.dp,
+    titleStyle: TextStyle = MaterialTheme.typography.titleLarge,
 ) {
     val colors = LocalKryptoColors.current
     Column(
         modifier = modifier.fillMaxWidth().padding(vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(contentSpacing),
     ) {
         when {
             busy -> CircularProgressIndicator(Modifier.size(48.dp))
             icon != null -> Icon(
                 icon,
                 contentDescription = null,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(iconSize),
                 tint = if (error) MaterialTheme.colorScheme.error else colors.accent,
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleLarge,
+                style = titleStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
                 textAlign = TextAlign.Center,

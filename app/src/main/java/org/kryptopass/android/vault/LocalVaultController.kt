@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,11 @@ import org.kryptopass.keyring.KeyringError
 import org.kryptopass.keyring.KeyringException
 import org.kryptopass.sync.SyncError
 import org.kryptopass.sync.SyncException
+import org.kryptopass.vault.ItemRevision
+import org.kryptopass.vault.VaultException
+import org.kryptopass.vaultstore.AndroidVaultStore
+import org.kryptopass.vaultstore.DesktopBackupImport
+import okio.ByteString
 import javax.crypto.Cipher
 
 class LocalVaultSnapshot(
@@ -52,6 +58,9 @@ class LocalVaultSnapshot(
     val keys: List<OpenPgpKeySummary> = emptyList(),
     /** Fingerprints of the identities currently opened; a held identity not listed is locked. */
     val openFingerprints: Set<String> = emptySet(),
+    val folders: List<LocalFolder> = emptyList(),
+    /** A restored vault is isolated from the primary vault's Sync binding. */
+    val recoveredVaultId: String? = null,
 ) {
     override fun toString() = "LocalVaultSnapshot(<redacted>)"
 }
@@ -92,6 +101,9 @@ class LocalVaultController(context: Context) : AutoCloseable {
     private var openingKeys: List<UnlockedOpenPgpKey> = emptyList()
     private var stagedKey: ByteArray? = null
     private var vaultRepository: VaultRepository? = null
+    private var primaryVaultRepository: VaultRepository? = null
+    private var recoveredStore: AndroidVaultStore? = null
+    private var activeRecoveryId: String? = null
     @Volatile private var loadedChangeCount = -1
     @Volatile private var closed = false
     /** Display copies of icon images; never written to disk. */
@@ -99,7 +111,10 @@ class LocalVaultController(context: Context) : AutoCloseable {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    init { refresh() }
+    init {
+        refresh()
+        scope.launch(Dispatchers.IO) { runCatching { DesktopBackupImport.cleanStaging(context) } }
+    }
 
     /** Whether this device's vault is ready. It needs no other device, only its own identity. */
     fun hasVault(): Boolean = synchronized(boundary) { vaultRepository != null }
@@ -110,6 +125,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
     /** Binds this device's vault and shows it if keys are already open. */
     fun attachVault(repository: VaultRepository, onAttached: () -> Unit = {}) = operation { epoch ->
         val keys = synchronized(boundary) {
+            primaryVaultRepository = repository
             vaultRepository = repository
             loadedChangeCount = -1
             unlockedKeys
@@ -123,6 +139,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 ensureCurrent(epoch)
                 mutable.value = snapshot(
                     entries = projection.entries,
+                    folders = projection.folders,
                     unsupportedEntryCount = projection.unsupportedEntryCount,
                     iconImages = projection.icons,
                 )
@@ -145,6 +162,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
             if (count == loadedChangeCount) return@launch
             android.util.Log.i("KryptoPassVault", "Ledger changed; reloading vault loaded=$loadedChangeCount now=$count")
             operation { epoch ->
+                if (synchronized(boundary) { vaultRepository !== selected }) return@operation
                 val keys = synchronized(boundary) { unlockedKeys }.takeIf { it.isNotEmpty() } ?: return@operation
                 val projection = withContext(Dispatchers.IO) {
                     ensureCurrent(epoch)
@@ -152,8 +170,10 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 }
                 synchronized(boundary) {
                     ensureCurrent(epoch)
+                    if (vaultRepository !== selected) return@synchronized
                     mutable.value = snapshot(
                         entries = projection.entries,
+                        folders = projection.folders,
                         unsupportedEntryCount = projection.unsupportedEntryCount,
                         iconImages = projection.icons,
                     )
@@ -352,6 +372,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 mutable.value = snapshot(
                     unlocked = true,
                     entries = projection.entries,
+                    folders = projection.folders,
                     unsupportedEntryCount = projection.unsupportedEntryCount,
                     iconImages = projection.icons,
                 )
@@ -451,9 +472,173 @@ class LocalVaultController(context: Context) : AutoCloseable {
             ensureCurrent(epoch)
             mutable.value = snapshot(
                 entries = projection.entries,
+                folders = projection.folders,
                 unsupportedEntryCount = projection.unsupportedEntryCount,
                 iconImages = projection.icons,
             )
+        }
+        onSaved()
+    }
+
+    fun createFolder(name: String, parent: String?, onSaved: () -> Unit = {}) = folderOperation(onSaved) { repository, keys, certificates, defaultKey ->
+        repository.createFolder(name, parent, keys, certificates, defaultKey)
+    }
+
+    fun exportBackup(destination: Uri, onSaved: () -> Unit = {}) = operation { epoch ->
+        if (unlockedKeys.isEmpty()) throw VaultFailure("Desbloquea la bóveda para crear la copia.")
+        val target = defaultIdentity ?: throw VaultFailure("Importa primero tu clave.")
+        val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
+        withContext(Dispatchers.IO) {
+            ensureCurrent(epoch)
+            val certificate = target.publicCertificate
+            try {
+                val encrypted = selected.exportBackup(context, certificate, target.fingerprint)
+                try {
+                    ensureCurrent(epoch)
+                    val output = context.contentResolver.openOutputStream(destination, "wt")
+                        ?: throw VaultFailure("No se pudo abrir el archivo elegido.")
+                    output.use { it.write(encrypted); it.flush() }
+                } finally { encrypted.fill(0) }
+            } finally { certificate.fill(0) }
+        }
+        ensureCurrent(epoch)
+        onSaved()
+    }
+
+    /** Validates into a new independent store. The active vault is never overwritten or merged. */
+    fun restoreBackup(source: Uri, onRestored: (String) -> Unit = {}) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la clave de la copia.")
+        val selected = synchronized(boundary) { primaryVaultRepository }
+            ?: throw VaultFailure("La bóveda principal no está lista.")
+        val id = withContext(Dispatchers.IO) {
+            ensureCurrent(epoch)
+            selected.restoreBackup(context, source, keys) { ensureCurrent(epoch) }
+        }
+        ensureCurrent(epoch)
+        onRestored(id)
+    }
+
+    fun listRecovered(onLoaded: (List<Pair<String, Long>>) -> Unit) {
+        if (closed) return
+        val epoch = generation
+        scope.launch {
+            try {
+                val list = withContext(Dispatchers.IO) { AndroidVaultStore.recovered(context) }
+                ensureCurrent(epoch)
+                onLoaded(list)
+            } catch (_: CancellationException) { } catch (_: Exception) { onLoaded(emptyList()) }
+        }
+    }
+
+    /** Opens an isolated store for local use; the Sync owner keeps the primary store. */
+    fun openRecovered(id: String, onOpened: () -> Unit = {}) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
+        val primary = synchronized(boundary) { primaryVaultRepository } ?: throw VaultFailure("La bóveda principal no está lista.")
+        var replacement: AndroidVaultStore? = null
+        var installed = false
+        try {
+            val pair = withContext(Dispatchers.IO) {
+                ensureCurrent(epoch)
+                val store = AndroidVaultStore.openRecovered(context, id)
+                replacement = store
+                val repository = primary.isolated(store)
+                repository to loadEntries(keys, repository, epoch)
+            }
+            val previous = synchronized(boundary) {
+                ensureCurrent(epoch)
+                val old = recoveredStore
+                recoveredStore = replacement
+                vaultRepository = pair.first
+                activeRecoveryId = id
+                installed = true
+                mutable.value = snapshot(entries = pair.second.entries, folders = pair.second.folders,
+                    unsupportedEntryCount = pair.second.unsupportedEntryCount, iconImages = pair.second.icons)
+                old
+            }
+            withContext(Dispatchers.IO) { previous?.close() }
+            onOpened()
+        } finally {
+            if (!installed) withContext(NonCancellable + Dispatchers.IO) { replacement?.close() }
+        }
+    }
+
+    fun openPrimary(onOpened: () -> Unit = {}) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
+        val primary = synchronized(boundary) { primaryVaultRepository } ?: throw VaultFailure("La bóveda principal no está lista.")
+        val projection = withContext(Dispatchers.IO) { ensureCurrent(epoch); loadEntries(keys, primary, epoch) }
+        val previous = synchronized(boundary) {
+            ensureCurrent(epoch)
+            val old = recoveredStore
+            recoveredStore = null
+            vaultRepository = primary
+            activeRecoveryId = null
+            mutable.value = snapshot(entries = projection.entries, folders = projection.folders,
+                unsupportedEntryCount = projection.unsupportedEntryCount, iconImages = projection.icons)
+            old
+        }
+        withContext(Dispatchers.IO) { previous?.close() }
+        onOpened()
+    }
+
+    fun moveEntry(entry: LocalVaultEntry, destination: String?, onSaved: () -> Unit = {}) = folderOperation(onSaved) { repository, keys, certificates, _ ->
+        if (!entry.isEditable) throw VaultFailure("Este elemento no se puede mover en su estado actual.")
+        repository.moveEntry(entry, destination, keys, certificates)
+    }
+
+    fun loadHistory(entry: LocalVaultEntry, onLoaded: (List<ItemRevision>) -> Unit) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
+        val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
+        val history = withContext(Dispatchers.IO) { ensureCurrent(epoch); selected.history(entry, keys) }
+        ensureCurrent(epoch)
+        onLoaded(history)
+    }
+
+    fun openRevision(entry: LocalVaultEntry, revision: ByteString, onOpened: (LocalVaultEntry) -> Unit) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
+        val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
+        val version = withContext(Dispatchers.IO) { ensureCurrent(epoch); selected.openRevision(entry, revision, keys) }
+        ensureCurrent(epoch)
+        onOpened(version)
+    }
+
+    fun restoreRevision(entry: LocalVaultEntry, revision: ByteString, onSaved: () -> Unit = {}) = folderOperation(onSaved) { repository, keys, certificates, _ ->
+        if (!entry.isEditable) throw VaultFailure("Resuelve el conflicto antes de restaurar una versión.")
+        repository.restoreRevision(entry, revision, keys, certificates)
+    }
+
+    internal fun loadConflict(entry: LocalVaultEntry, onLoaded: (ConflictReview) -> Unit) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
+        val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
+        val folders = mutable.value.folders
+        val review = withContext(Dispatchers.IO) { ensureCurrent(epoch); selected.openConflict(entry, keys, folders) }
+        ensureCurrent(epoch)
+        onLoaded(review)
+    }
+
+    internal fun resolveConflict(entry: LocalVaultEntry, choices: Map<String, Int>, onSaved: () -> Unit = {}) = folderOperation(onSaved) { repository, keys, certificates, _ ->
+        if (!entry.hasConflict || !entry.contentSupported) throw VaultFailure("Este conflicto ya no se puede resolver aquí.")
+        repository.resolveConflict(entry, choices, keys, certificates)
+    }
+
+    private fun folderOperation(
+        onSaved: () -> Unit,
+        change: (VaultRepository, List<UnlockedOpenPgpKey>, Map<String, ByteArray>, String) -> Unit,
+    ) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda para guardar.")
+        val target = defaultIdentity ?: throw VaultFailure("Importa primero tu clave.")
+        val selected = synchronized(boundary) { vaultRepository }
+            ?: throw VaultFailure("La bóveda de este dispositivo aún no está lista.")
+        val projection = withContext(Dispatchers.IO) {
+            ensureCurrent(epoch)
+            val certificates = identities.associate { it.fingerprint to it.publicCertificate }
+            try { change(selected, keys, certificates, target.fingerprint) }
+            finally { certificates.values.forEach { it.fill(0) } }
+            loadEntries(keys, selected, epoch)
+        }
+        synchronized(boundary) {
+            ensureCurrent(epoch)
+            mutable.value = snapshot(entries = projection.entries, folders = projection.folders,
+                unsupportedEntryCount = projection.unsupportedEntryCount, iconImages = projection.icons)
         }
         onSaved()
     }
@@ -491,6 +676,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                     mutable.value = snapshot(
                             unlocked = true,
                             entries = projection.entries,
+                            folders = projection.folders,
                             unsupportedEntryCount = projection.unsupportedEntryCount,
                             iconImages = projection.icons,
                     )
@@ -556,7 +742,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     override fun close() {
         lock()
-        synchronized(boundary) { closed = true }
+        synchronized(boundary) { closed = true; recoveredStore?.close(); recoveredStore = null }
         scope.cancel()
     }
 
@@ -564,6 +750,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
         val entries: List<LocalVaultEntry>,
         val unsupportedEntryCount: Int,
         val icons: Map<String, Bitmap> = emptyMap(),
+        val folders: List<LocalFolder> = emptyList(),
     )
 
     /** Names of every held identity (public data), for precise "why closed" reasons. */
@@ -592,7 +779,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 if (checks % 50 == 0) SyncActivity.reloadProgress(checks, estimate)
             }
             SyncActivity.reloadFinished(projection.entries.size)
-            VaultProjection(projection.entries, projection.unreadableCount)
+            VaultProjection(projection.entries, projection.unreadableCount, folders = projection.folders)
         } catch (failure: Exception) {
             SyncActivity.reloadFinished(mutable.value.entries.size)
             throw failure
@@ -637,6 +824,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
         iconImages: Map<String, Bitmap> = mutable.value.iconImages,
         keys: List<OpenPgpKeySummary> = mutable.value.keys,
         openFingerprints: Set<String> = unlockedKeys.map { it.fingerprint }.toSet(),
+        folders: List<LocalFolder> = mutable.value.folders,
+        recoveredVaultId: String? = activeRecoveryId,
     ) = LocalVaultSnapshot(
         mutable.value.ready,
         key,
@@ -649,6 +838,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
         iconImages,
         keys,
         openFingerprints,
+        folders,
+        recoveredVaultId,
     )
 
     private fun ensureCurrent(epoch: Long) {
@@ -819,6 +1010,12 @@ class LocalVaultController(context: Context) : AutoCloseable {
     private fun safeMessage(failure: Exception): String = when (failure) {
         is VaultFailure -> failure.safeMessage
         is VaultFailureMessage -> failure.safeMessage
+        is VaultException -> when (failure.code) {
+            VaultException.Code.STALE -> "El elemento cambió. Ábrelo de nuevo para revisar sus versiones actuales."
+            VaultException.Code.NOT_READABLE -> "No se pudo abrir una versión con las claves desbloqueadas en este teléfono."
+            VaultException.Code.CONFLICT_UNSUPPORTED -> "Este conflicto tiene más de dos versiones, plantillas distintas o destinatarios diferentes. Resuélvelo en Desktop."
+            else -> "No se pudo abrir o guardar la versión."
+        }
         is SyncException -> when (failure.code) {
             SyncError.COLLISION -> "Este elemento cambió en otro dispositivo. Recarga y vuelve a intentarlo."
             SyncError.UNKNOWN_AUTHOR, SyncError.INVALID_SIGNATURE -> "La revisión no pertenece a un dispositivo autorizado."

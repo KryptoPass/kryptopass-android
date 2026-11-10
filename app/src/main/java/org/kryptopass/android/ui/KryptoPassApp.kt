@@ -1,6 +1,7 @@
 package org.kryptopass.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -22,6 +23,7 @@ import androidx.compose.ui.res.stringResource as s
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
@@ -100,6 +102,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
     var syntheticTransfer by remember { mutableStateOf<SyntheticKeyTransferSnapshot?>(null) }
     var pendingOfferDecisionId by remember { mutableStateOf<String?>(null) }
     var realEditorRequest by remember { mutableIntStateOf(0) }
+    var folderManagerRequest by remember { mutableIntStateOf(0) }
     DisposableEffect(lifecycleOwner, vaultController, deviceBackend) {
         deviceBackend?.setSyntheticKeyTransferForeground(
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
@@ -378,18 +381,29 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             },
             floatingActionButton = {
                 if (route.page == Page.VAULT && vault.unlocked && !vault.busy && !WindowInsets.isImeVisible) {
-                    val expanded by remember {
-                        derivedStateOf { vaultListState.scroll.firstVisibleItemIndex == 0 }
+                    var menuOpen by remember { mutableStateOf(false) }
+                    val rotation by animateFloatAsState(if (menuOpen) 45f else 0f, label = "create-menu-rotation")
+                    Box(Modifier.padding(end = 4.dp)) {
+                        FloatingActionButton(
+                            onClick = { menuOpen = !menuOpen },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = if (menuOpen) "Cerrar menú de acciones" else "Abrir menú de acciones", modifier = Modifier.rotate(rotation))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Nuevo elemento") },
+                                leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                                onClick = { menuOpen = false; realEditorRequest++ },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Carpetas") },
+                                leadingIcon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
+                                onClick = { menuOpen = false; folderManagerRequest++ },
+                            )
+                        }
                     }
-                    val showFabLabel = expanded && LocalConfiguration.current.screenWidthDp >= 360 && LocalDensity.current.fontScale <= 1.2f
-                    ExtendedFloatingActionButton(
-                        onClick = { realEditorRequest++ },
-                        expanded = showFabLabel,
-                        icon = { Icon(Icons.Outlined.Add, contentDescription = if (showFabLabel) null else s(R.string.new_entry)) },
-                        text = { Text(s(R.string.new_entry)) },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    )
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -398,7 +412,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                 key(route) {
                     if (route.page.pendingOnAndroid) PendingFeatureScreen(route.page, actions)
                     else when (route.page) {
-                        Page.VAULT, Page.LOCKED -> LocalVaultScreen(vaultController, editorRequest = realEditorRequest,
+                        Page.VAULT, Page.LOCKED -> LocalVaultScreen(vaultController, editorRequest = realEditorRequest, folderRequest = folderManagerRequest,
                             openDetail = { actions.open(UiRoute(Page.ENTRY_DETAIL, it)) },
                             openKeys = { actions.open(UiRoute(Page.KEY_LIST)) },
                             openManualImport = { actions.open(UiRoute(Page.KEY_IMPORT)) },
@@ -445,7 +459,9 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         )
                         Page.CONTACTS, Page.CONTACT_EDITOR, Page.CONTACT_LINK -> ContactsScreen(route, state, actions)
                         Page.TOOLS -> ToolsScreen(actions, scrollState = toolsScrollState)
-                        Page.IMPORT, Page.IMPORT_REVIEW, Page.BACKUP, Page.RESTORE, Page.RESTORE_REVIEW -> TransferScreen(route, state, actions)
+                        Page.BACKUP -> BackupExportScreen(vaultController)
+                        Page.RESTORE -> BackupRestoreScreen(vaultController, actions)
+                        Page.IMPORT, Page.IMPORT_REVIEW, Page.RESTORE_REVIEW -> TransferScreen(route, state, actions)
                         Page.BROWSER, Page.BROWSER_PAIRING, Page.BROWSER_ACCESS -> BrowserScreen(route, state, actions)
                         Page.FILE_PICKER -> FilePickerScreen(route, state, actions)
                         Page.PASSWORD_GENERATOR -> PasswordGeneratorScreen(route, state, actions)

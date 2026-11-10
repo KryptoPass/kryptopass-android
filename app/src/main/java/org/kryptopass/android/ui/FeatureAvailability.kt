@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 
 /** These routes still contain reference UI, with no connection to the encrypted repository. */
 private val pendingPages = setOf(
-    Page.IMPORT, Page.IMPORT_REVIEW, Page.BACKUP, Page.RESTORE, Page.RESTORE_REVIEW,
+    Page.IMPORT, Page.IMPORT_REVIEW, Page.RESTORE_REVIEW,
     Page.BROWSER, Page.BROWSER_PAIRING, Page.BROWSER_ACCESS, Page.FILE_PICKER,
     Page.CONTACTS, Page.CONTACT_EDITOR, Page.CONTACT_LINK,
     Page.FOLDERS, Page.FOLDER_EDITOR, Page.MOVE_ENTRY, Page.MOVE_FOLDER,
@@ -45,7 +45,7 @@ internal fun PendingFeatureScreen(page: Page, actions: UiActions) {
                 Text(
                     when (page) {
                         Page.FOLDERS, Page.FOLDER_EDITOR, Page.MOVE_ENTRY, Page.MOVE_FOLDER ->
-                            "Puedes consultar y filtrar las carpetas sincronizadas en la bóveda. Su creación y organización se realizan en Desktop."
+                            "Puedes crear carpetas desde la bóveda y mover elementos desde su detalle. Renombrar y organizar carpetas sigue disponible en Desktop."
                         Page.SHORTCUTS -> "La configuración de atajos de teclado todavía no está disponible."
                         Page.ONLINE -> "La configuración de servidores de claves y consultas externas todavía no está disponible."
                         else -> "Esta función todavía no está conectada a la bóveda real en Android. Estará disponible cuando se complete su integración."

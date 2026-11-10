@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.EntryContent
+import org.kryptopass.android.vault.ConflictReview
 import org.kryptopass.android.vault.LocalEntryKind
 import org.kryptopass.android.vault.LocalVaultController
 import org.kryptopass.android.vault.LocalVaultEntry
@@ -70,6 +71,8 @@ import org.kryptopass.android.vault.LocalVaultEntryCodec
 import org.kryptopass.android.vault.NormalizedIcon
 import org.kryptopass.android.vault.TemplateRules
 import org.kryptopass.android.vault.VaultIcon
+import org.kryptopass.vault.ItemRevision
+import okio.ByteString
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -84,6 +87,7 @@ fun LocalVaultScreen(
     controller: LocalVaultController,
     keyOnly: Boolean = false,
     editorRequest: Int = 0,
+    folderRequest: Int = 0,
     manualImport: Boolean = false,
     openManualImport: () -> Unit = {},
     openDevices: () -> Unit = {},
@@ -95,13 +99,24 @@ fun LocalVaultScreen(
     vaultListState: RealVaultListState,
 ) {
     val snapshot by controller.state.collectAsState()
+    val gate = LocalUnlockGate.current
     val context = LocalContext.current
     val activity = remember(context) { context.fragmentActivity() }
     val owner = LocalLifecycleOwner.current
     var unlockDialog by remember { mutableStateOf(false) }
     var chooseKind by remember { mutableStateOf(false) }
     var chooseTemplate by remember { mutableStateOf(false) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var managingFolders by remember { mutableStateOf(false) }
+    var movingEntry by remember { mutableStateOf<LocalVaultEntry?>(null) }
+    var historyEntry by remember { mutableStateOf<LocalVaultEntry?>(null) }
+    var history by remember { mutableStateOf<List<ItemRevision>?>(null) }
+    var openedRevision by remember { mutableStateOf<LocalVaultEntry?>(null) }
+    var selectedRevision by remember { mutableStateOf<ByteString?>(null) }
+    var conflictEntry by remember { mutableStateOf<LocalVaultEntry?>(null) }
+    var conflictReview by remember { mutableStateOf<ConflictReview?>(null) }
     var handledEditorRequest by remember { mutableIntStateOf(editorRequest) }
+    var handledFolderRequest by remember { mutableIntStateOf(folderRequest) }
     var editor by remember { mutableStateOf<LocalVaultEntry?>(null) }
     val importing = snapshot.importCandidate != null
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -115,19 +130,34 @@ fun LocalVaultScreen(
                 unlockDialog = false
                 editor = null
                 chooseKind = false
+                creatingFolder = false
+                managingFolders = false
+                movingEntry = null
+                historyEntry = null
+                openedRevision = null
+                history = null
+                selectedRevision = null
+                conflictEntry = null
+                conflictReview = null
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(snapshot.unlocked) {
-        if (!snapshot.unlocked) { editor = null; chooseKind = false; chooseTemplate = false }
+        if (!snapshot.unlocked) { editor = null; chooseKind = false; chooseTemplate = false; creatingFolder = false; managingFolders = false; movingEntry = null; historyEntry = null; openedRevision = null; history = null; selectedRevision = null; conflictEntry = null; conflictReview = null }
         else unlockDialog = false
     }
     LaunchedEffect(editorRequest) {
         if (editorRequest != handledEditorRequest) {
             handledEditorRequest = editorRequest
             if (snapshot.unlocked && !snapshot.busy) chooseKind = true
+        }
+    }
+    LaunchedEffect(folderRequest) {
+        if (folderRequest != handledFolderRequest) {
+            handledFolderRequest = folderRequest
+            if (snapshot.unlocked && !snapshot.busy) managingFolders = true
         }
     }
 
@@ -141,6 +171,20 @@ fun LocalVaultScreen(
             onSave = { controller.save(it) },
             iconImages = snapshot.iconImages,
             notify = notify,
+            onMove = { movingEntry = openEntry },
+            recovered = snapshot.recoveredVaultId != null,
+            onHistory = {
+                historyEntry = openEntry
+                history = null
+                openedRevision = null
+                selectedRevision = null
+                controller.loadHistory(openEntry) { history = it }
+            },
+            onResolveConflict = {
+                conflictEntry = openEntry
+                conflictReview = null
+                controller.loadConflict(openEntry) { conflictReview = it }
+            },
         )
     } else if (showRealVault && detailEntryId != null) {
         PageBody {
@@ -151,9 +195,13 @@ fun LocalVaultScreen(
         RealVaultList(
             snapshot.entries, snapshot.unsupportedEntryCount, snapshot.busy, snapshot.error,
             onOpen = { openDetail(it.id) },
-            onCreate = { chooseKind = true },
             iconImages = snapshot.iconImages,
             listState = vaultListState,
+            folderPaths = snapshot.folders.map { it.path },
+            recovered = snapshot.recoveredVaultId != null,
+            onOpenPrimary = {
+                gate.requestUnlock("Desbloquea la bóveda principal") { controller.openPrimary() }
+            },
         )
     } else if (keyOnly && !manualImport && snapshot.key != null) {
         RealKeyList(snapshot.key!!, notify = notify, openDevices = openDevices)
@@ -281,6 +329,69 @@ fun LocalVaultScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { chooseTemplate = false }) { Text("Cancelar") } },
+        )
+    }
+    if (managingFolders && snapshot.unlocked) {
+        FolderManager(
+            folders = snapshot.folders,
+            entries = snapshot.entries,
+            busy = snapshot.busy,
+            onDismiss = { managingFolders = false },
+            onCreate = { creatingFolder = true },
+            onOpen = { path ->
+                vaultListState.search.value = ""
+                vaultListState.kind.value = null
+                vaultListState.mode.value = "all"
+                vaultListState.folderFilter.value = path
+                managingFolders = false
+            },
+        )
+    }
+    if (creatingFolder && snapshot.unlocked) {
+        FolderActionDialog(
+            create = true, folders = snapshot.folders, busy = snapshot.busy, error = snapshot.error,
+            onDismiss = { creatingFolder = false },
+        ) { name, parent ->
+            gate.requestUnlock("Desbloquea la bóveda para crear la carpeta") {
+                controller.createFolder(name, parent) { creatingFolder = false }
+            }
+        }
+    }
+    movingEntry?.takeIf { snapshot.unlocked }?.let { entry ->
+        FolderActionDialog(
+            create = false, folders = snapshot.folders, busy = snapshot.busy, error = snapshot.error,
+            onDismiss = { movingEntry = null },
+        ) { _, destination ->
+            gate.requestUnlock("Desbloquea la bóveda para mover el elemento") {
+                controller.moveEntry(entry, destination) { movingEntry = null }
+            }
+        }
+    }
+    historyEntry?.takeIf { snapshot.unlocked }?.let { entry ->
+        RevisionHistoryDialog(
+            entry = entry, history = history, opened = openedRevision, selected = selectedRevision,
+            busy = snapshot.busy, error = snapshot.error, notify = notify,
+            onDismiss = { historyEntry = null; openedRevision = null; history = null; selectedRevision = null },
+            onBack = { openedRevision = null; selectedRevision = null },
+            onOpen = { revision ->
+                controller.openRevision(entry, revision) { opened -> selectedRevision = revision; openedRevision = opened }
+            },
+            onRestore = { revision ->
+                gate.requestUnlock("Desbloquea la bóveda para restaurar la versión") {
+                    controller.restoreRevision(entry, revision) { historyEntry = null; openedRevision = null; history = null; selectedRevision = null }
+                }
+            },
+        )
+    }
+    conflictEntry?.takeIf { snapshot.unlocked }?.let { entry ->
+        ConflictReviewDialog(
+            review = conflictReview, busy = snapshot.busy, error = snapshot.error,
+            onDismiss = { conflictEntry = null; conflictReview = null },
+            onSave = { choices ->
+                gate.requestUnlock("Desbloquea la bóveda para guardar la combinación") {
+                    controller.resolveConflict(entry, choices) { conflictEntry = null; conflictReview = null }
+                }
+            },
         )
     }
     if ((importing || unlockDialog) && !snapshot.unlocked) {

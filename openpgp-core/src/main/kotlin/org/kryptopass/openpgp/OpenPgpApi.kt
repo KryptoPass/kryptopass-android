@@ -247,8 +247,15 @@ class OpenPgpEngine {
     ): ByteArray = encrypt(plaintext, listOf(OpenPgpRecipient(recipientCertificate, expectedFingerprint)))
 
     /** Encrypts for exactly [recipients], each checked against its expected fingerprint. */
-    fun encrypt(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray {
-        if (plaintext.size > MAX_PLAINTEXT_BYTES) {
+    fun encrypt(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray =
+        encryptBounded(plaintext, recipients, MAX_PLAINTEXT_BYTES, MAX_CIPHERTEXT_BYTES)
+
+    /** OpenPGP container for a vault backup; item-sized limits remain unchanged. */
+    fun encryptBackup(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray =
+        encryptBounded(plaintext, recipients, MAX_BACKUP_PLAINTEXT_BYTES, MAX_BACKUP_CIPHERTEXT_BYTES)
+
+    private fun encryptBounded(plaintext: ByteArray, recipients: List<OpenPgpRecipient>, maxPlaintext: Int, maxCiphertext: Int): ByteArray {
+        if (plaintext.size > maxPlaintext) {
             throw OpenPgpException(OpenPgpErrorCode.PLAINTEXT_TOO_LARGE)
         }
         if (recipients.isEmpty()) throw OpenPgpException(OpenPgpErrorCode.RECIPIENT_NOT_ENCRYPTION_CAPABLE)
@@ -267,7 +274,7 @@ class OpenPgpEngine {
         }
 
         val plaintextCopy = plaintext.copyOf()
-        val output = WipingBoundedBuffer(MAX_CIPHERTEXT_BYTES)
+        val output = WipingBoundedBuffer(maxCiphertext)
         var encryptionStream: OutputStream? = null
         return try {
             val encryptionOptions = EncryptionOptions.get(api)
@@ -309,12 +316,19 @@ class OpenPgpEngine {
      * Decrypt only encrypted messages for this unlocked key. PGPainless must drain and close the
      * stream successfully before the plaintext array is made visible to the caller.
      */
-    fun decrypt(ciphertext: ByteArray, key: UnlockedOpenPgpKey): ByteArray {
-        if (ciphertext.size > MAX_CIPHERTEXT_BYTES) {
+    fun decrypt(ciphertext: ByteArray, key: UnlockedOpenPgpKey): ByteArray =
+        decryptBounded(ciphertext, key, MAX_PLAINTEXT_BYTES, MAX_CIPHERTEXT_BYTES)
+
+    /** Opens a bounded backup only after the OpenPGP integrity check succeeds. */
+    fun decryptBackup(ciphertext: ByteArray, key: UnlockedOpenPgpKey): ByteArray =
+        decryptBounded(ciphertext, key, MAX_BACKUP_PLAINTEXT_BYTES, MAX_BACKUP_CIPHERTEXT_BYTES)
+
+    private fun decryptBounded(ciphertext: ByteArray, key: UnlockedOpenPgpKey, maxPlaintext: Int, maxCiphertext: Int): ByteArray {
+        if (ciphertext.size > maxCiphertext) {
             throw OpenPgpException(OpenPgpErrorCode.CIPHERTEXT_TOO_LARGE)
         }
         val ciphertextCopy = ciphertext.copyOf()
-        val output = WipingBoundedBuffer(MAX_PLAINTEXT_BYTES)
+        val output = WipingBoundedBuffer(maxPlaintext)
         val transferBuffer = ByteArray(COPY_BUFFER_BYTES)
         return try {
             key.withOpenKey { openKey, expectedFingerprint ->
@@ -663,6 +677,8 @@ class OpenPgpEngine {
     companion object {
         const val MAX_PLAINTEXT_BYTES: Int = 1024 * 1024
         const val MAX_CIPHERTEXT_BYTES: Int = 2 * 1024 * 1024
+        const val MAX_BACKUP_PLAINTEXT_BYTES: Int = 64 * 1024 * 1024
+        const val MAX_BACKUP_CIPHERTEXT_BYTES: Int = 128 * 1024 * 1024 + 256 * 1024
         const val MAX_KEY_BYTES: Int = 1024 * 1024
 
         private const val MAX_PASSPHRASE_CHARS = 4096

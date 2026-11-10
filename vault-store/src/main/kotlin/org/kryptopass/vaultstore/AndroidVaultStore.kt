@@ -26,6 +26,7 @@ import org.kryptopass.sync.StoreIndex
 import org.kryptopass.sync.StoreView
 import org.kryptopass.sync.SyncError
 import org.kryptopass.sync.SyncException
+import org.kryptopass.sync.SYNC_MAX_BLOB_BYTES
 import org.kryptopass.sync.UNSIGNED_BYTES
 import org.kryptopass.sync.Version
 import org.kryptopass.sync.VersionMeta
@@ -77,6 +78,16 @@ class AndroidVaultStore private constructor(
         StoreIndex(versions, deletions)
     }
 
+    /** Holds a consistent view of the store while an external snapshot is built. */
+    fun <T> withSnapshot(block: (VaultStore) -> T): T = read {
+        db.beginTransactionNonExclusive()
+        try {
+            block(this).also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     override fun objectCount(): Int = read { count() }
 
     override fun version(id: ByteString): Version? = read { loadVersion(id) }
@@ -84,6 +95,13 @@ class AndroidVaultStore private constructor(
     override fun deletion(record: ByteString): Deletion? = read { loadDeletion(record) }
 
     override fun blob(hash: ByteString): ByteString? = read { loadBlob(hash) }
+
+    /** Peer routing metadata is part of Desktop's full snapshot. */
+    fun allSharedRecords(): List<Pair<ByteString, ByteString>> = read {
+        val records = ArrayList<Pair<ByteString, ByteString>>()
+        rows("SELECT peer, record_id FROM peer_records") { records += blob(0) to blob(1) }
+        records
+    }
 
     override fun sharedRecords(peer: ByteString): Set<ByteString> = read {
         val records = HashSet<ByteString>()
@@ -123,6 +141,52 @@ class AndroidVaultStore private constructor(
         purge(deletion.recordId)
         insertDeletion(deletion)
         collectGarbage()
+    }
+
+    /** Populates a new isolated recovery store in one transaction; never applies to a live vault. */
+    fun importRecovered(
+        versions: List<Version>, deletions: List<Deletion>, blobs: Map<ByteString, ByteString>,
+        shared: List<Pair<ByteString, ByteString>>, ensureActive: () -> Unit = {},
+    ) = write {
+        ensureActive()
+        if (count() != 0) throw SyncException(SyncError.INVALID_STORE)
+        val byId = versions.associateBy { it.versionId }
+        if (byId.size != versions.size || deletions.map { it.recordId }.toSet().size != deletions.size) throw SyncException(SyncError.INVALID_STORE)
+        val deleted = deletions.map { it.recordId }.toSet()
+        if (versions.any { it.recordId in deleted }) throw SyncException(SyncError.INVALID_STORE)
+        for (version in versions) {
+            ensureActive()
+            for (parentId in version.parents) {
+                val parent = byId[parentId] ?: throw SyncException(SyncError.INVALID_STORE)
+                if (parent.recordId != version.recordId || parent.recordKind != version.recordKind || parent.clock >= version.clock) throw SyncException(SyncError.INVALID_STORE)
+            }
+            for (hash in version.blobs()) if (blobs[hash] == null) throw SyncException(SyncError.INVALID_STORE)
+        }
+        blobs.forEach { (hash, bytes) ->
+            ensureActive()
+            if (bytes.size == 0 || bytes.size > SYNC_MAX_BLOB_BYTES || blobHash(bytes) != hash) throw SyncException(SyncError.INVALID_STORE)
+            insertBlob(hash, bytes)
+        }
+        val children = HashMap<ByteString, MutableList<ByteString>>()
+        val remaining = versions.associate { it.versionId to it.parents.size }.toMutableMap()
+        for (version in versions) for (parent in version.parents) children.getOrPut(parent) { ArrayList() }.add(version.versionId)
+        val ready = ArrayDeque<ByteString>()
+        remaining.filterValues { it == 0 }.keys.forEach(ready::addLast)
+        var inserted = 0
+        while (ready.isNotEmpty()) {
+            ensureActive()
+            val id = ready.removeFirst()
+            insertVersion(byId.getValue(id))
+            inserted++
+            for (child in children[id].orEmpty()) {
+                val next = remaining.getValue(child) - 1
+                remaining[child] = next
+                if (next == 0) ready.addLast(child)
+            }
+        }
+        if (inserted != versions.size) throw SyncException(SyncError.INVALID_STORE)
+        deletions.forEach(::insertDeletion)
+        shared.forEach { (peer, record) -> markSharedRow(peer, record) }
     }
 
     override fun close() = synchronized(monitor) {
@@ -345,16 +409,87 @@ class AndroidVaultStore private constructor(
 
     companion object {
         /** Opens the vault, creating its private file if it is new. Refuses any other file. */
-        fun open(context: Context): AndroidVaultStore {
+        fun open(context: Context): AndroidVaultStore = openDirectory(context, STORE_DIRECTORY_NAME, mustExist = false)
+
+        /** Creates an isolated store, invisible in the picker until it is published. */
+        fun createRecovered(context: Context): Pair<String, AndroidVaultStore> {
+            val id = java.util.UUID.randomUUID().toString()
+            val name = recoveryDirectoryName(id)
+            val directory = File(canonicalNoBackupFilesDirectory(context), name)
+            if (!directory.mkdir()) throw SyncException(SyncError.STORAGE)
+            Os.chmod(directory.path, PRIVATE_DIR_MODE)
+            return try { id to openDirectory(context, name, mustExist = false) }
+            catch (failure: Exception) { directory.delete(); throw failure }
+        }
+
+        fun openRecovered(context: Context, id: String): AndroidVaultStore {
+            val directory = File(canonicalNoBackupFilesDirectory(context), recoveryDirectoryName(id))
+            if (!validRecoveryMarker(directory)) throw SyncException(SyncError.INVALID_STORE)
+            return openDirectory(context, directory.name, mustExist = true)
+        }
+
+        fun publishRecovered(context: Context, id: String) {
+            val directory = File(canonicalNoBackupFilesDirectory(context), recoveryDirectoryName(id))
+            ensurePrivateDirectory(directory)
+            val marker = File(directory, "ready")
+            val descriptor = Os.open(marker.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW, PRIVATE_FILE_MODE)
+            try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
+            val parent = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+            try { Os.fsync(parent) } finally { Os.close(parent) }
+        }
+
+        /** Removes only an incomplete directory created by this importer. */
+        fun discardUnpublished(context: Context, id: String) {
+            val directory = File(canonicalNoBackupFilesDirectory(context), recoveryDirectoryName(id))
+            if (!directory.exists() || validRecoveryMarker(directory)) return
+            ensurePrivateDirectory(directory)
+            val allowed = setOf(DATABASE_NAME, DATABASE_NAME + "-journal", DATABASE_NAME + "-wal", DATABASE_NAME + "-shm")
+            val files = directory.listFiles() ?: return
+            if (files.any { it.name !in allowed }) return
+            for (file in files) {
+                val stat = Os.lstat(file.path)
+                if (stat.st_mode and OsConstants.S_IFMT != OsConstants.S_IFREG || stat.st_uid != android.os.Process.myUid()) return
+                if (!file.delete()) return
+            }
+            directory.delete()
+        }
+
+        private fun validRecoveryMarker(directory: File): Boolean = try {
+            val stat = Os.lstat(File(directory, "ready").path)
+            stat.st_mode and OsConstants.S_IFMT == OsConstants.S_IFREG && stat.st_uid == android.os.Process.myUid() && stat.st_size == 0L && stat.st_mode and GROUP_OR_OTHER_PERMISSIONS == 0
+        } catch (_: ErrnoException) { false }
+
+        fun recovered(context: Context): List<Pair<String, Long>> {
+            requireBackgroundThread()
+            val root = canonicalNoBackupFilesDirectory(context)
+            return root.listFiles().orEmpty().mapNotNull { directory ->
+                val id = directory.name.removePrefix(RECOVERY_PREFIX)
+                if (!directory.name.startsWith(RECOVERY_PREFIX) || !isRecoveryId(id)) return@mapNotNull null
+                try {
+                    ensurePrivateDirectory(directory)
+                    val marker = File(directory, "ready")
+                    if (!validRecoveryMarker(directory)) null else id to marker.lastModified()
+                } catch (_: Exception) { null }
+            }.sortedByDescending { it.second }
+        }
+
+        private fun isRecoveryId(id: String): Boolean = try { java.util.UUID.fromString(id).toString() == id } catch (_: IllegalArgumentException) { false }
+        private fun recoveryDirectoryName(id: String): String {
+            if (!isRecoveryId(id)) throw SyncException(SyncError.INVALID_STORE)
+            return RECOVERY_PREFIX + id
+        }
+
+        private fun openDirectory(context: Context, name: String, mustExist: Boolean): AndroidVaultStore {
             requireBackgroundThread()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw SyncException(SyncError.STORAGE)
-            val directory = File(canonicalNoBackupFilesDirectory(context), STORE_DIRECTORY_NAME)
+            val directory = File(canonicalNoBackupFilesDirectory(context), name)
             val file = File(directory, DATABASE_NAME)
             return guardedStorage {
                 if (!directory.exists()) {
-                    if (!directory.mkdir()) throw SyncException(SyncError.STORAGE)
+                    if (mustExist || !directory.mkdir()) throw SyncException(SyncError.STORAGE)
                     Os.chmod(directory.path, PRIVATE_DIR_MODE)
                 }
+                if (mustExist && !file.exists()) throw SyncException(SyncError.INVALID_STORE)
                 ensurePrivateDirectory(directory)
                 val isNew = !file.exists()
                 if (isNew) {
@@ -398,6 +533,7 @@ class AndroidVaultStore private constructor(
             database.execSQL("VACUUM")
         }
 
+        private const val RECOVERY_PREFIX = "kryptopass-vault-recovered-"
         private const val STORE_DIRECTORY_NAME = "kryptopass-vault-v2"
         private const val DATABASE_NAME = "vault.db"
         private const val DATABASE_APPLICATION_ID = 0x4b50_5332
