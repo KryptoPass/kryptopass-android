@@ -100,59 +100,8 @@ import org.kryptopass.protocol.v1.SyntheticKeyOffer
 import org.kryptopass.sync.SyncSession
 import org.kryptopass.sync.SyncSessionFailure
 
-enum class PairingUiStatus {
-    NO_PROFILE,
-    PROFILE_READY,
-    PROFILE_ERROR,
-    TRUST_ERROR,
-    LOADING_PROFILE,
-    MAINTENANCE,
-    CONNECTING,
-    HANDSHAKE,
-    VERIFYING_IDENTITY,
-    AWAITING_SAS,
-    CONFIRMING,
-    SAVING_TRUST,
-    TRUSTED,
-    RECONNECTED,
-    REJECTED,
-    EXPIRED,
-    CANCELLED,
-    TIMED_OUT,
-    INVALID_CODE,
-    WRONG_DEVICE,
-    NEEDS_PAIRING,
-    FAILED,
-    CONNECTION_ERROR,
-    TURN_UNAVAILABLE,
-    CLOSING,
-    CLOSED,
-}
-
 /** Local TURN configuration failure, without exposing broker responses or credentials. */
 private class TurnUnavailableException : Exception()
-
-/** Close reason carried by the authenticated active-session message. */
-enum class SessionCloseReason(val wireValue: Int) {
-    USER_REQUESTED(1),
-    APP_CLOSING(2),
-    SUPERSEDED(3),
-    TRUST_REVOKED(4),
-    PROTOCOL_ERROR(5),
-}
-
-/** Explicit handle for the sustained session retained after pairing succeeds. */
-class SessionHandle internal constructor(
-    val deviceId: DeviceId,
-    val generation: Long,
-    private val isActiveProvider: () -> Boolean,
-    private val disconnectRequest: (SessionCloseReason) -> Unit,
-) {
-    val isActive: Boolean
-        get() = isActiveProvider()
-
-    fun disconnect(reason: SessionCloseReason = SessionCloseReason.USER_REQUESTED) = disconnectRequest(reason)
-}
 
 /** Owns pairing, connections and hosting for this device. */
 class PairingController(
@@ -4563,104 +4512,6 @@ class PairingController(
 
     }
 
-    private data class Termination(
-        val status: DeviceConnectionStatus,
-        val reason: DeviceDisconnectReason,
-        val closeReason: SessionCloseReason? = null,
-        val recoveryTrigger: DeviceDisconnectReason? = null,
-    )
-
-    private data class RecoveryEndpoint(
-        val host: String,
-        val port: Int,
-        val durableMode: Boolean = false,
-        val relayOrigin: String? = null,
-        val roomHex: String? = null,
-    ) {
-        val isInternetMode: Boolean
-            get() = relayOrigin != null || roomHex != null
-    }
-
-    private data class RecoveryResult(
-        val session: EstablishedSession? = null,
-        val termination: Termination? = null,
-    )
-
-    private sealed class ReconnectAttemptResult {
-        data class Success(val session: EstablishedSession, val endpoint: RecoveryEndpoint) : ReconnectAttemptResult()
-        data class Stop(val termination: Termination) : ReconnectAttemptResult()
-        object Retry : ReconnectAttemptResult()
-    }
-
-    private enum class DurableWaitResult {
-        READY,
-        CANCELLED,
-        TRUST_REVOKED,
-        WINDOW_EXPIRED,
-    }
-
-    private class ControlRateLimiter(private val maximum: Int = MAX_CONTROL_MESSAGES_PER_SECOND) {
-        private var windowStart = System.nanoTime()
-        private var count = 0
-
-        fun allow(now: Long): Boolean {
-            if (now - windowStart >= CONTROL_RATE_WINDOW_NANOS) {
-                windowStart = now
-                count = 0
-            }
-            count++
-            return count <= maximum
-        }
-    }
-
-    private class DeviceObserverSlot(private val observer: (DeviceSnapshot?) -> Unit) {
-        private var disposed = false
-        private var deliveredReadySnapshot = false
-        private var lastRevision = -1L
-        private var deliveredLoadingSnapshot = false
-
-        @Synchronized
-        fun deliver(value: DeviceSnapshot?) {
-            if (disposed) return
-            if (value == null) {
-                if (deliveredReadySnapshot || deliveredLoadingSnapshot) return
-                deliveredLoadingSnapshot = true
-                invoke(value)
-                return
-            }
-            if (value.revision <= lastRevision) return
-            deliveredReadySnapshot = true
-            lastRevision = value.revision
-            invoke(value)
-        }
-
-        /**
-         * A replaced directory restarts its revisions; forget the old ones so the screen
-         * shows the new directory, or its absence, without having to resubscribe.
-         */
-        @Synchronized
-        fun restart() {
-            lastRevision = -1L
-            deliveredReadySnapshot = false
-            deliveredLoadingSnapshot = false
-        }
-
-        @Synchronized
-        fun dispose(): Boolean {
-            if (disposed) return false
-            disposed = true
-            return true
-        }
-
-        private fun invoke(value: DeviceSnapshot?) {
-            try {
-                observer(value)
-            } catch (_: Exception) {
-                // One future UI observer cannot interrupt directory delivery.
-            }
-        }
-    }
-
     private fun parseProfileId(value: String): ProfileId = when (val result = ProfileId.parse(value)) {
         is SecurityResult.Success -> result.value
         is SecurityResult.Failure -> error("Invalid internal debug profile id")
@@ -4669,18 +4520,6 @@ class PairingController(
     private fun requireDebugBuild() {
         check(android.os.Build.VERSION.SDK_INT >= 28) { "Pairing requires Android API 28+" }
     }
-
-    private data class Operation(
-        val profileLoad: Boolean = false,
-        @Volatile var maintenance: Boolean = false,
-        val startedNanos: Long = System.nanoTime(),
-        val finished: AtomicBoolean = AtomicBoolean(false),
-        val cancellation: PairingCancellation = PairingCancellation(),
-        var terminalStatus: PairingUiStatus? = null,
-        @Volatile var transport: ConnectableTransport? = null,
-        @Volatile var pendingApproval: CompletableFuture<LocalDecision>? = null,
-        @Volatile var uiApproval: CompletableFuture<LocalDecision>? = null,
-    )
 
     private inner class DurableRecoveryAttempt(
         val deviceId: DeviceId,
@@ -4811,8 +4650,6 @@ class PairingController(
         private const val PING_INTERVAL_NANOS = 3_000_000_000L
         private const val PONG_TIMEOUT_NANOS = 6_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
-        private const val CONTROL_RATE_WINDOW_NANOS = 1_000_000_000L
-        private const val MAX_CONTROL_MESSAGES_PER_SECOND = 32
         private const val MAX_PENDING_PONGS = 32
         private const val MAX_RECOVERY_ATTEMPTS = 5
         private const val MAX_DURABLE_DRAIN_SECONDS = 8L
@@ -4829,25 +4666,5 @@ class PairingController(
         private const val RECOVERY_WINDOW_NANOS = 300_000_000_000L
         private const val STABLE_CONNECTION_RESET_NANOS = 30_000_000_000L
         private val RECOVERY_BACKOFF_MILLIS = longArrayOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
-    }
-}
-
-/** Strictly scoped destructive reset for instrumented tests only; never called from Activity. */
-object PairingTestReset {
-    fun reset(context: Context, suffix: String = "default"): Boolean {
-        if (!org.kryptopass.android.BuildConfig.DEBUG ||
-            suffix.isEmpty() || suffix.length > 48 || suffix.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' }
-        ) {
-            return false
-        }
-        val profile = when (val parsed = ProfileId.parse(PairingIdentityStore.TEST_PROFILE_PREFIX + suffix)) {
-            is SecurityResult.Success -> parsed.value
-            is SecurityResult.Failure -> return false
-        }
-        if (!RecoveryMetadataStore(context, profile.value).clear()) return false
-        val store = PairingIdentityStore(context)
-        val identityResult = store.resetInstrumentedTestProfile(profile)
-        val trustReset = TrustRepository.resetInstrumentedTest(context, profile)
-        return identityResult is SecurityResult.Success && trustReset
     }
 }
