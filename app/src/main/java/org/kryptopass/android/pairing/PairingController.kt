@@ -90,7 +90,6 @@ import org.kryptopass.protocol.v1.ApprovalRequest
 import org.kryptopass.protocol.v1.ApprovalResponse
 import org.kryptopass.android.approval.ApprovalCenter
 import org.kryptopass.android.approval.ApprovalLink
-import org.kryptopass.android.approval.ApprovalPassphraseStore
 import org.kryptopass.android.approval.ApprovalWire
 import org.kryptopass.protocol.v1.SyntheticKeyReceipt
 import org.kryptopass.protocol.v1.SyntheticKeyDecision
@@ -2485,12 +2484,12 @@ class PairingController(
         runtime?.markHumanStopPending()
         val attemptToCancel: DurableRecoveryAttempt?
         val forgetHex = forget?.let(::deviceIdHex)
-        // Stored approval passphrases go first: forgetting a computer must not leave them behind.
+        // Its permission to ask for remembered passphrases goes first. The passphrases themselves
+        // belong to the keys and stay for the vault and the other computers.
         try {
-            val passphrases = ApprovalPassphraseStore(appContext)
-            if (forgetHex == null) passphrases.forgetAll() else passphrases.forgetDevice(forgetHex)
+            org.kryptopass.android.vault.KeyPassphrases(appContext).revokeComputer(forgetHex)
         } catch (error: Exception) {
-            android.util.Log.w("KryptoPassApproval", "Approval: stored passphrases not removed reason=${error.javaClass.simpleName}")
+            android.util.Log.w("KryptoPassApproval", "Approval: passphrase permission not revoked reason=${error.javaClass.simpleName}")
         }
         synchronized(operationLock) {
             if (forget == null) {

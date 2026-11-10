@@ -195,3 +195,10 @@ envía la guardada tras biometría (guardarla es opcional, cifrada con una clave
 del Keystore que exige biometría, por equipo y `key_info`). Sin respuesta no se
 envía nada; al caducar o cerrarse la sesión se retira la notificación. Las
 contraseñas guardadas se olvidan desde el detalle del equipo y al desvincularlo.
+
+Petición del usuario (2026-11-10): una sola contraseña recordada por clave,
+configurable, para abrir la bóveda con huella y para responder a cada PC
+permitido (`docs/shared-key-passphrase.md`). Sustituye al almacén por equipo y
+`key_info`, que se elimina. «Claves → Contraseña y huella» activa el uso local,
+quita equipos, reemplaza u olvida la contraseña. Olvidar un PC o borrar todas
+las vinculaciones revoca permisos sin borrar la contraseña.

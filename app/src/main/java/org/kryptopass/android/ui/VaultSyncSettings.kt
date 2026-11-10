@@ -194,14 +194,8 @@ internal fun VaultSyncSettings(
         }
     }
     unlockingKey?.let { fingerprint ->
-        UnlockPassphraseDialog(
-            importing = false,
-            busy = vault.busy,
-            error = vault.error,
-            title = "Desbloquear esta clave",
-            confirmLabel = "Desbloquear",
-            onDismiss = { unlockingKey = null },
-        ) { passphrase -> vaultController.unlockKey(fingerprint, passphrase, authenticate) }
+        VaultUnlockDialog(vaultController, authenticate, fingerprint, onDismiss = { unlockingKey = null },
+            title = "Desbloquear esta clave", confirmLabel = "Desbloquear")
     }
     LaunchedEffect(vault.error, vault.busy) {
         if (working && !vault.busy && vault.error != null) {

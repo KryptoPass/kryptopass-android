@@ -394,16 +394,15 @@ fun LocalVaultScreen(
             },
         )
     }
-    if ((importing || unlockDialog) && !snapshot.unlocked) {
+    if (importing && !snapshot.unlocked) {
         UnlockPassphraseDialog(
-            importing = importing,
+            importing = true,
             busy = snapshot.busy,
             error = snapshot.error,
-            onDismiss = { unlockDialog = false; if (importing) controller.cancelImport() },
-        ) { passphrase ->
-            if (importing) controller.importKey(passphrase, authenticate)
-            else controller.unlock(passphrase, authenticate)
-        }
+            onDismiss = { unlockDialog = false; controller.cancelImport() },
+        ) { passphrase -> controller.importKey(passphrase, authenticate) }
+    } else if (unlockDialog && !snapshot.unlocked) {
+        VaultUnlockDialog(controller, authenticate, fingerprint = null, onDismiss = { unlockDialog = false })
     }
     editor?.takeIf { snapshot.unlocked }?.let { entry ->
         RealEntryEditor(
@@ -457,34 +456,5 @@ internal tailrec fun Context.fragmentActivity(): FragmentActivity? = when (this)
     else -> null
 }
 
-internal suspend fun authenticateVault(activity: FragmentActivity?, crypto: BiometricPrompt.CryptoObject): javax.crypto.Cipher? {
-    if (activity == null) return null
-    return suspendCancellableCoroutine { continuation ->
-        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                android.util.Log.i("KryptoPassVault", "Biometric succeeded cipher=${result.cryptoObject?.cipher != null}")
-                if (continuation.isActive) continuation.resume(result.cryptoObject?.cipher)
-            }
-            override fun onAuthenticationFailed() {
-                android.util.Log.i("KryptoPassVault", "Biometric not recognized, prompt stays open")
-            }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                android.util.Log.w("KryptoPassVault", "Biometric error code=$errorCode")
-                if (continuation.isActive) continuation.resume(null)
-            }
-        })
-        continuation.invokeOnCancellation { prompt.cancelAuthentication() }
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Acceder a tu clave OpenPGP")
-            .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancelar")
-            .build()
-        try {
-            android.util.Log.i("KryptoPassVault", "Biometric prompt shown")
-            prompt.authenticate(info, crypto)
-        } catch (error: Exception) {
-            android.util.Log.w("KryptoPassVault", "Biometric prompt could not start", error)
-            if (continuation.isActive) continuation.resume(null)
-        }
-    }
-}
+internal suspend fun authenticateVault(activity: FragmentActivity?, crypto: BiometricPrompt.CryptoObject): javax.crypto.Cipher? =
+    org.kryptopass.android.security.authenticateKey(activity, crypto, "Acceder a tu clave")

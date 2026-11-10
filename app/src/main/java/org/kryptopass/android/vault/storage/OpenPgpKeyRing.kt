@@ -23,7 +23,9 @@ interface PendingKeyRingWrite : AutoCloseable {
 
 /** One passphrase-protected secret-key block read from storage. The caller must [wipe] it. */
 class ProtectedKeyBlock(val fingerprint: String, val bytes: ByteArray) {
-    fun wipe() = bytes.fill(0)
+    var remembered: RememberedPassphrase? = null
+    internal var revision: ByteArray? = null
+    fun wipe() { bytes.fill(0); remembered?.wipe(); revision?.fill(0) }
 
     override fun toString(): String = "ProtectedKeyBlock(<redacted>)"
 }
@@ -54,6 +56,8 @@ class PendingOpenPgpKeysRead internal constructor(
     private val prepared: PreparedAead,
     private val ciphertext: ByteArray,
     private val fingerprints: List<String>,
+    private val revision: ByteArray? = null,
+    private val credentialsRequired: Boolean = false,
 ) : AutoCloseable {
     val cryptoObject: BiometricPrompt.CryptoObject
         get() = prepared.cryptoObject
@@ -77,7 +81,10 @@ class PendingOpenPgpKeysRead internal constructor(
             cleanupRing { prepared.close() }
         }
         return try {
-            OpenPgpKeyRing.splitPayload(plaintext, fingerprints)?.let { SecurityResult.Success(it) }
+            OpenPgpKeyRing.splitPayload(plaintext, fingerprints, credentialsRequired)?.let { blocks ->
+                blocks.forEach { it.revision = revision?.copyOf() }
+                SecurityResult.Success(blocks)
+            }
                 ?: failure(SecurityError.CORRUPT_RECORD)
         } finally {
             plaintext.fill(0)
@@ -96,8 +103,8 @@ class PendingOpenPgpKeysRead internal constructor(
 
     internal companion object {
         /** Adapts the original single-identity read, whose result is one block. */
-        fun legacy(pending: PendingOpenPgpKeyRead, fingerprint: String): PendingOpenPgpKeysRead =
-            PendingOpenPgpKeysRead(LegacyReadAdapter(pending, fingerprint), ByteArray(0), listOf(fingerprint))
+        fun legacy(pending: PendingOpenPgpKeyRead, fingerprint: String, revision: ByteArray? = null): PendingOpenPgpKeysRead =
+            PendingOpenPgpKeysRead(LegacyReadAdapter(pending, fingerprint), ByteArray(0), listOf(fingerprint), revision)
     }
 }
 
@@ -193,6 +200,10 @@ class OpenPgpKeyRing(
 
     /** Prepares one biometric operation that opens every held identity's protected block. */
     fun prepareUnlockAll(): SecurityResult<PendingOpenPgpKeysRead> {
+        val revision = when (val read = storageRevision()) {
+            is SecurityResult.Failure -> return read
+            is SecurityResult.Success -> read.value
+        }
         val ring = when (val read = readRing()) {
             is SecurityResult.Failure -> return read
             is SecurityResult.Success -> read.value
@@ -205,7 +216,7 @@ class OpenPgpKeyRing(
             return when (val pending = legacy.prepareUnlock(primary.fingerprint)) {
                 is SecurityResult.Failure -> pending
                 is SecurityResult.Success ->
-                    SecurityResult.Success(PendingOpenPgpKeysRead.legacy(pending.value, primary.fingerprint))
+                    SecurityResult.Success(PendingOpenPgpKeysRead.legacy(pending.value, primary.fingerprint, revision))
             }
         }
         try {
@@ -213,7 +224,7 @@ class OpenPgpKeyRing(
                 is SecurityResult.Failure -> return alias
                 is SecurityResult.Success -> if (!alias.value) return failure(SecurityError.PROFILE_MISMATCH)
             }
-            val aad = ringAad(ring.header)
+            val aad = ringAad(ring.header, ring.version)
             val iv = ring.iv.copyOf()
             val initialized = try {
                 keyProvider.prepareDecrypt(ringProfileId, iv, aad)
@@ -233,7 +244,7 @@ class OpenPgpKeyRing(
                 return failure(SecurityError.CRYPTO_FAILURE)
             }
             return SecurityResult.Success(
-                PendingOpenPgpKeysRead(operation, ring.ciphertext.copyOf(), ring.entries.map { it.fingerprint }),
+                PendingOpenPgpKeysRead(operation, ring.ciphertext.copyOf(), ring.entries.map { it.fingerprint }, revision, ring.version >= 2),
             )
         } catch (_: Exception) {
             return failure(SecurityError.CRYPTO_FAILURE)
@@ -289,9 +300,9 @@ class OpenPgpKeyRing(
                 val entries = held.map { identity ->
                     val block = existing.firstOrNull { it.fingerprint == identity.fingerprint }
                         ?: return AddIdentityOutcome.Failed(SecurityError.PROFILE_MISMATCH)
-                    RingInput(identity.fingerprint, identity.publicCertificate, block.bytes)
+                    RingInput(identity.fingerprint, identity.publicCertificate, block.bytes.copyOf(), block.remembered?.copyOwned())
                 } + RingInput(canonical, publicCertificate.copyOf(), protectedKey.copyOf())
-                pending = when (val prepared = withContext(Dispatchers.IO) { prepareRingWrite(entries) }) {
+                pending = when (val prepared = withContext(Dispatchers.IO) { prepareRingWrite(entries, existing.firstOrNull()?.revision) }) {
                     is SecurityResult.Failure -> return AddIdentityOutcome.Failed(prepared.code)
                     is SecurityResult.Success -> prepared.value
                 }
@@ -330,7 +341,10 @@ class OpenPgpKeyRing(
             is SecurityResult.Failure -> return read
             is SecurityResult.Success -> read.value
         }
-        if (ring == null) return legacy.prepareReplace(protectedKey, publicCertificate, canonical)
+        if (ring == null) return when (val pending = legacy.prepareReplace(protectedKey, publicCertificate, canonical)) {
+            is SecurityResult.Failure -> pending
+            is SecurityResult.Success -> SecurityResult.Success(GuardedWrite(blocks.firstOrNull()?.revision, pending.value))
+        }
         try {
             if (ring.entries.none { it.fingerprint == canonical }) return failure(SecurityError.PROFILE_MISMATCH)
             val entries = ring.entries.map { meta ->
@@ -339,13 +353,69 @@ class OpenPgpKeyRing(
                 } else {
                     val block = blocks.firstOrNull { it.fingerprint == meta.fingerprint }
                         ?: return failure(SecurityError.PROFILE_MISMATCH)
-                    RingInput(meta.fingerprint, meta.certificate.copyOf(), block.bytes.copyOf())
+                    RingInput(meta.fingerprint, meta.certificate.copyOf(), block.bytes.copyOf(), block.remembered?.copyOwned())
                 }
             }
-            return prepareRingWrite(entries)
+            return prepareRingWrite(entries, blocks.firstOrNull()?.revision)
         } finally {
             ring.clear()
         }
+    }
+
+    /**
+     * Replaces only the remembered credentials named in [credentials] (null forgets one); all
+     * private blocks and the other credentials stay intact.
+     */
+    fun prepareRemembered(
+        blocks: List<ProtectedKeyBlock>,
+        credentials: Map<String, RememberedPassphrase?>,
+    ): SecurityResult<PendingKeyRingWrite> {
+        val identities = when (val read = readIdentities()) {
+            is SecurityResult.Failure -> return read
+            is SecurityResult.Success -> read.value
+        }
+        if (credentials.isEmpty() || credentials.keys.any { wanted -> identities.none { it.fingerprint == wanted } } ||
+            blocks.size != identities.size ||
+            identities.any { identity -> blocks.none { it.fingerprint == identity.fingerprint } }
+        ) return failure(SecurityError.PROFILE_MISMATCH)
+        val expected = blocks.firstOrNull()?.revision ?: return failure(SecurityError.INVALID_OPERATION)
+        val entries = identities.map { identity ->
+            val block = blocks.first { it.fingerprint == identity.fingerprint }
+            RingInput(identity.fingerprint, identity.publicCertificate, block.bytes.copyOf(),
+                (if (identity.fingerprint in credentials) credentials[identity.fingerprint] else block.remembered)?.copyOwned())
+        }
+        return prepareRingWrite(entries, expected)
+    }
+
+    private fun storageRevision(): SecurityResult<ByteArray> {
+        val ring = when (val read = ringFile.read()) {
+            is SecurityResult.Failure -> return read
+            is SecurityResult.Success -> read.value
+        }
+        val bytes = ring ?: when (val read = AndroidAtomicOpenPgpIdentityFile(appContext, profile.directoryName).read()) {
+            is SecurityResult.Failure -> return read
+            is SecurityResult.Success -> read.value ?: ByteArray(0)
+        }
+        return try { SecurityResult.Success(MessageDigest.getInstance("SHA-256").digest(bytes)) }
+        finally { bytes.fill(0) }
+    }
+
+    /** Rejects stale writes after another approval, key edit or removal during a biometric prompt. */
+    private inner class GuardedWrite(private val expected: ByteArray?, private val inner: PendingKeyRingWrite) : PendingKeyRingWrite {
+        override val cryptoObject get() = inner.cryptoObject
+        override fun finish(authenticatedCipher: Cipher): SecurityResult<Unit> = synchronized(WRITE_LOCK) {
+            if (expected != null) {
+                val actual = when (val revision = storageRevision()) {
+                    is SecurityResult.Failure -> { inner.close(); return@synchronized revision }
+                    is SecurityResult.Success -> revision.value
+                }
+                val matches = actual.contentEquals(expected)
+                actual.fill(0)
+                if (!matches) { inner.close(); return@synchronized failure(SecurityError.INVALID_OPERATION) }
+            }
+            inner.finish(authenticatedCipher)
+        }
+        override fun close() = inner.close()
     }
 
     /**
@@ -367,10 +437,10 @@ class OpenPgpKeyRing(
             val entries = ring.entries.filter { it.fingerprint != fingerprint }.map { meta ->
                 val block = blocks.firstOrNull { it.fingerprint == meta.fingerprint }
                     ?: return failure(SecurityError.PROFILE_MISMATCH)
-                RingInput(meta.fingerprint, meta.certificate.copyOf(), block.bytes.copyOf())
+                RingInput(meta.fingerprint, meta.certificate.copyOf(), block.bytes.copyOf(), block.remembered?.copyOwned())
             }
             val legacyFingerprint = (legacy.readIdentity() as? SecurityResult.Success)?.value?.fingerprint
-            return when (val pending = prepareRingWrite(entries)) {
+            return when (val pending = prepareRingWrite(entries, blocks.firstOrNull()?.revision)) {
                 is SecurityResult.Failure -> pending
                 is SecurityResult.Success -> SecurityResult.Success(
                     if (legacyFingerprint == fingerprint) {
@@ -410,7 +480,7 @@ class OpenPgpKeyRing(
      * Seals [entries] as the whole ring. Creates the ring (and its alias when missing) the first
      * time and replaces it afterwards; takes ownership of the byte arrays in [entries].
      */
-    private fun prepareRingWrite(entries: List<RingInput>): SecurityResult<PendingKeyRingWrite> {
+    private fun prepareRingWrite(entries: List<RingInput>, expectedRevision: ByteArray? = null): SecurityResult<PendingKeyRingWrite> {
         fun wipe() = entries.forEach { it.wipe() }
         if (entries.isEmpty() || entries.size > MAX_IDENTITIES ||
             entries.map { it.fingerprint }.toSet().size != entries.size
@@ -419,7 +489,9 @@ class OpenPgpKeyRing(
             return failure(SecurityError.INVALID_OPERATION)
         }
         val header = buildHeader(entries.map { RingMeta(it.fingerprint, it.certificate) })
-        val payload = joinPayload(entries.map { it.key })
+        val keyPayload = joinPayload(entries.map { it.key })
+        val credentials = RememberedPassphraseCodec.encode(entries.map { it.remembered })
+        val payload = try { keyPayload + credentials } finally { keyPayload.fill(0); credentials.fill(0) }
         val total = HEADER_FIXED_BYTES.toLong() + header.size + payload.size + GCM_TAG_BYTES
         if (entries.any { it.key.isEmpty() || it.key.size > MAX_KEY_BYTES || it.certificate.isEmpty() ||
                 it.certificate.size > MAX_CERTIFICATE_BYTES } || total > MAX_RING_BYTES
@@ -475,7 +547,7 @@ class OpenPgpKeyRing(
             if (!validIv) return failure(SecurityError.CRYPTO_FAILURE)
             transferred = true
             return SecurityResult.Success(
-                PendingRingWrite(
+                GuardedWrite(expectedRevision, PendingRingWrite(
                     file = ringFile,
                     keyProvider = keyProvider,
                     keyProfileId = ringProfileId,
@@ -486,7 +558,7 @@ class OpenPgpKeyRing(
                     reservation = reservation,
                     createdAlias = createdAlias,
                     replacing = replacing,
-                ),
+                )),
             )
         } catch (_: Exception) {
             return failure(SecurityError.CRYPTO_FAILURE)
@@ -517,13 +589,13 @@ class OpenPgpKeyRing(
         }
     }
 
-    private fun ringAad(header: ByteArray): ByteArray {
+    private fun ringAad(header: ByteArray, version: Int = RING_VERSION): ByteArray {
         val domain = profile.ringAadDomain.toByteArray(Charsets.US_ASCII)
         val hash = MessageDigest.getInstance("SHA-256").digest(header)
         try {
             return ByteArray(domain.size + 1 + hash.size).also { aad ->
                 domain.copyInto(aad, 0)
-                aad[domain.size] = RING_VERSION.toByte()
+                aad[domain.size] = version.toByte()
                 hash.copyInto(aad, domain.size + 1)
             }
         } finally {
@@ -539,7 +611,8 @@ class OpenPgpKeyRing(
         private const val MAX_RING_BYTES = 2L * 1024 * 1024
         private const val IV_BYTES = 12
         private const val GCM_TAG_BYTES = 16
-        private const val RING_VERSION = 1
+        private const val RING_VERSION = 2
+        private val WRITE_LOCK = Any()
         private const val HEADER_FIXED_BYTES = 4 + 1 + 1 + IV_BYTES + 4
         private val RING_MAGIC = byteArrayOf(0x4b, 0x50, 0x52, 0x47) // "KPRG"
 
@@ -563,7 +636,7 @@ class OpenPgpKeyRing(
         }
 
         /** Inverse of [joinPayload]; null unless it yields exactly one block per fingerprint. */
-        internal fun splitPayload(payload: ByteArray, fingerprints: List<String>): List<ProtectedKeyBlock>? {
+        internal fun splitPayload(payload: ByteArray, fingerprints: List<String>, credentialsRequired: Boolean = false): List<ProtectedKeyBlock>? {
             val blocks = ArrayList<ProtectedKeyBlock>(fingerprints.size)
             var offset = 0
             for (fingerprint in fingerprints) {
@@ -580,7 +653,9 @@ class OpenPgpKeyRing(
                 blocks += ProtectedKeyBlock(fingerprint, payload.copyOfRange(offset, offset + length.toInt()))
                 offset += length.toInt()
             }
-            if (offset != payload.size) {
+            if ((offset == payload.size && credentialsRequired) ||
+                (offset != payload.size && !RememberedPassphraseCodec.decode(payload, offset, blocks))
+            ) {
                 blocks.wipeAll()
                 return null
             }
@@ -631,7 +706,7 @@ class OpenPgpKeyRing(
             val fixed = 4 + 1 + IV_BYTES + 4
             if (envelope.size < fixed + 1 + GCM_TAG_BYTES + 1 || envelope.size > MAX_RING_BYTES) return null
             if (!envelope.copyOfRange(0, RING_MAGIC.size).contentEquals(RING_MAGIC) ||
-                envelope[4] != RING_VERSION.toByte()
+                envelope[4].toInt() !in 1..RING_VERSION
             ) {
                 return null
             }
@@ -663,6 +738,7 @@ class OpenPgpKeyRing(
             }
             if (offset.toLong() != ciphertextStart) return null
             return ParsedRing(
+                version = envelope[4].toInt(),
                 entries = entries,
                 iv = iv,
                 ciphertext = envelope.copyOfRange(ciphertextStart.toInt(), envelope.size),
@@ -707,14 +783,16 @@ class OpenPgpKeyRing(
 
     private class RingMeta(val fingerprint: String, val certificate: ByteArray)
 
-    private class RingInput(val fingerprint: String, val certificate: ByteArray, val key: ByteArray) {
+    private class RingInput(val fingerprint: String, val certificate: ByteArray, val key: ByteArray, val remembered: RememberedPassphrase? = null) {
         fun wipe() {
             certificate.fill(0)
             key.fill(0)
+            remembered?.wipe()
         }
     }
 
     private class ParsedRing(
+        val version: Int,
         val entries: List<RingMeta>,
         val iv: ByteArray,
         val ciphertext: ByteArray,

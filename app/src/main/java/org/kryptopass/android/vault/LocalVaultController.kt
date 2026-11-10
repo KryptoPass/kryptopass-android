@@ -67,11 +67,13 @@ class LocalVaultSnapshot(
 
 typealias AuthenticateVault = suspend (BiometricPrompt.CryptoObject) -> Cipher?
 
-/** Owns one foreground unlock session. No passphrase or decrypted projection is persisted. */
+/** Owns a foreground unlock session; optional remembered passphrases remain biometric-sealed. */
 class LocalVaultController(context: Context) : AutoCloseable {
     private val context = context.applicationContext
     private val engine = OpenPgpEngine()
     private val keyRing = OpenPgpKeyRing(this.context)
+    /** Remembered passphrases of the held keys; shared with the approval screen through the keyring. */
+    val passphrases = KeyPassphrases(this.context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(LocalVaultSnapshot())
     val state = mutable.asStateFlow()
@@ -334,7 +336,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
         }
     }
 
-    fun unlock(passphrase: CharArray, authenticate: AuthenticateVault) = operation(passphrase) { epoch ->
+    fun unlock(passphrase: CharArray, authenticate: AuthenticateVault, useRemembered: Boolean = false, remember: Boolean = false) = operation(passphrase) { epoch ->
         val startedAt = SystemClock.elapsedRealtime()
         var phaseStartedAt = startedAt
         fun logPhase(phase: String) {
@@ -354,7 +356,8 @@ class LocalVaultController(context: Context) : AutoCloseable {
             val blocks = withContext(Dispatchers.IO) { ensureCurrent(epoch); pending.finish(cipher).required() }
             logPhase("read_protected_key")
             try {
-                keys = withContext(Dispatchers.Default) { openAll(blocks, passphrase) }
+                keys = withContext(Dispatchers.Default) { openAll(blocks, passphrase, useRemembered) }
+                if (remember && !useRemembered) rememberOpened(blocks, keys.map { it.fingerprint }, passphrase, authenticate, epoch)
             } finally { blocks.wipeAll(); passphrase.fill('\u0000') }
             logPhase("openpgp_key")
             val selected = synchronized(boundary) {
@@ -387,27 +390,42 @@ class LocalVaultController(context: Context) : AutoCloseable {
         }
     }
 
+    /** Remembering is optional: when it fails the keys just opened stay open and nothing is saved. */
+    private suspend fun rememberOpened(
+        blocks: List<ProtectedKeyBlock>, fingerprints: List<String>, passphrase: CharArray,
+        authenticate: AuthenticateVault, epoch: Long,
+    ) {
+        try {
+            passphrases.rememberFromBlocks(blocks, fingerprints, passphrase, true, authenticate,
+                stillAllowed = { epoch == generation && !closed })
+        } catch (failure: KeyPassphraseFailure) {
+            android.util.Log.w("KryptoPassVault", "Unlock: passphrase not remembered reason=${failure.reason} keys=${fingerprints.size}")
+        }
+    }
+
     /**
      * Opens every block with the one entered passphrase. A key that does not open with it stays
      * locked (its records show as unavailable); the unlock fails only when no key opens.
      */
-    private fun openAll(blocks: List<ProtectedKeyBlock>, passphrase: CharArray): List<UnlockedOpenPgpKey> {
+    private fun openAll(blocks: List<ProtectedKeyBlock>, passphrase: CharArray, useRemembered: Boolean = false): List<UnlockedOpenPgpKey> {
         val opened = ArrayList<UnlockedOpenPgpKey>(blocks.size)
         var firstFailure: OpenPgpException? = null
         try {
             for (block in blocks) {
+                if (useRemembered && block.remembered?.useForVault != true) continue
+                val chars = if (useRemembered) org.kryptopass.android.vault.storage.PassphraseEncoding.chars(checkNotNull(block.remembered).bytes) else passphrase
                 try {
-                    opened += engine.unlockPrivateKey(block.bytes, passphrase, block.fingerprint)
+                    opened += engine.unlockPrivateKey(block.bytes, chars, block.fingerprint)
                 } catch (failure: OpenPgpException) {
                     android.util.Log.w("KryptoPassVault", "Identity not opened code=${failure.code}")
                     if (firstFailure == null) firstFailure = failure
-                }
+                } finally { if (useRemembered) chars.fill('\u0000') }
             }
         } catch (failure: Throwable) {
             opened.forEach { it.close() }
             throw failure
         }
-        if (opened.isEmpty()) throw firstFailure ?: VaultFailure("No se pudo abrir ninguna clave.")
+        if (opened.isEmpty()) throw firstFailure ?: VaultFailure(if (useRemembered) "No hay una contraseña guardada habilitada para la bóveda. Escríbela o configúrala en Claves." else "No se pudo abrir ninguna clave.")
         return opened
     }
 
@@ -647,7 +665,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
      * Opens one identity with its own passphrase, e.g. a key whose passphrase differs from the one
      * used for the rest. Other open keys stay open; a wrong passphrase leaves this one locked.
      */
-    fun unlockKey(fingerprint: String, passphrase: CharArray, authenticate: AuthenticateVault) =
+    fun unlockKey(fingerprint: String, passphrase: CharArray, authenticate: AuthenticateVault, useRemembered: Boolean = false, remember: Boolean = false) =
         operation(passphrase) { epoch ->
             val primary = identity ?: throw VaultFailure("Importa primero tu clave OpenPGP.")
             if (identities.none { it.fingerprint == fingerprint }) throw VaultFailure("Esa clave ya no está en este teléfono.")
@@ -659,7 +677,14 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 try {
                     val block = blocks.firstOrNull { it.fingerprint == fingerprint }
                         ?: throw VaultFailure("La clave guardada no coincide con esta operación.")
-                    key = withContext(Dispatchers.Default) { engine.unlockPrivateKey(block.bytes, passphrase, fingerprint) }
+                    val chars = if (useRemembered) {
+                        val saved = block.remembered?.takeIf { it.useForVault }
+                            ?: throw VaultFailure("Activa el uso para la bóveda en Contraseña y huella, o escríbela.")
+                        org.kryptopass.android.vault.storage.PassphraseEncoding.chars(saved.bytes)
+                    } else passphrase
+                    try { key = withContext(Dispatchers.Default) { engine.unlockPrivateKey(block.bytes, chars, fingerprint) } }
+                    finally { if (useRemembered) chars.fill('\u0000') }
+                    if (remember && !useRemembered) rememberOpened(blocks, listOf(fingerprint), passphrase, authenticate, epoch)
                 } finally { blocks.wipeAll(); passphrase.fill('\u0000') }
                 val opened = checkNotNull(key)
                 val keys = synchronized(boundary) {
@@ -708,6 +733,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                 } finally { pending.close() }
             }
         } finally { blocks.wipeAll() }
+        passphrases.clearHint(fingerprint)
         android.util.Log.i("KryptoPassVault", "Identity removed from this phone remaining=${identities.size - 1}")
         val stored = withContext(Dispatchers.IO) { keyRing.readIdentities().required() }
         val summaries = withContext(Dispatchers.Default) { stored.map { summarize(it) } }
@@ -913,6 +939,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
                     throw VaultFailure("Guardado cancelado. La clave no cambió.")
                 }
                 withContext(Dispatchers.IO) { ensureCurrent(epoch); pending.finish(cipher).required() }
+                passphrases.clearHint(stored.fingerprint)
                 android.util.Log.i("KryptoPassKeyring", "Key edit saved step=$step")
                 synchronized(boundary) {
                     ensureCurrent(epoch)
@@ -1009,6 +1036,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
 
     private fun safeMessage(failure: Exception): String = when (failure) {
         is VaultFailure -> failure.safeMessage
+        is KeyPassphraseFailure -> failure.message ?: "No se pudo usar la contraseña guardada."
         is VaultFailureMessage -> failure.safeMessage
         is VaultException -> when (failure.code) {
             VaultException.Code.STALE -> "El elemento cambió. Ábrelo de nuevo para revisar sus versiones actuales."

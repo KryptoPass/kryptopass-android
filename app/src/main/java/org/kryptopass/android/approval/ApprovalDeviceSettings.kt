@@ -7,9 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -23,7 +21,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -37,19 +34,20 @@ import org.kryptopass.android.ui.LocalKryptoColors
 
 /**
  * Approvals in the detail of a linked computer: the notification permission they need and the
- * passphrases kept for it (key_info only), each with "Olvidar".
+ * keys whose remembered passphrase it may ask for, revocable here without biometrics.
  */
 @Composable
 fun ApprovalDeviceSettings(deviceIdHexAnyCase: String) {
     val context = LocalContext.current
     val colors = LocalKryptoColors.current
     val deviceIdHex = deviceIdHexAnyCase.lowercase()
-    val store = remember { ApprovalPassphraseStore(context.applicationContext) }
+    val passphrases = remember { org.kryptopass.android.vault.KeyPassphrases(context.applicationContext) }
     var revision by remember { mutableIntStateOf(0) }
-    val stored = remember(deviceIdHex, revision) {
-        if (deviceIdHex.matches(Regex("[0-9a-f]{64}"))) runCatching { store.list(deviceIdHex) }.getOrDefault(emptyList()) else emptyList()
+    // Fingerprints of the keys whose remembered passphrase this computer may ask for.
+    val permittedKeys = remember(deviceIdHex, revision) {
+        if (deviceIdHex.matches(Regex("[0-9a-f]{64}"))) runCatching { passphrases.allowedFor(deviceIdHex) }.getOrDefault(emptyList()) else emptyList()
     }
-    var toForget by remember { mutableStateOf<String?>(null) }
+    var confirmRevoke by remember { mutableStateOf(false) }
     fun notificationsAllowed() = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     var allowed by remember { mutableStateOf(notificationsAllowed()) }
@@ -71,44 +69,34 @@ fun ApprovalDeviceSettings(deviceIdHexAnyCase: String) {
                 }
             }
             HorizontalDivider(color = colors.cardBorder)
-            Text("Contraseñas guardadas", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
-            if (stored.isEmpty()) {
+            Text("Contraseñas permitidas", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
+            if (permittedKeys.isEmpty()) {
+                Text("Ninguna.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            }
+            permittedKeys.forEach { fingerprint ->
                 Text(
-                    "Ninguna. Al responder una petición puedes elegir «Recordar en este teléfono».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
+                    "…" + fingerprint.takeLast(16).chunked(4).joinToString(" "),
+                    modifier = Modifier.fillMaxWidth(),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
                 )
             }
-            stored.forEach { keyInfo ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        ApprovalCenter.shortKeyInfo(keyInfo.ifEmpty { "(sin identificador)" }),
-                        modifier = Modifier.weight(1f),
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary,
-                    )
-                    TextButton(onClick = { toForget = keyInfo }) {
-                        androidx.compose.material3.Icon(Icons.Outlined.Delete, contentDescription = null)
-                        Text("Olvidar")
-                    }
-                }
+            if (permittedKeys.isNotEmpty()) TextButton(onClick = { confirmRevoke = true }) {
+                androidx.compose.material3.Icon(Icons.Outlined.Delete, contentDescription = null)
+                Text("Revocar permisos")
             }
         }
     }
-    toForget?.let { keyInfo ->
+    if (confirmRevoke) {
         ConfirmDialog(
-            title = "Olvidar contraseña",
-            message = "Se borrará de este teléfono la contraseña guardada para ${ApprovalCenter.shortKeyInfo(keyInfo)}.",
-            confirm = "Olvidar",
-            onDismiss = { toForget = null },
+            title = "Revocar permisos",
+            message = "Este equipo dejará de recibir contraseñas guardadas. Siguen guardadas para la bóveda y otros equipos.",
+            confirm = "Revocar",
+            onDismiss = { confirmRevoke = false },
             onConfirm = {
-                store.forget(deviceIdHex, keyInfo)
-                toForget = null
+                runCatching { passphrases.revokeComputer(deviceIdHex) }
+                confirmRevoke = false
                 revision++
             },
         )

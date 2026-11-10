@@ -40,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -50,9 +51,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import java.nio.ByteBuffer
-import java.nio.CharBuffer
-import javax.crypto.Cipher
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -67,14 +65,19 @@ import org.kryptopass.android.ui.KryptoButton
 import org.kryptopass.android.ui.KryptoCard
 import org.kryptopass.android.ui.LocalKryptoColors
 import org.kryptopass.android.ui.MessageKind
+import org.kryptopass.android.security.authenticateKey
 import org.kryptopass.android.ui.PageBody
+import org.kryptopass.android.ui.PassphraseOption
+import org.kryptopass.android.vault.KeyPassphraseFailure
+import org.kryptopass.android.vault.KeyPassphrases
+import org.kryptopass.android.vault.storage.PassphraseEncoding
 import org.kryptopass.android.ui.SectionTitle
 import org.kryptopass.android.ui.SecurePassphraseField
 
 /**
  * Answers one approval request of a linked computer. It never opens the vault: confirming takes
- * device authentication, a passphrase is typed here or read from [ApprovalPassphraseStore] after
- * biometrics. When the request expires, is withdrawn or its session ends the screen closes and
+ * device authentication, a passphrase is typed here or read from [KeyPassphrases] after this
+ * request's own biometrics. When the request expires, is withdrawn or its session ends the screen closes and
  * nothing is sent.
  */
 class ApprovalActivity : AppCompatActivity() {
@@ -155,7 +158,7 @@ private fun ApprovalHost(activity: AppCompatActivity, requestedId: String?, onFi
 private fun ApprovalScreen(activity: AppCompatActivity, request: ApprovalView, pending: Int) {
     val colors = LocalKryptoColors.current
     val scope = rememberCoroutineScope()
-    val store = remember { ApprovalPassphraseStore(activity.applicationContext) }
+    val passphrases = remember { KeyPassphrases(activity.applicationContext) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -219,7 +222,7 @@ private fun ApprovalScreen(activity: AppCompatActivity, request: ApprovalView, p
                 }
             }
         } else {
-            PassphraseAnswer(activity, request, store, busy, onBusy = { busy = it }, onMessage = { message = it }, answer = ::answer)
+            PassphraseAnswer(activity, request, passphrases, busy, onBusy = { busy = it }, onMessage = { message = it }, answer = ::answer)
         }
         KryptoButton("Denegar", Icons.Outlined.Block, enabled = !busy, kind = ButtonKind.Danger) {
             answer(ApprovalWire.DECISION_DENIED)
@@ -236,67 +239,67 @@ private fun ApprovalScreen(activity: AppCompatActivity, request: ApprovalView, p
 private fun PassphraseAnswer(
     activity: AppCompatActivity,
     request: ApprovalView,
-    store: ApprovalPassphraseStore,
+    passphrases: KeyPassphrases,
     busy: Boolean,
     onBusy: (Boolean) -> Unit,
     onMessage: (String?) -> Unit,
     answer: (Int, ByteArray?) -> Boolean,
 ) {
-    val colors = LocalKryptoColors.current
     val scope = rememberCoroutineScope()
-    // Only the passphrase of a real key (a keygrip) may be kept or read back: a prompt without
-    // one is not tied to any key, so a stored answer could go to a different question.
-    val keepable = remember(request.keyInfo) { ApprovalPassphraseStore.isKeygrip(request.keyInfo) }
-    var stored by remember { mutableStateOf(keepable && store.has(request.deviceIdHex, request.keyInfo)) }
-    var typing by remember { mutableStateOf(!stored) }
+    val id = request.idHex.take(8)
+    // Only the passphrase of a key held on this phone may be kept or read back: the keygrip is
+    // matched against the local certificates, never against a name or the description sent.
+    val resolved by produceState<Pair<Boolean, String?>>(false to null, request.keyInfo) {
+        val fingerprint = withContext(Dispatchers.IO) { passphrases.fingerprintFor(request.keyInfo) }
+        Log.i("KryptoPassApproval", "Approval: key lookup id=$id held=${fingerprint != null}")
+        value = true to fingerprint
+    }
+    if (!resolved.first) return
+    val fingerprint = resolved.second
+    var stored by remember(fingerprint) { mutableStateOf(fingerprint != null && passphrases.hasSaved(fingerprint)) }
+    var permitted by remember(fingerprint) {
+        mutableStateOf(fingerprint != null && passphrases.isComputerAllowed(fingerprint, request.deviceIdHex))
+    }
+    var typing by remember(fingerprint) { mutableStateOf(!stored) }
     var keep by remember { mutableStateOf(false) }
+    var permit by remember { mutableStateOf(false) }
     // Not saveable: a passphrase never goes to saved instance state.
     val field = remember { TextFieldState() }
     DisposableEffect(Unit) { onDispose { field.clearText() } }
-    val id = request.idHex.take(8)
+    val stillOpen = { ApprovalCenter.view(request.idHex) != null }
 
-    if (stored && !typing) {
-        KryptoButton("Enviar contraseña guardada", Icons.Outlined.Key, enabled = !busy, busy = busy, kind = ButtonKind.Primary) {
+    if (fingerprint != null && stored && !typing) {
+        if (!permitted) {
+            PassphraseOption("Permitir en este equipo", "${request.computerName} podrá pedirla; cada envío exige tu huella.",
+                permit, !busy) { permit = it }
+        }
+        KryptoButton("Enviar contraseña guardada", Icons.Outlined.Key, enabled = !busy && (permitted || permit), busy = busy, kind = ButtonKind.Primary) {
             onBusy(true)
             scope.launch {
-                Log.i("KryptoPassApproval", "Approval: stored passphrase stage=prepare id=$id")
-                when (val prepared = withContext(Dispatchers.IO) { store.prepareOpen(request.deviceIdHex, request.keyInfo) }) {
-                    is ApprovalPassphraseStore.Prepared.Ready -> {
-                        val cipher = authenticateCipher(activity, prepared.cipher, "Enviar la contraseña a ${request.computerName}")
-                        if (cipher == null) {
-                            Log.i("KryptoPassApproval", "Approval: stored passphrase stage=biometric result=cancelled id=$id")
-                            onMessage("No se confirmó tu identidad. Puedes volver a intentarlo.")
-                        } else {
-                            val passphrase = store.open(prepared, request.deviceIdHex, request.keyInfo)
-                            if (passphrase == null || passphrase.isEmpty() || passphrase.size > ApprovalWire.MAX_PASSPHRASE_BYTES) {
-                                passphrase?.fill(0)
-                                onMessage("No se pudo leer la contraseña guardada. Escríbela.")
-                                typing = true
-                            } else {
-                                try {
-                                    answer(ApprovalWire.DECISION_PASSPHRASE, passphrase)
-                                } finally {
-                                    passphrase.fill(0)
-                                }
-                            }
-                        }
+                Log.i("KryptoPassApproval", "Approval: stored passphrase stage=read id=$id permitted=$permitted permit=$permit")
+                try {
+                    val passphrase = passphrases.forApproval(
+                        fingerprint, request.keyInfo, request.deviceIdHex, request.computerName,
+                        authorizeComputer = permit,
+                        authenticate = { crypto -> authenticateKey(activity, crypto, "Enviar la contraseña a ${request.computerName}") },
+                        stillAllowed = stillOpen,
+                    )
+                    try {
+                        answer(ApprovalWire.DECISION_PASSPHRASE, passphrase)
+                    } finally {
+                        passphrase.fill(0)
                     }
-                    ApprovalPassphraseStore.Prepared.Invalidated -> {
-                        stored = false
-                        typing = true
-                        onMessage("Cambió la biometría de este teléfono y se borraron las contraseñas guardadas. Escríbela.")
+                } catch (failure: KeyPassphraseFailure) {
+                    Log.i("KryptoPassApproval", "Approval: stored passphrase not sent id=$id reason=${failure.reason}")
+                    when (failure.reason) {
+                        KeyPassphraseFailure.Reason.NOT_SAVED -> { stored = false; typing = true }
+                        KeyPassphraseFailure.Reason.NOT_ALLOWED -> permitted = false
+                        else -> Unit
                     }
-                    ApprovalPassphraseStore.Prepared.Missing -> {
-                        stored = false
-                        typing = true
-                        onMessage("No hay contraseña guardada para esta clave. Escríbela.")
-                    }
-                    ApprovalPassphraseStore.Prepared.Unavailable -> {
-                        typing = true
-                        onMessage("El almacén seguro no está disponible. Escribe la contraseña.")
-                    }
+                    onMessage(if (failure.reason == KeyPassphraseFailure.Reason.CANCELLED) "No se confirmó tu identidad. Puedes volver a intentarlo." else failure.message)
+                } finally {
+                    onBusy(false)
                 }
-                onBusy(false)
             }
         }
         KryptoButton("Escribir la contraseña", Icons.Outlined.Key, enabled = !busy) { typing = true }
@@ -308,72 +311,71 @@ private fun PassphraseAnswer(
         val text = field.text
         val chars = CharArray(text.length) { text[it] }
         field.clearText()
-        val bytes = utf8(chars)
-        chars.fill('\u0000')
+        val bytes = PassphraseEncoding.bytes(chars)
         if (bytes.isEmpty() || bytes.size > ApprovalWire.MAX_PASSPHRASE_BYTES) {
             bytes.fill(0)
+            chars.fill('\u0000')
             onMessage("La contraseña debe tener entre 1 y 1024 bytes.")
             return
         }
         onBusy(true)
-        if (!keep || !keepable) {
+        if (!keep || fingerprint == null) {
             try {
                 answer(ApprovalWire.DECISION_PASSPHRASE, bytes)
             } finally {
                 bytes.fill(0)
+                chars.fill('\u0000')
                 onBusy(false)
             }
             return
         }
         // Kept first, then sent: sending closes this screen, which would cancel the biometric prompt.
-        // Whatever happens with keeping it, the typed passphrase is still sent.
+        // Whatever happens with keeping it, the typed passphrase is still sent: the copy of the key
+        // on the computer may have another passphrase than the copy on this phone.
         val appContext = activity.applicationContext
         scope.launch {
             try {
-                Log.i("KryptoPassApproval", "Approval: remember passphrase stage=prepare id=$id")
-                val ok = when (val prepared = withContext(Dispatchers.IO) { store.prepareSeal() }) {
-                    is ApprovalPassphraseStore.Prepared.Ready -> {
-                        val cipher = authenticateCipher(activity, prepared.cipher, "Guardar la contraseña en este teléfono")
-                        cipher != null && withContext(Dispatchers.IO) {
-                            store.seal(cipher, request.deviceIdHex, request.keyInfo, bytes)
-                        }
-                    }
-                    else -> false
+                Log.i("KryptoPassApproval", "Approval: remember passphrase stage=start id=$id")
+                val saved = try {
+                    passphrases.remember(
+                        fingerprint, chars, useForVault = null,
+                        authenticate = { crypto -> authenticateKey(activity, crypto, "Guardar la contraseña de esta clave") },
+                        computer = request.deviceIdHex to request.computerName,
+                        keyInfo = request.keyInfo,
+                        stillAllowed = stillOpen,
+                    )
+                    null
+                } catch (failure: KeyPassphraseFailure) {
+                    failure
                 }
-                Log.i("KryptoPassApproval", "Approval: remember passphrase stage=seal ok=$ok id=$id")
+                Log.i("KryptoPassApproval", "Approval: remember passphrase stage=done ok=${saved == null} reason=${saved?.reason} id=$id")
                 val sent = answer(ApprovalWire.DECISION_PASSPHRASE, bytes)
                 if (sent) {
                     android.widget.Toast.makeText(
                         appContext,
-                        if (ok) "Contraseña enviada y guardada en este teléfono" else "Contraseña enviada, pero no se guardó",
+                        when (saved?.reason) {
+                            null -> "Contraseña enviada y guardada para esta clave"
+                            KeyPassphraseFailure.Reason.WRONG_PASSPHRASE -> "Enviada. No se guardó: no abre la clave de este teléfono"
+                            else -> "Contraseña enviada, pero no se guardó"
+                        },
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
             } finally {
                 bytes.fill(0)
+                chars.fill('\u0000')
                 onBusy(false)
             }
         }
     }
 
     SecurePassphraseField(field, enabled = !busy, label = "Contraseña de la clave", onSubmit = ::submit)
-    if (keepable) Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .toggleable(keep, enabled = !busy, role = Role.Checkbox, onValueChange = { keep = it }),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Checkbox(checked = keep, onCheckedChange = null, enabled = !busy)
-        Column {
-            Text("Recordar en este teléfono", style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
-            Text(
-                "Se guarda cifrada y solo se usa tras tu huella. Puedes olvidarla desde el detalle del equipo.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-        }
+    if (fingerprint != null) {
+        PassphraseOption("Recordar para esta clave", "Permite a ${request.computerName} pedirla; cada envío exige tu huella.",
+            keep, !busy) { keep = it }
     }
     KryptoButton("Enviar contraseña", Icons.AutoMirrored.Outlined.Send, enabled = !busy, busy = busy, kind = ButtonKind.Primary, onClick = ::submit)
+    if (stored) KryptoButton("Usar la contraseña guardada", Icons.Outlined.Key, enabled = !busy) { typing = false }
 }
 
 @Composable
@@ -388,15 +390,6 @@ private fun Detail(label: String, value: String, monospace: Boolean = false) {
             fontFamily = if (monospace) FontFamily.Monospace else null,
         )
     }
-}
-
-/** UTF-8 bytes of [chars] without a String; intermediate buffers are wiped. */
-private fun utf8(chars: CharArray): ByteArray {
-    val buffer: ByteBuffer = Charsets.UTF_8.newEncoder().encode(CharBuffer.wrap(chars))
-    val bytes = ByteArray(buffer.remaining())
-    buffer.get(bytes)
-    if (buffer.hasArray()) buffer.array().fill(0)
-    return bytes
 }
 
 /** Biometrics or the screen lock, no key involved: what "Permitir" needs. */
@@ -429,32 +422,5 @@ private suspend fun authenticateDevice(activity: AppCompatActivity, computer: St
         } catch (failure: Exception) {
             Log.w("KryptoPassApproval", "Approval: device authentication could not start reason=${failure.javaClass.simpleName}")
             if (continuation.isActive) continuation.resume(false)
-        }
-    }
-
-/** Strong biometrics bound to the Keystore cipher of the passphrase store. */
-private suspend fun authenticateCipher(activity: AppCompatActivity, cipher: Cipher, title: String): Cipher? =
-    suspendCancellableCoroutine { continuation ->
-        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                Log.i("KryptoPassApproval", "Approval: biometric succeeded cipher=${result.cryptoObject?.cipher != null}")
-                if (continuation.isActive) continuation.resume(result.cryptoObject?.cipher)
-            }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                Log.w("KryptoPassApproval", "Approval: biometric error code=$errorCode")
-                if (continuation.isActive) continuation.resume(null)
-            }
-        })
-        continuation.invokeOnCancellation { prompt.cancelAuthentication() }
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancelar")
-            .build()
-        try {
-            prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
-        } catch (failure: Exception) {
-            Log.w("KryptoPassApproval", "Approval: biometric prompt could not start reason=${failure.javaClass.simpleName}")
-            if (continuation.isActive) continuation.resume(null)
         }
     }

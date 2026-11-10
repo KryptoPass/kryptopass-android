@@ -64,6 +64,7 @@ fun HeldKeysScreen(
     val authenticate: AuthenticateVault = { crypto -> authenticateVault(activity, crypto) }
     var unlocking by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<String?>(null) }
+    var passphraseSettings by remember { mutableStateOf<String?>(null) }
     val keys = snapshot.keys
     // The default key only encrypts new entries; it never decides what Sync exchanges.
     var defaultFingerprint by remember(keys.map { it.fingerprint }) { mutableStateOf(controller.defaultFingerprint()) }
@@ -139,6 +140,10 @@ fun HeldKeysScreen(
                                     }
                                 })
                             }
+                            DropdownMenuItem(text = { Text("Contraseña y huella") }, onClick = {
+                                menu = false
+                                passphraseSettings = summary.fingerprint
+                            })
                             DropdownMenuItem(text = { Text("Quitar de este teléfono") }, onClick = {
                                 menu = false
                                 removing = summary.fingerprint
@@ -158,6 +163,7 @@ fun HeldKeysScreen(
                 ) {
                     if (summary.fingerprint == defaultFingerprint) StatusChip("Por defecto")
                     StatusChip(if (open) "Desbloqueada" else "Bloqueada")
+                    if (passphraseSettings == null && controller.passphrases.usesForVault(summary.fingerprint)) StatusChip("Abre con huella")
                 }
                 if (!open) KryptoButton("Desbloquear", Icons.Outlined.LockOpen, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !snapshot.busy, kind = ButtonKind.Primary, onClick = { unlocking = summary.fingerprint })
             }
@@ -175,14 +181,11 @@ fun HeldKeysScreen(
     }
 
     unlocking?.let { fingerprint ->
-        UnlockPassphraseDialog(
-            importing = false,
-            busy = snapshot.busy,
-            error = snapshot.error,
-            title = "Desbloquear esta clave",
-            confirmLabel = "Desbloquear",
-            onDismiss = { unlocking = null },
-        ) { passphrase -> controller.unlockKey(fingerprint, passphrase, authenticate) }
+        VaultUnlockDialog(controller, authenticate, fingerprint, onDismiss = { unlocking = null },
+            title = "Desbloquear esta clave", confirmLabel = "Desbloquear")
+    }
+    passphraseSettings?.let { fingerprint ->
+        KeyPassphraseDialog(fingerprint, controller.passphrases, authenticate, notify, onDismiss = { passphraseSettings = null })
     }
     removing?.let { fingerprint ->
         val wasDefault = defaultFingerprint == fingerprint && keys.size > 1

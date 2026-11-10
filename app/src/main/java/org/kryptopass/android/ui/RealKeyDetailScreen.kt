@@ -72,6 +72,7 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
     var chooser by remember { mutableStateOf<String?>(null) }
     var pendingOperation by remember { mutableStateOf<KeyOperation?>(null) }
     var confirmRevokeKey by remember { mutableStateOf(false) }
+    var passphraseSettings by remember { mutableStateOf(false) }
     var revocationText by remember { mutableStateOf<String?>(null) }
     val activity = remember(context) { context.fragmentActivity() }
     val authenticate: AuthenticateVault = { crypto -> authenticateVault(activity, crypto) }
@@ -170,6 +171,7 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
                 }
                 ActionRow(s(R.string.change_expiry), Icons.Outlined.Event, "Clave principal") { chooser = "expiry" }
                 ActionRow(s(R.string.change_passphrase), Icons.Outlined.Password, "Solo la copia del teléfono") { chooser = "passphrase" }
+                ActionRow("Contraseña y huella", Icons.Outlined.Fingerprint, "Bóveda y equipos permitidos") { passphraseSettings = true }
                 SectionTitle("Desktop")
                 SendKeyToDesktopCard {
                     controller.withProtectedKeyForTransfer(authenticate) { fingerprint, key, certificate ->
@@ -279,6 +281,9 @@ fun RealKeyDetailScreen(controller: LocalVaultController, notify: (String) -> Un
         onDismiss = { confirmRevokeKey = false },
         onConfirm = { confirmRevokeKey = false; pendingOperation = KeyOperation.RevokeKey },
     )
+    if (passphraseSettings) {
+        KeyPassphraseDialog(summary.fingerprint, controller.passphrases, authenticate, notify, onDismiss = { passphraseSettings = false })
+    }
     pendingOperation?.let { operation ->
         UnlockPassphraseDialog(
             importing = false,

@@ -72,12 +72,6 @@ internal fun UnlockGateHost(gate: UnlockGate, controller: LocalVaultController) 
         }
     }
     if (pending != null && !snapshot.unlocked) {
-        UnlockPassphraseDialog(
-            importing = false,
-            busy = snapshot.busy,
-            error = snapshot.error,
-            message = pending.reason,
-            onDismiss = { gate.request = null },
-        ) { passphrase -> controller.unlock(passphrase, authenticate) }
+        VaultUnlockDialog(controller, authenticate, fingerprint = null, onDismiss = { gate.request = null }, message = pending.reason)
     }
 }

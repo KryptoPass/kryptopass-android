@@ -89,7 +89,6 @@ import org.kryptopass.protocol.v1.ApprovalRequest
 import org.kryptopass.protocol.v1.ApprovalResponse
 import org.kryptopass.android.approval.ApprovalCenter
 import org.kryptopass.android.approval.ApprovalLink
-import org.kryptopass.android.approval.ApprovalPassphraseStore
 import org.kryptopass.android.approval.ApprovalWire
 import org.kryptopass.protocol.v1.SyntheticKeyReceipt
 import org.kryptopass.protocol.v1.SyntheticKeyDecision
