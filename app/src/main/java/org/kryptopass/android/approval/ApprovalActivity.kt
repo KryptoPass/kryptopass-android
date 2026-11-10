@@ -59,7 +59,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.kryptopass.android.security.ScreenCapturePreferences
 import org.kryptopass.android.ui.AppearancePreferences
 import org.kryptopass.android.ui.ButtonKind
 import org.kryptopass.android.ui.InlineMessage
@@ -84,7 +83,10 @@ class ApprovalActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        ScreenCapturePreferences.applyToWindow(this, window)
+        // Always protected, whatever the screenshot preference says: a passphrase is typed here,
+        // and an overlay must not be able to pass a touch through to "Permitir" or "Enviar".
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.filterTouchesWhenObscured = true
         requestedId = intent.getStringExtra(EXTRA_ID)
         Log.i(TAG, "Approval: screen opened id=${requestedId?.take(8)}")
         setContent {
@@ -242,7 +244,10 @@ private fun PassphraseAnswer(
 ) {
     val colors = LocalKryptoColors.current
     val scope = rememberCoroutineScope()
-    var stored by remember { mutableStateOf(store.has(request.deviceIdHex, request.keyInfo)) }
+    // Only the passphrase of a real key (a keygrip) may be kept or read back: a prompt without
+    // one is not tied to any key, so a stored answer could go to a different question.
+    val keepable = remember(request.keyInfo) { ApprovalPassphraseStore.isKeygrip(request.keyInfo) }
+    var stored by remember { mutableStateOf(keepable && store.has(request.deviceIdHex, request.keyInfo)) }
     var typing by remember { mutableStateOf(!stored) }
     var keep by remember { mutableStateOf(false) }
     // Not saveable: a passphrase never goes to saved instance state.
@@ -311,7 +316,7 @@ private fun PassphraseAnswer(
             return
         }
         onBusy(true)
-        if (!keep) {
+        if (!keep || !keepable) {
             try {
                 answer(ApprovalWire.DECISION_PASSPHRASE, bytes)
             } finally {
@@ -352,7 +357,7 @@ private fun PassphraseAnswer(
     }
 
     SecurePassphraseField(field, enabled = !busy, label = "Contraseña de la clave", onSubmit = ::submit)
-    Row(
+    if (keepable) Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .toggleable(keep, enabled = !busy, role = Role.Checkbox, onValueChange = { keep = it }),
         verticalAlignment = Alignment.CenterVertically,

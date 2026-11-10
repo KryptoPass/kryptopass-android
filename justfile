@@ -39,10 +39,6 @@ check-protocol:
 test-sync:
     ./gradlew :sync-core:check
 
-# Máquina de Sync negociado, sin depender de UI ni de una bóveda de usuario.
-test-sync-session:
-    ./gradlew :sync-core:test --tests '*.SyncSessionTest' --rerun
-
 verify-sync:
     ./gradlew :core-protocol:check :sync-core:check :peers:check :device-core:check :openpgp-core:check :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:compileReleaseKotlin :app:mergeReleaseAssets
 

@@ -72,6 +72,7 @@ class ApprovalPassphraseStore(context: Context) {
 
     /** Seals [passphrase] with the authenticated cipher. The caller wipes [passphrase]. */
     fun seal(cipher: Cipher, deviceIdHex: String, keyInfo: String, passphrase: ByteArray): Boolean = try {
+        require(isKeygrip(keyInfo)) { "not a keygrip" }
         cipher.updateAAD(aad(deviceIdHex, keyInfo))
         val ciphertext = cipher.doFinal(passphrase)
         val iv = cipher.iv
@@ -219,6 +220,11 @@ class ApprovalPassphraseStore(context: Context) {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     companion object {
+        private val KEYGRIP = Regex("[ns]/[0-9A-Fa-f]{40}")
+
+        /** `n/<keygrip>` or `s/<keygrip>` (SSH): what gpg-agent sends for a real key. */
+        fun isKeygrip(keyInfo: String): Boolean = KEYGRIP.matches(keyInfo)
+
         private const val TAG = "KryptoPassApproval"
         private const val DIRECTORY = "approval-passphrases"
         private const val SUFFIX = ".bin"
