@@ -50,6 +50,9 @@ de peticiones, en `docs/historial-peticiones.md`.
 
 - Ninguna identidad se vuelve confiable por parsing, descubrimiento, una bandera
   de UI o una confirmación remota sin aprobación humana local (Noise + SAS).
+  Segunda vía autorizada el 2026-11-11: una presentación firmada por un
+  dispositivo ya confiable, recibida por su sesión autenticada, más aprobación
+  local en ambos lados y comprobación de la identidad con Noise. Nunca automática.
 - La identidad inicial se prepara al confirmar el emparejamiento de una
   invitación válida si no existe identidad. Nunca se regenera material privado
   existente o corrupto. Si falta el trust de una identidad existente, se recrea
