@@ -365,13 +365,13 @@ object ApprovalCenter {
         }
     }
 
-    /** Name the person gave this device, or the default one the device list shows. */
+    /** Name the person gave this device, its own name, or the default one the device list shows. */
     fun pairedName(context: Context, deviceIdHex: String): String {
         val upper = deviceIdHex.uppercase()
         val alias = runCatching {
             context.getSharedPreferences("kp_device_aliases", Context.MODE_PRIVATE).getString(upper, null)
         }.getOrNull()?.takeIf { it.isNotBlank() }
-        return alias ?: ("Dispositivo " + upper.take(12))
+        return alias ?: org.kryptopass.android.pairing.PeerNames.get(upper) ?: ("Dispositivo " + upper.take(12))
     }
 
     /** "n/0123…CDEF" style: enough to recognize the key without filling the notification. */

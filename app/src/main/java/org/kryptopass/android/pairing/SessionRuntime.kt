@@ -412,6 +412,7 @@ internal class SessionRuntime(
                         approval_version = ApprovalWire.VERSION,
                         key_transfer_unavailable_reason = if (keyTransfer != null || owner.canSendVaultKey()) 0
                         else owner.keyTransferUnavailableReason(),
+                        device_name = PeerNames.local(owner.appContext),
                     ),
                     PairingController.SESSION_IO_TIMEOUT_MS,
                 )
@@ -878,6 +879,7 @@ internal class SessionRuntime(
                         authenticatedId.fill(0)
                     }
                     if (!valid) return protocolFailure()
+                    PeerNames.record(peerIdBytes.joinToString("") { "%02X".format(it) }, hello.device_name)
                     val continuousRoundsNegotiated = syncSession != null &&
                         localSyncVersion == SyncSession.SYNC_VERSION && hello.sync_version == SyncSession.SYNC_VERSION &&
                         localSyncRoundsVersion == PairingController.CONTINUOUS_SYNC_ROUNDS_VERSION &&

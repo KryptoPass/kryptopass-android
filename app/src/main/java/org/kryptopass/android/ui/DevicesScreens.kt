@@ -280,7 +280,7 @@ fun DevicesScreen(
         liveSnapshot?.devices?.map { authDev ->
             val idHex = authDev.deviceId.toHex()
             val alias = getSavedAlias(context, idHex)
-            val name = alias ?: authDev.deviceId.toDefaultName()
+            val name = alias ?: org.kryptopass.android.pairing.PeerNames.get(idHex) ?: authDev.deviceId.toDefaultName()
             val status = authDev.connection.status
             val lastConn = if (status == DeviceConnectionStatus.CONNECTED) {
                 "Conectado ahora"

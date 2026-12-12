@@ -225,21 +225,25 @@ message SessionHello {
   uint32 session_version = 1;     // required; active-session extension version 1
   bytes device_id = 2;            // 32 bytes; must equal the authenticated peer
   uint32 reconnect_port = 3;      // optional LAN resume endpoint; 0 absent, 1..65535 valid
-  uint32 synthetic_key_transfer_version = 4; // 0 disabled, 1 debug synthetic extension, 2 also vault identity
+  uint32 synthetic_key_transfer_version = 4; // 0 disabled, 1 debug synthetic extension, 2 also vault identity, 3 also phone → Desktop vault identity
   uint32 sync_version = 5;        // 0 disabled; 1 explicitly bound revision-sync v1
   uint32 sync_rounds_version = 6; // 0 single round; 1 repeat rounds on this Noise session
-  uint32 vault_keys_version = 7;  // 0 = not supported; 1 = accepts VaultKeys (and may send it)
+  uint32 vault_keys_version = 7;  // 0 unsupported; 1 accepts VaultKeys from the peer (and may send it)
   uint32 approval_version = 8;    // 0 unsupported; 1 Desktop may send ApprovalRequest, the phone answers
   // Why the sender cannot take part in key transfer when synthetic_key_transfer_version is 0.
   // 0 unspecified (or the sender is simply an older build), 1 no enrolled strong biometric,
   // 2 the identity store is full, 3 other local cause. Informational only: never gates anything.
   uint32 key_transfer_unavailable_reason = 9;
+  // The sender's own name for itself ("Pixel 8", the computer's hostname), 0..64 bytes.
+  // Display only, shown while the user has not named the device; never identifies it.
+  string device_name = 10;
 }
 
-// Public OpenPGP fingerprints of the keys the sender holds PRIVATE keys for. Sent by the
-// phone after SessionHello when the peer advertised vault_keys_version >= 1.
+// Public fingerprints of the OpenPGP keys the sender holds private keys for, so the
+// peer syncs only records encrypted to keys this device can open. Sent by the phone
+// after SessionHello when the peer advertised vault_keys_version 1; last message wins.
 message VaultKeys {
-  repeated bytes openpgp_fingerprints = 1;   // 0..8 entries, each 20 or 32 raw bytes, no duplicates
+  repeated bytes openpgp_fingerprints = 1;   // 0..8 entries, 20/32 bytes each, no duplicates
 }
 
 message SessionPing {
@@ -263,7 +267,7 @@ message SyntheticKeyOffer {
   uint64 total_size = 3;           // 1..1 MiB
   bytes sha256_digest = 4;         // 32 bytes; exact fixed fixture digest
   bytes encrypted_challenge = 5;   // 1..16 KiB; fresh 32-byte challenge encrypted by GnuPG
-  uint32 key_purpose = 6;          // 0 synthetic fixture; 1 sender vault identity, requires version 2
+  uint32 key_purpose = 6;          // 0 synthetic fixture; 1 sender vault identity, requires version 2 (3 for phone → Desktop, purpose 1 only)
 }
 
 message SyntheticKeyDecision {
