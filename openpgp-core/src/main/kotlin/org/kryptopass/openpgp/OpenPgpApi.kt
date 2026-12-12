@@ -151,9 +151,17 @@ class OpenPgpEngine {
     }
 
     private fun keyGrip(key: org.bouncycastle.openpgp.PGPPublicKey): String {
+        val bcpg = key.publicKeyPacket.key
+        // libgcrypt hashes the RSA modulus as a signed MPI: a 0x00 is prepended when its top bit
+        // is set. Bouncy Castle hashes the unsigned bytes, which gives another keygrip than
+        // gpg-agent sends. BigInteger.toByteArray() is exactly the signed form.
+        if (bcpg is org.bouncycastle.bcpg.RSAPublicBCPGKey) {
+            return java.security.MessageDigest.getInstance("SHA-1").digest(bcpg.modulus.toByteArray())
+                .joinToString("") { "%02X".format(it) }
+        }
         val digest = org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider()
             .get(org.bouncycastle.bcpg.HashAlgorithmTags.SHA1)
-        return org.bouncycastle.gpg.KeyGripCalculator(digest).calculateKeygrip(key.publicKeyPacket.key)
+        return org.bouncycastle.gpg.KeyGripCalculator(digest).calculateKeygrip(bcpg)
             .joinToString("") { "%02X".format(it) }
     }
 

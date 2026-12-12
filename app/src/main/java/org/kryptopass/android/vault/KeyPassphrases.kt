@@ -53,12 +53,29 @@ class KeyPassphrases(context: Context) {
         .map { it.removePrefix("pcs:") }.filter { isComputerAllowed(it, deviceId) }.sorted()
 
     fun fingerprintFor(keyInfo: String): String? {
-        val grip = grip(keyInfo) ?: return null
-        return runCatching {
+        val grip = grip(keyInfo) ?: run {
+            Log.i(TAG, "Key lookup: not a keygrip key_info_chars=${keyInfo.length} prefix=${keyInfo.take(2)}")
+            return null
+        }
+        // Keygrips are public identifiers derived from public keys; logging them is safe.
+        val identities = try {
             ring.readIdentities().required("identities")
-                .filter { grip in engine.certificateKeyGrips(it.publicCertificate) }
-                .singleOrNull()?.fingerprint
-        }.getOrNull()
+        } catch (failure: Exception) {
+            Log.w(TAG, "Key lookup: identities unreadable reason=${failure.javaClass.simpleName}")
+            return null
+        }
+        val matches = identities.filter { identity ->
+            val grips = try {
+                engine.certificateKeyGrips(identity.publicCertificate)
+            } catch (failure: Exception) {
+                Log.w(TAG, "Key lookup: keygrips failed key=${identity.fingerprint.takeLast(8)} reason=${failure.javaClass.simpleName} message=${failure.message}")
+                emptySet()
+            }
+            Log.i(TAG, "Key lookup: key=${identity.fingerprint.takeLast(8)} grips=${grips.joinToString { it.take(8) }}")
+            grip in grips
+        }
+        Log.i(TAG, "Key lookup: requested=${grip.take(8)} identities=${identities.size} matches=${matches.size}")
+        return matches.singleOrNull()?.fingerprint
     }
 
     /**
