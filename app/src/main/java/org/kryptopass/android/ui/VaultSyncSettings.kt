@@ -72,8 +72,13 @@ internal fun VaultSyncSettings(
                     })
                 }
                 fingerprint == null -> {
+                    // Receiving a key from the computer needs a strong biometric; say so instead of leaving it implicit.
+                    val strongBiometric = androidx.biometric.BiometricManager.from(context)
+                        .canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+                        androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
                     DeviceStateHeader("Falta tu clave", Icons.Outlined.Key, DeviceTone.NEUTRAL,
-                        "Recíbela desde tu computadora o impórtala.")
+                        if (strongBiometric) "Recíbela desde tu computadora o impórtala."
+                        else "Para recibirla desde la computadora, registra una huella en los ajustes de Android. También puedes importarla.")
                     KryptoButton("Ir a mi bóveda", Icons.Outlined.Shield, onClick = onOpenVault, kind = ButtonKind.Secondary)
                 }
                 status == null -> {

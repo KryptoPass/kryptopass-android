@@ -410,6 +410,8 @@ internal class SessionRuntime(
                         vault_keys_version = PairingController.VAULT_KEYS_VERSION,
                         // The phone always answers approvals; the vault is never needed for it.
                         approval_version = ApprovalWire.VERSION,
+                        key_transfer_unavailable_reason = if (keyTransfer != null || owner.canSendVaultKey()) 0
+                        else owner.keyTransferUnavailableReason(),
                     ),
                     PairingController.SESSION_IO_TIMEOUT_MS,
                 )

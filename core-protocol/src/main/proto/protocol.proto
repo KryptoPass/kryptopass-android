@@ -230,6 +230,10 @@ message SessionHello {
   uint32 sync_rounds_version = 6; // 0 single round; 1 repeat rounds on this Noise session
   uint32 vault_keys_version = 7;  // 0 = not supported; 1 = accepts VaultKeys (and may send it)
   uint32 approval_version = 8;    // 0 unsupported; 1 Desktop may send ApprovalRequest, the phone answers
+  // Why the sender cannot take part in key transfer when synthetic_key_transfer_version is 0.
+  // 0 unspecified (or the sender is simply an older build), 1 no enrolled strong biometric,
+  // 2 the identity store is full, 3 other local cause. Informational only: never gates anything.
+  uint32 key_transfer_unavailable_reason = 9;
 }
 
 // Public OpenPGP fingerprints of the keys the sender holds PRIVATE keys for. Sent by the
@@ -301,6 +305,11 @@ message ApprovalRequest {
   string requester = 5;            // local process that asked, "name (pid)", 0..256 bytes
   string host_name = 6;            // name of the asking computer, 0..128 bytes
   uint32 expires_in_millis = 7;    // 1..120000; the phone drops it afterwards
+  uint32 action = 8;               // 0 unspecified (legacy), 1..10 typed actions; unknown codes count as 0
+  uint32 risk = 9;                 // 0 unspecified (legacy), 1 normal, 2 elevated, 3 critical; unknown codes count as 0
+  string actor = 10;               // clean app/agent name, 0..64 bytes
+  string target = 11;              // project/host destination, 0..128 bytes
+  repeated string process_chain = 12; // 0..8 entries, 1..64 bytes each
 }
 
 message ApprovalResponse {
