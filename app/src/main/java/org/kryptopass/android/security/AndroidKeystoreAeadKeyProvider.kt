@@ -129,6 +129,16 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
             return false
         }
 
+        // Diagnostic only: names which requirement a rejected key misses; never logs key material.
+        android.util.Log.i(
+            "KryptoPassKeystore",
+            "Key check size=${keyInfo.keySize} origin=${keyInfo.origin} authRequired=${keyInfo.isUserAuthenticationRequired} " +
+                "validity=${keyInfo.userAuthenticationValidityDurationSeconds} " +
+                "enforcedByHardware=${keyInfo.isUserAuthenticationRequirementEnforcedBySecureHardware} " +
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "authType=${keyInfo.userAuthenticationType} " else "") +
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "securityLevel=${keyInfo.securityLevel}"
+                else "insideSecureHardware=${@Suppress("DEPRECATION") keyInfo.isInsideSecureHardware}"),
+        )
         if (keyInfo.keySize != KEY_SIZE_BITS ||
             keyInfo.origin != KeyProperties.ORIGIN_GENERATED ||
             keyInfo.purposes != (KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT) ||
