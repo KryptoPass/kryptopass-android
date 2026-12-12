@@ -955,6 +955,9 @@ private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit,
                     "Escanéalo desde el otro dispositivo. Después los dos comparan los mismos emojis.",
                     color = colors.textSecondary,
                 )
+                if (state.relayLost) {
+                    InlineMessage("Sin relay: este código solo sirve en la misma red local.", kind = MessageKind.Error)
+                }
                 Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     if (qr != null) {
                         androidx.compose.foundation.Image(qr, "Código QR de vinculación", Modifier.size(280.dp))
@@ -968,6 +971,12 @@ private fun HostInvitationSheet(state: HostInvitationState, onRetry: () -> Unit,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
+                val context = LocalContext.current
+                var copied by remember(state.code) { mutableStateOf(false) }
+                KryptoButton(if (copied) "Código copiado" else "Copiar código", Icons.Outlined.ContentCopy, kind = ButtonKind.Secondary) {
+                    org.kryptopass.android.security.SensitiveClipboard.copy(context, state.code, remaining.toInt().coerceAtLeast(1))
+                    copied = true
+                }
                 KryptoButton("Cancelar vinculación", Icons.Outlined.Close, onClick = onDismiss, kind = ButtonKind.Secondary)
             }
             HostInvitationState.Connecting, HostInvitationState.Verifying -> {

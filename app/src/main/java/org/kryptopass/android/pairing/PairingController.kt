@@ -244,6 +244,26 @@ class PairingController(
         val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
         return stored is SecurityResult.Success && stored.value.size < OpenPgpKeyRing.MAX_IDENTITIES
     }
+
+    /**
+     * Why this phone cannot take part in key transfer, announced to the peer so it can say so:
+     * 1 no strong biometric available or enrolled, 2 identity limit reached, 3 other local cause.
+     * Informational: the negotiated version alone decides whether a transfer may happen.
+     */
+    internal fun keyTransferUnavailableReason(): Int =
+        computeKeyTransferUnavailableReason().also {
+            android.util.Log.i("KryptoPassKeySend", "Key transfer unavailable reason announced=$it")
+        }
+
+    private fun computeKeyTransferUnavailableReason(): Int {
+        if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return KEY_TRANSFER_UNAVAILABLE_OTHER
+        if (BiometricManager.from(appContext).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
+            BiometricManager.BIOMETRIC_SUCCESS
+        ) return KEY_TRANSFER_UNAVAILABLE_NO_BIOMETRIC
+        val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
+        if (stored !is SecurityResult.Success) return KEY_TRANSFER_UNAVAILABLE_OTHER
+        return if (stored.value.size >= OpenPgpKeyRing.MAX_IDENTITIES) KEY_TRANSFER_UNAVAILABLE_STORE_FULL else 0
+    }
     internal val operationLock = Any()
     private val networkPrivacyObservers = java.util.concurrent.CopyOnWriteArrayList<(DeviceNetworkPrivacyState) -> Unit>()
     internal val networkPrivacy = NetworkPrivacyController(appContext, ::onNetworkPrivacyChanged)
@@ -624,11 +644,18 @@ class PairingController(
 
     private fun onDurableEndpointsChanged(endpoints: List<LanPeerEndpoint>) {
         val state = networkPrivacy.currentState()
+        val usable = endpoints.filter { networkPrivacy.captureLan(it.host) != null }
         val valid = if (state.lanAllowed && !state.settings.relayOnly && hasLanPermission()) {
-            RecoveryEndpointSelection.selectByDeviceId(endpoints.filter {
-                networkPrivacy.captureLan(it.host) != null
-            })
+            RecoveryEndpointSelection.selectByDeviceId(usable)
         } else emptyMap()
+        // Ports and hosts are LAN addresses, not secrets; device ids are cut to 8 characters.
+        android.util.Log.i(
+            "KryptoPassRecovery",
+            "phase=discovery offered=${endpoints.size} usable=${usable.size} " +
+                "lan_allowed=${state.lanAllowed} relay_only=${state.settings.relayOnly} lan_permission=${hasLanPermission()} " +
+                "offered_list=[${endpoints.joinToString { "${it.host}:${it.port}/${it.mode}/${it.deviceIdHint?.take(8)}" }}] " +
+                "chosen=[${valid.entries.joinToString { "${it.key.take(8)}->${it.value.host}:${it.value.port}" }}]",
+        )
         val active: SessionRuntime?
         val attempt: DurableRecoveryAttempt?
         synchronized(operationLock) {
@@ -2206,6 +2233,10 @@ class PairingController(
             val room = ByteArray(32).also(random::nextBytes)
             val hosted = HostedInvitation.issue(INVITATION_LIFETIME_MILLIS)
             val waiting = ArrayList<AutoCloseable>()
+            // The sheet says when the relay route died while the code is still on screen.
+            val shown = java.util.concurrent.atomic.AtomicReference<HostInvitationState.Ready?>()
+            val relayLost = java.util.concurrent.atomic.AtomicBoolean(false)
+            val answered = java.util.concurrent.atomic.AtomicBoolean(false)
             try {
                 awaitDurableRecoveryDrain(op)
                 requireActive(op)
@@ -2221,15 +2252,18 @@ class PairingController(
                 val relay = networkPrivacy.captureInternet()?.let { capture ->
                     val hostedRoom = HostedRoom("", DEFAULT_RELAY_ORIGIN, room.toLowerHex())
                     val socket = RelayHostSocket(DeviceHosting.relayClient(capture.network), DeviceHosting.hostUrl(hostedRoom))
-                    waiting += socket
                     val candidate = HostNegotiation(socket)
+                    // The negotiation owns the socket; the winner is removed from this list by identity.
+                    waiting += candidate
                     Thread({
                         runCatching {
                             candidate.awaitRelayGuest(INVITATION_LIFETIME_MILLIS) { true }
                             candidate.announceSession(sessionId)
                             offerGuest(candidate, DEFAULT_RELAY_ORIGIN)
                         }.onFailure {
-                            android.util.Log.i("KryptoPassPairing", "Invitation relay wait ended reason=${it.javaClass.simpleName}")
+                            android.util.Log.i("KryptoPassPairing", "Invitation relay wait ended reason=${it.javaClass.simpleName}: ${it.message?.take(80)}")
+                            relayLost.set(true)
+                            if (!answered.get()) shown.get()?.let { ready -> reporter.emit(ready.copy(relayLost = true)) }
                         }
                     }, "kp-invite-relay").apply { isDaemon = true }.start()
                     DEFAULT_RELAY_ORIGIN
@@ -2249,7 +2283,10 @@ class PairingController(
                     qr.fill(0)
                 }
                 requireActive(op)
-                reporter.emit(HostInvitationState.Ready(code, System.currentTimeMillis() + INVITATION_LIFETIME_MILLIS))
+                val ready = HostInvitationState.Ready(code, System.currentTimeMillis() + INVITATION_LIFETIME_MILLIS, relayLost.get())
+                shown.set(ready)
+                reporter.emit(ready)
+                if (relayLost.get() && !ready.relayLost) reporter.emit(ready.copy(relayLost = true))
                 stage = "await-guest"
                 val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(INVITATION_LIFETIME_MILLIS)
                 var arrived: Pair<HostNegotiation, String?>? = null
@@ -2258,6 +2295,7 @@ class PairingController(
                     if (System.nanoTime() >= deadline) throw PairingException(PairingErrorCode.EXPIRED)
                     arrived = runCatching { guest.get(200, TimeUnit.MILLISECONDS) }.getOrNull()
                 }
+                answered.set(true)
                 negotiation = arrived.first
                 waiting.remove(negotiation)
                 // The code is spent: stop the other route's listener right away.
@@ -2310,8 +2348,9 @@ class PairingController(
                 }
                 android.util.Log.w(
                     "KryptoPassPairing",
-                    "Invitation failed stage=$stage reason=${failure.javaClass.simpleName} " +
-                        "code=${(failure as? PairingException)?.code} outcome=$outcome",
+                    "Invitation failed stage=$stage reason=${failure.javaClass.simpleName}: ${failure.message?.take(80)} " +
+                        "code=${(failure as? PairingException)?.code} outcome=$outcome " +
+                        "at=${failure.stackTrace.firstOrNull { it.className.startsWith("org.kryptopass") }?.let { "${it.fileName}:${it.lineNumber}" }}",
                 )
             } finally {
                 op.pendingApproval?.complete(LocalDecision.CANCEL)
@@ -3148,6 +3187,9 @@ class PairingController(
         internal const val HELLO_TIMEOUT_NANOS = 30_000_000_000L
         internal const val TRUST_CHECK_INTERVAL_NANOS = 1_000_000_000L
         internal const val VAULT_KEYS_VERSION = 1
+        internal const val KEY_TRANSFER_UNAVAILABLE_NO_BIOMETRIC = 1
+        internal const val KEY_TRANSFER_UNAVAILABLE_STORE_FULL = 2
+        internal const val KEY_TRANSFER_UNAVAILABLE_OTHER = 3
         private const val MAX_VAULT_KEYS = 8
         private val PENDING_HELLO_GRACE_NANOS = TimeUnit.SECONDS.toNanos(20)
         private val STALE_MAINTENANCE_NANOS = TimeUnit.SECONDS.toNanos(30)

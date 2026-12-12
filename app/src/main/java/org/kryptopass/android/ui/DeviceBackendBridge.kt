@@ -42,8 +42,8 @@ sealed interface HostInvitationState {
 
     data object Preparing : HostInvitationState
     /** [code] is the QR text; it is a secret and must never be logged. */
-    data class Ready(val code: String, val expiresAtMillis: Long) : HostInvitationState {
-        override fun toString() = "Ready(expiresAtMillis=$expiresAtMillis)"
+    data class Ready(val code: String, val expiresAtMillis: Long, val relayLost: Boolean = false) : HostInvitationState {
+        override fun toString() = "Ready(expiresAtMillis=$expiresAtMillis, relayLost=$relayLost)"
     }
     /** A device answered the invitation; the code is spent. */
     data object Connecting : HostInvitationState

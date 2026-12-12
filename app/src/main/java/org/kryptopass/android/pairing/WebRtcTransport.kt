@@ -222,7 +222,13 @@ class WebRtcTransport private constructor(
             (resumeMode || durableLocalDeviceIdHex == null) &&
             (durableLocalId == null || DURABLE_DEVICE_ID.matches(durableLocalId) &&
                 durableLocalId != "0".repeat(64))
-        if (!validInternet && !validLan) {
+        // The answering side: the guest already reached us (LAN listener or relay room), so there
+        // is no address to dial and the session id comes from the pairing or resume exchange.
+        val validHost = hostNegotiation != null && host.isEmpty() && port == 0 && !resumeMode &&
+            sessionId == null && durableLocalDeviceIdHex == null && internetRoomHex == null &&
+            internetLocalDeviceIdHex == null && internetExpectedSessionIdBytes == null &&
+            (internetRelayOrigin == null || InternetTransportConfig.isValidRelayOrigin(internetRelayOrigin))
+        if (!validInternet && !validLan && !validHost) {
             sessionIdBytes.fill(0)
             internetExpectedSessionIdBytes?.fill(0)
             throw IllegalArgumentException("Invalid LAN transport parameters")

@@ -51,22 +51,38 @@ internal class HostedRoomStore(context: Context, profileName: String) {
 
 /** The host's signaling connection to a relay room, as a blocking socket. */
 internal class RelayHostSocket(client: OkHttpClient, url: String) : SignalingSocket {
+    private val LOG_TAG = DeviceHosting.LOG_TAG
     private val incoming = LinkedBlockingQueue<String>()
     private val closed = AtomicBoolean(false)
     private val socket: WebSocket = client.newWebSocket(
         Request.Builder().url(url).build(),
         object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                Log.i(LOG_TAG, "Relay host socket open http=${response.code}")
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (text.length > MAX_MESSAGE_CHARS || incoming.size >= MAX_QUEUED) {
+                    Log.w(LOG_TAG, "Relay host socket dropped chars=${text.length} queued=${incoming.size}")
                     close()
                 } else {
                     incoming.put(text)
                 }
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = close()
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                Log.i(LOG_TAG, "Relay host socket closing code=$code reason=${reason.take(80)}")
+            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = close()
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                Log.i(LOG_TAG, "Relay host socket closed code=$code reason=${reason.take(80)}")
+                close()
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.w(LOG_TAG, "Relay host socket failed http=${response?.code} error=${t.javaClass.simpleName}: ${t.message?.take(120)} cause=${t.cause?.javaClass?.simpleName}")
+                close()
+            }
         },
     )
 
@@ -279,7 +295,7 @@ internal class DeviceHosting(
     }
 
     companion object {
-        private const val LOG_TAG = "KryptoPassPairing"
+        const val LOG_TAG = "KryptoPassPairing"
         private const val SERVICE_TYPE = "_kryptopass._tcp."
         private const val POLL_MILLIS = 100L
         private const val IDLE_RETRY_MILLIS = 5_000L
