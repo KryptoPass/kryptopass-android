@@ -9,11 +9,15 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import org.kryptopass.android.ui.DeviceNetworkBlockReason
-import org.kryptopass.android.ui.DeviceNetworkPrivacyMode
 import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import org.kryptopass.android.ui.DeviceNetworkPrivacyState
 import org.kryptopass.android.ui.DeviceNetworkRoute
 import java.util.concurrent.atomic.AtomicBoolean
+import org.kryptopass.core.ffi.BlockReason
+import org.kryptopass.core.ffi.NetworkFacts
+import org.kryptopass.core.ffi.decideRoutes
+import org.kryptopass.core.ffi.NetworkSettings as FfiNetworkSettings
+import org.kryptopass.core.ffi.RouteKind as FfiRouteKind
 
 /** Stable, address-free input for the pure policy resolver. */
 internal data class EffectiveNetworkSnapshot(
@@ -42,40 +46,56 @@ internal sealed interface NetworkPrivacyDecision {
     data class Blocked(val reason: DeviceNetworkBlockReason) : NetworkPrivacyDecision
 }
 
-/** Pure resolver seam: it can be exercised with fake capabilities without Android networking. */
+/** Applies the network rule from the core (`kp-net`) to Android's network facts. */
 internal object NetworkPrivacyResolver {
+    /** The Internet decision, with the WebRTC adapter mask for the one route it may use. */
     fun resolve(
         settings: DeviceNetworkPrivacySettings,
         snapshot: EffectiveNetworkSnapshot,
     ): NetworkPrivacyDecision {
-        val vpn = snapshot.isVpn || snapshot.route == NetworkRouteKind.VPN
-        if (settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN && !vpn) {
-            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_REQUIRED)
+        val decision = decide(settings, snapshot)
+        decision.internetBlocked?.let { return NetworkPrivacyDecision.Blocked(it.toUi()) }
+        val route = when (decision.internetRoute) {
+            FfiRouteKind.WIFI -> NetworkRouteKind.WIFI
+            FfiRouteKind.CELLULAR -> NetworkRouteKind.CELLULAR
+            FfiRouteKind.ETHERNET -> NetworkRouteKind.ETHERNET
+            FfiRouteKind.VPN -> NetworkRouteKind.VPN
+            FfiRouteKind.OTHER, null -> return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.AMBIGUOUS_ROUTE)
         }
-        if (!snapshot.defaultPresent) {
-            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE)
-        }
-        if (!snapshot.hasInternet) {
-            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.INTERNET_UNAVAILABLE)
-        }
-        if (vpn) {
-            // Internet goes through the VPN only: WebRTC sees no other adapter, and the
-            // transport refuses any candidate whose address is not on the VPN interface.
-            // One VPN network with known addresses is required to make that check.
-            if (snapshot.sameRouteInternetNetworks != 1 || !snapshot.linkPropertiesKnown) {
-                return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE)
-            }
-            return NetworkPrivacyDecision.Allowed(networkIgnoreMaskFor(NetworkRouteKind.VPN))
-        }
-        if (!snapshot.inventoryKnown) {
-            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.NETWORK_INVENTORY_UNAVAILABLE)
-        }
-        if (snapshot.route !in SUPPORTED_PHYSICAL_ROUTES || snapshot.sameRouteInternetNetworks != 1 ||
-            snapshot.unknownInternetNetworkPresent || !snapshot.linkPropertiesKnown
-        ) {
-            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.AMBIGUOUS_ROUTE)
-        }
-        return NetworkPrivacyDecision.Allowed(networkIgnoreMaskFor(snapshot.route))
+        return NetworkPrivacyDecision.Allowed(networkIgnoreMaskFor(route))
+    }
+
+    /** Whether the local network may be used now. */
+    fun lanAllowed(settings: DeviceNetworkPrivacySettings, snapshot: EffectiveNetworkSnapshot): Boolean =
+        !settings.relayOnly && decide(settings, snapshot).lanBlocked == null
+
+    private fun decide(settings: DeviceNetworkPrivacySettings, snapshot: EffectiveNetworkSnapshot) =
+        decideRoutes(
+            FfiNetworkSettings(vpnOnly = settings.vpnOnly, lanWithVpn = settings.lanWithVpn),
+            NetworkFacts(
+                route = if (!snapshot.defaultPresent) null else when (snapshot.route) {
+                    NetworkRouteKind.WIFI -> FfiRouteKind.WIFI
+                    NetworkRouteKind.CELLULAR -> FfiRouteKind.CELLULAR
+                    NetworkRouteKind.ETHERNET -> FfiRouteKind.ETHERNET
+                    NetworkRouteKind.VPN -> FfiRouteKind.VPN
+                    NetworkRouteKind.NONE, NetworkRouteKind.OTHER, NetworkRouteKind.UNKNOWN -> FfiRouteKind.OTHER
+                },
+                hasInternet = snapshot.hasInternet,
+                vpn = snapshot.isVpn,
+                sameKindNetworks = snapshot.sameRouteInternetNetworks.coerceAtLeast(0).toUInt(),
+                unknownNetworkPresent = snapshot.unknownInternetNetworkPresent,
+                inventoryKnown = snapshot.inventoryKnown,
+                addressesKnown = snapshot.linkPropertiesKnown,
+            ),
+        )
+
+    private fun BlockReason.toUi(): DeviceNetworkBlockReason = when (this) {
+        BlockReason.VPN_REQUIRED -> DeviceNetworkBlockReason.VPN_REQUIRED
+        BlockReason.VPN_UNVERIFIABLE -> DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE
+        BlockReason.NO_ROUTE -> DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE
+        BlockReason.NO_INTERNET -> DeviceNetworkBlockReason.INTERNET_UNAVAILABLE
+        BlockReason.INVENTORY_UNAVAILABLE -> DeviceNetworkBlockReason.NETWORK_INVENTORY_UNAVAILABLE
+        BlockReason.AMBIGUOUS_ROUTE, BlockReason.LAN_OFF_WITH_VPN -> DeviceNetworkBlockReason.AMBIGUOUS_ROUTE
     }
 
     internal fun networkIgnoreMaskFor(route: NetworkRouteKind): Int {
@@ -117,26 +137,21 @@ internal class NetworkPrivacySettingsStore(context: Context) {
     @Synchronized
     fun readSettings(): DeviceNetworkPrivacySettings {
         return try {
-            val modeName = preferences.getString(KEY_MODE, null)
-            val mode = when (modeName) {
-                null -> DeviceNetworkPrivacyMode.FOLLOW_SYSTEM
-                "FOLLOW_SYSTEM" -> DeviceNetworkPrivacyMode.FOLLOW_SYSTEM
-                "REQUIRE_VPN" -> DeviceNetworkPrivacyMode.REQUIRE_VPN
-                else -> {
-                    healthy = false
-                    return DeviceNetworkPrivacySettings(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN)
-                }
-            }
-            val lan = preferences.getBoolean(KEY_LAN_ENABLED, true)
+            val defaults = DeviceNetworkPrivacySettings()
             // Relay-only is a debug tool; a release build never inherits it.
             val relayOnly = org.kryptopass.android.BuildConfig.DEBUG && preferences.getBoolean(KEY_RELAY_ONLY, false)
+            val settings = DeviceNetworkPrivacySettings(
+                vpnOnly = preferences.getBoolean(KEY_VPN_ONLY, defaults.vpnOnly),
+                lanWithVpn = preferences.getBoolean(KEY_LAN_WITH_VPN, defaults.lanWithVpn),
+                relayOnly = relayOnly,
+            )
             healthy = true
-            DeviceNetworkPrivacySettings(mode, lan, relayOnly)
+            settings
         } catch (_: Exception) {
             healthy = false
             // Corruption is fail-closed; do not silently turn a previously strict preference into
             // unrestricted Internet access.
-            DeviceNetworkPrivacySettings(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN)
+            DeviceNetworkPrivacySettings(vpnOnly = true)
         }
     }
 
@@ -144,8 +159,8 @@ internal class NetworkPrivacySettingsStore(context: Context) {
     fun saveSettings(settings: DeviceNetworkPrivacySettings): Boolean {
         val saved = try {
             preferences.edit()
-                .putString(KEY_MODE, settings.mode.name)
-                .putBoolean(KEY_LAN_ENABLED, settings.lanEnabled)
+                .putBoolean(KEY_VPN_ONLY, settings.vpnOnly)
+                .putBoolean(KEY_LAN_WITH_VPN, settings.lanWithVpn)
                 .putBoolean(KEY_RELAY_ONLY, settings.relayOnly)
                 .commit()
         } catch (_: Exception) {
@@ -156,9 +171,9 @@ internal class NetworkPrivacySettingsStore(context: Context) {
     }
 
     private companion object {
-        const val PREFERENCES = "kp_network_privacy_v1"
-        const val KEY_MODE = "mode"
-        const val KEY_LAN_ENABLED = "lan_enabled"
+        const val PREFERENCES = "kp_network_settings_v2"
+        const val KEY_VPN_ONLY = "vpn_only"
+        const val KEY_LAN_WITH_VPN = "lan_with_vpn"
         const val KEY_RELAY_ONLY = "relay_only"
     }
 }
@@ -431,7 +446,6 @@ internal class NetworkPrivacyController(
     }
 
     private fun resolveExplicitLanNetwork(host: String?): LanRoute? {
-        if (!settings.lanEnabled) return null
         val manager = connectivity ?: return null
         val networks = runCatching {
             @Suppress("DEPRECATION")
@@ -578,7 +592,7 @@ internal class NetworkPrivacyController(
                 generation = if (generation == Long.MAX_VALUE) 1L else generation + 1L
                 android.util.Log.i("KryptoPassRecovery", "phase=network_generation changed=${changes.joinToString("|")} " +
                     "route=${nextSample.snapshot.route} vpn=${nextSample.snapshot.isVpn} decision=$nextDecision " +
-                    "lan_enabled=${settings.lanEnabled} mode=${settings.mode}")
+                    "vpn_only=${settings.vpnOnly} lan_with_vpn=${settings.lanWithVpn}")
             }
             state = makeStateLocked()
             nextState = state
@@ -604,7 +618,7 @@ internal class NetworkPrivacyController(
             settings = settings,
             route = snap.route.toUiRoute(),
             vpnDetected = snap.isVpn,
-            lanAllowed = !settings.relayOnly && settings.lanEnabled,
+            lanAllowed = settingsStore.healthy && NetworkPrivacyResolver.lanAllowed(settings, snap),
             internetAllowed = decision is NetworkPrivacyDecision.Allowed,
             blockReason = reason,
             generation = generation,

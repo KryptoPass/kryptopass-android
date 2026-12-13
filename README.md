@@ -53,7 +53,7 @@ tocar una clave.
 | **Reconexión** | Cambio de Wi-Fi, nueva dirección o reinicio sin repetir QR/SAS para identidades ya autorizadas. |
 | **Sync de bóveda** | Ledger firmado, revisiones cifradas, conflictos visibles y nada de pérdidas silenciosas. |
 | **Claves OpenPGP** | Transferencia Desktop → Android en debug con aprobación local, contraseña, biometría y recibo con desafío. |
-| **Privacidad de red** | Con VPN, Internet sale solo por ella (comprobado candidato a candidato); «Exigir VPN» bloquea Internet sin VPN; la LAN es un ajuste aparte. |
+| **Privacidad de red** | Con VPN, Internet sale solo por ella (comprobado candidato a candidato); «Solo por VPN» bloquea Internet sin VPN; «Red local con VPN» decide la LAN mientras hay VPN. La regla vive en el núcleo (`kp-net`). |
 | **Interfaz** | Nueve tipos de entrada, TOTP, generador de contraseñas, bóveda por carpetas y pantallas de dispositivos. |
 
 ### Estado de madurez

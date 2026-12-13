@@ -544,7 +544,7 @@ class PairingController(
                     android.util.Log.i("KryptoPassRecovery", "phase=manual_route reason=no_route_and_no_discovery")
                     lastReconnectFailure = when {
                         !netState.lanAllowed && internetRoute == null ->
-                            "Sin ruta: activa Conexiones LAN. Este equipo no tiene ruta por Internet."
+                            "Sin ruta: activa «Red local con VPN». Este equipo aún no tiene ruta por Internet."
                         !netState.lanAllowed && !netState.internetAllowed -> "Sin ruta: LAN desactivada e Internet bloqueado."
                         !hasLanPermission() -> "Falta el permiso de red local."
                         else -> "No se encontró el equipo en la red local."

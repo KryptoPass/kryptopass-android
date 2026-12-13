@@ -51,6 +51,8 @@ import org.webrtc.RTCStatsCollectorCallback
 import org.webrtc.RTCStatsReport
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.kryptopass.core.ffi.CandidateVerdict
+import org.kryptopass.core.ffi.classifyCandidate
 
 /**
  * Debug LAN carrier for the pairing engine. A WebRTC connection only transports bytes; it does
@@ -1146,15 +1148,15 @@ class WebRtcTransport private constructor(
                     safeLines += normalizeInternetOfferConnection(line) ?: return null
                 }
                 line.startsWith("a=candidate:") -> {
-                    when (VpnCandidateCheck.classify(line, vpnAddresses)) {
-                        VpnCandidateCheck.Verdict.OFF_VPN_INTERFACE -> {
+                    when (classifyCandidate(line, vpnAddresses?.map { it.address })) {
+                        CandidateVerdict.OFF_VPN_INTERFACE -> {
                             // WebRTC gathered on another interface despite the VPN-only mask:
                             // sending anything would risk the real address, so fail closed.
                             android.util.Log.w("KryptoPassLan", "WebRTC candidate outside the VPN; offer refused")
                             return null
                         }
-                        VpnCandidateCheck.Verdict.UNVERIFIABLE -> continue
-                        VpnCandidateCheck.Verdict.OK -> Unit
+                        CandidateVerdict.UNVERIFIABLE -> continue
+                        CandidateVerdict.OK -> Unit
                     }
                     val safeCandidate = InternetSdpPrivacy.sanitizeCandidateLine(
                         line,

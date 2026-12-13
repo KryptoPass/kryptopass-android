@@ -112,16 +112,13 @@ data class DeviceInvitationPreview(
 /** Volatile presentation metadata; neither field grants authorization. */
 data class DeviceConnectionDetails(val transport: String, val addressFamily: String?)
 
-enum class DeviceNetworkPrivacyMode {
-    FOLLOW_SYSTEM,
-    REQUIRE_VPN,
-}
-
-/** Persisted locally and never supplied by a QR or remote peer. */
+/** The two network settings, persisted locally and never supplied by a QR or remote peer. */
 data class DeviceNetworkPrivacySettings(
-    val mode: DeviceNetworkPrivacyMode = DeviceNetworkPrivacyMode.FOLLOW_SYSTEM,
-    /** Direct connections on the local network, also while a VPN is active. */
-    val lanEnabled: Boolean = true,
+    /** Internet only through a VPN. */
+    val vpnOnly: Boolean = false,
+    /** The local network also while a VPN is on, if the VPN allows it. */
+    val lanWithVpn: Boolean = true,
+    /** Debug builds only: every Internet path through TURN. */
     val relayOnly: Boolean = false,
 )
 

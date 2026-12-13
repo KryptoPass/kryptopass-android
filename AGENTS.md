@@ -86,8 +86,9 @@ de peticiones, en `docs/historial-peticiones.md`.
   explícita sin fallback directo.
 - Respetar las rutas del sistema y la VPN del usuario; no añadir interfaces
   físicas arbitrarias a ICE. Con VPN, Internet sale solo por ella y cada
-  candidato local se comprueba contra sus direcciones; «Exigir VPN» bloquea
-  Internet sin VPN. La LAN es un ajuste aparte, activado por defecto también con
-  VPN. No modificar VPN ni firewall.
+  candidato local se comprueba contra sus direcciones. La regla vive en el
+  núcleo (`kp-net`, vía `kp-ffi`), no en Kotlin: «Solo por VPN» bloquea Internet
+  sin VPN; «Red local con VPN» (activado por defecto) permite la LAN con VPN.
+  Sin VPN la LAN siempre se usa. No modificar VPN ni firewall.
 - No atribuir seguridad de producción a que algo compile o funcione: pairing,
   reconexión, Sync y transferencia de claves siguen sin revisión independiente.

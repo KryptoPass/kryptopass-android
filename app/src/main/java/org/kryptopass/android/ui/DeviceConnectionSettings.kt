@@ -28,17 +28,16 @@ internal fun DevicePrivacyControls(
             return@Column
         }
         ToggleRow(
-            title = "Exigir VPN para Internet",
-            checked = state.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN,
-            subtitle = "Sin VPN no conecta por Internet. Con VPN, Internet siempre va por ella.",
-            onChecked = { required -> onChange(state.settings.copy(mode =
-                if (required) DeviceNetworkPrivacyMode.REQUIRE_VPN else DeviceNetworkPrivacyMode.FOLLOW_SYSTEM)) },
+            title = "Solo por VPN",
+            checked = state.settings.vpnOnly,
+            subtitle = "Internet solo a través de una VPN.",
+            onChecked = { onChange(state.settings.copy(vpnOnly = it)) },
         )
         ToggleRow(
-            title = "Conexiones LAN",
-            checked = state.settings.lanEnabled,
-            subtitle = "Directo con equipos de tu misma red, también con VPN.",
-            onChecked = { onChange(state.settings.copy(lanEnabled = it)) },
+            title = "Red local con VPN",
+            checked = state.settings.lanWithVpn,
+            subtitle = "Con la VPN activa, usar la red local si la VPN lo permite.",
+            onChecked = { onChange(state.settings.copy(lanWithVpn = it)) },
         )
         Text(connectionPrivacySummary(state), style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
         if (state.settings.relayOnly) {

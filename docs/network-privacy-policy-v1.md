@@ -169,25 +169,29 @@ por LAN en casa. Android se alinea con Desktop:
   VPN.
 - La máscara no basta como prueba: antes de enviar la oferta o la respuesta,
   cada candidato local se compara con las direcciones de la interfaz VPN
-  (`VpnCandidateCheck`). Un candidato `host`, o un `srflx`/`prflx` cuyo `raddr`
+  (`classify_candidate` de `kp-net`, vía `kp-ffi`). Un candidato `host`, o un `srflx`/`prflx` cuyo `raddr`
   no sea de la VPN, rechaza el SDP entero y lo registra sin direcciones. Los
   candidatos sin dirección comprobable (mDNS o `raddr` oculto) se descartan
   uno a uno. Los `relay` pasan; su socket base sale por las mismas interfaces
   ya comprobadas.
 - Solo se bloquea (`VPN_COVERAGE_UNVERIFIABLE`) si hay más de una red VPN o no
   se pueden leer sus direcciones.
-- «Exigir VPN para Internet»: sin VPN, Internet bloqueado (`VPN_REQUIRED`);
-  con VPN, funciona por ella. No cambia nada de la LAN.
-- «Conexiones LAN» viene activado por defecto, también con VPN: el destino es
-  un equipo de la propia red, la sesión va cifrada y autenticada con Noise, y
-  solo se expone la IP local a esa red. Se puede apagar.
+- «Solo por VPN»: sin VPN, Internet bloqueado (`VPN_REQUIRED`); con VPN,
+  funciona por ella. No cambia nada de la LAN.
+- «Red local con VPN» viene activado por defecto: con la VPN activa se usa la
+  LAN si la VPN lo permite. El destino es un equipo de la propia red, la sesión
+  va cifrada y autenticada con Noise, y solo se expone la IP local a esa red.
+  Sin VPN la LAN siempre se usa.
+- Desde 2026-12-13 la decisión la toma `kp-net::decide` (núcleo, vía
+  `kp-ffi::decide_routes`); Kotlin solo lee los datos de la red y aplica el
+  resultado. Los ajustes se guardan en `kp_network_settings_v2` sin migración.
 - «Usar solo retransmisión» queda en Diagnóstico, solo en builds debug; una
   build release ignora el valor guardado.
 - Ajustes muestra una línea de estado: «Internet por VPN · LAN activa», o el
   motivo concreto del bloqueo.
 
 Sigue sin ser un kill switch: si la VPN cae, el cambio de ruta invalida la
-sesión, y la reconexión usa la red que quede, salvo con «Exigir VPN».
+sesión, y la reconexión usa la red que quede, salvo con «Solo por VPN».
 
 ### LAN con una VPN no saltable (comprobado con Proton VPN, 2026-12-13)
 

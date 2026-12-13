@@ -17,7 +17,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kryptopass.android.ui.DeviceNetworkBlockReason
-import org.kryptopass.android.ui.DeviceNetworkPrivacyMode
 import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import java.net.InetAddress
 import java.util.UUID
@@ -31,13 +30,13 @@ class NetworkPrivacyPolicyTest {
         clearSettings(context)
         try {
             val defaults = NetworkPrivacySettingsStore(context).readSettings()
-            assertEquals(DeviceNetworkPrivacyMode.FOLLOW_SYSTEM, defaults.mode)
-            assertTrue("LAN starts enabled", defaults.lanEnabled)
+            assertFalse("Internet is not limited to a VPN by default", defaults.vpnOnly)
+            assertTrue("LAN with a VPN starts enabled", defaults.lanWithVpn)
             assertFalse("relay-only starts disabled", defaults.relayOnly)
 
             val expected = DeviceNetworkPrivacySettings(
-                mode = DeviceNetworkPrivacyMode.REQUIRE_VPN,
-                lanEnabled = false,
+                vpnOnly = true,
+                lanWithVpn = false,
                 relayOnly = true,
             )
             assertTrue(NetworkPrivacySettingsStore(context).saveSettings(expected))
@@ -71,15 +70,15 @@ class NetworkPrivacyPolicyTest {
 
             assertTrue(
                 controller.updateSettings(
-                    DeviceNetworkPrivacySettings(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN),
+                    DeviceNetworkPrivacySettings(vpnOnly = true),
                 ),
             )
-            assertTrue("LAN stays on with Exigir VPN", controller.isLanAllowed())
-            assertFalse("Exigir VPN without a VPN blocks Internet", controller.currentState().internetAllowed)
+            assertTrue("LAN stays on with Solo por VPN", controller.isLanAllowed())
+            assertFalse("Solo por VPN without a VPN blocks Internet", controller.currentState().internetAllowed)
 
             val lanExceptionSettings = DeviceNetworkPrivacySettings(
-                mode = DeviceNetworkPrivacyMode.REQUIRE_VPN,
-                lanEnabled = true,
+                vpnOnly = true,
+                lanWithVpn = true,
             )
             assertTrue(controller.updateSettings(lanExceptionSettings))
 
