@@ -46,17 +46,8 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true)
                 .setUserAuthenticationRequired(true)
-                .apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        setUserAuthenticationValidityDurationSeconds(-1)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        setInvalidatedByBiometricEnrollment(true)
-                    }
-                }
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                .setInvalidatedByBiometricEnrollment(true)
                 .build()
             generator.init(spec)
             val generated = generator.generateKey()
@@ -135,7 +126,7 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
             "Key check size=${keyInfo.keySize} origin=${keyInfo.origin} authRequired=${keyInfo.isUserAuthenticationRequired} " +
                 "validity=${keyInfo.userAuthenticationValidityDurationSeconds} " +
                 "enforcedByHardware=${keyInfo.isUserAuthenticationRequirementEnforcedBySecureHardware} " +
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "authType=${keyInfo.userAuthenticationType} " else "") +
+                "authType=${keyInfo.userAuthenticationType} " +
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "securityLevel=${keyInfo.securityLevel}"
                 else "insideSecureHardware=${@Suppress("DEPRECATION") keyInfo.isInsideSecureHardware}"),
         )
@@ -145,19 +136,16 @@ class AndroidKeystoreAeadKeyProvider : AeadKeyProvider {
             !keyInfo.blockModes.contentEquals(arrayOf(KeyProperties.BLOCK_MODE_GCM)) ||
             !keyInfo.encryptionPaddings.contentEquals(arrayOf(KeyProperties.ENCRYPTION_PADDING_NONE)) ||
             !keyInfo.isUserAuthenticationRequired ||
-            keyInfo.userAuthenticationValidityDurationSeconds !=
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) 0 else -1) ||
+            keyInfo.userAuthenticationValidityDurationSeconds != 0 ||
             !keyInfo.isUserAuthenticationRequirementEnforcedBySecureHardware
         ) {
             return false
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            keyInfo.userAuthenticationType != KeyProperties.AUTH_BIOMETRIC_STRONG
-        ) {
+        if (keyInfo.userAuthenticationType != KeyProperties.AUTH_BIOMETRIC_STRONG) {
             return false
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !keyInfo.isInvalidatedByBiometricEnrollment) {
+        if (!keyInfo.isInvalidatedByBiometricEnrollment) {
             return false
         }
 

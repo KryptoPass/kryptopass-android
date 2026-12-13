@@ -1,7 +1,6 @@
 package org.kryptopass.android.vault.storage
 
 import android.content.Context
-import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -31,7 +30,6 @@ internal class AndroidAtomicOpenPgpIdentityFile(
     private val reservationFile = File(directory, RESERVATION_NAME)
 
     fun read(): SecurityResult<ByteArray?> {
-        if (!supportsSecureStorage()) return failure(SecurityError.BACKEND_UNAVAILABLE)
         return guarded {
             withRecordLock {
                 ensureDirectory()
@@ -80,7 +78,6 @@ internal class AndroidAtomicOpenPgpIdentityFile(
 
     /** Holds a cross-process create reservation from preflight through biometric completion. */
     fun reserveCreate(): SecurityResult<OpenPgpIdentityCreationReservation> {
-        if (!supportsSecureStorage()) return failure(SecurityError.BACKEND_UNAVAILABLE)
         return guarded {
             ensureDirectory()
             val path = reservationFile.path
@@ -120,7 +117,6 @@ internal class AndroidAtomicOpenPgpIdentityFile(
         if (record.isEmpty() || record.size > MAX_RECORD_BYTES) {
             return failure(SecurityError.SIZE_LIMIT_EXCEEDED)
         }
-        if (!supportsSecureStorage()) return failure(SecurityError.BACKEND_UNAVAILABLE)
         return guarded {
             withRecordLock {
                 ensureDirectory()
@@ -168,7 +164,6 @@ internal class AndroidAtomicOpenPgpIdentityFile(
         if (record.isEmpty() || record.size > MAX_RECORD_BYTES) {
             return failure(SecurityError.SIZE_LIMIT_EXCEEDED)
         }
-        if (!supportsSecureStorage()) return failure(SecurityError.BACKEND_UNAVAILABLE)
         return guarded {
             withRecordLock {
                 ensureDirectory()
@@ -212,7 +207,6 @@ internal class AndroidAtomicOpenPgpIdentityFile(
      * phone" action; a missing record is success. The directory and lock files stay.
      */
     fun deleteRecord(): SecurityResult<Unit> {
-        if (!supportsSecureStorage()) return failure(SecurityError.BACKEND_UNAVAILABLE)
         return guarded {
             withRecordLock {
                 ensureDirectory()
@@ -320,9 +314,6 @@ internal class AndroidAtomicOpenPgpIdentityFile(
     }
 
     private fun openNoFollowCloexec(path: String, flags: Int, mode: Int): java.io.FileDescriptor {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
-            throw SecureStorageUnavailableException()
-        }
         return Os.open(path, flags or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, mode)
     }
 
@@ -347,15 +338,10 @@ internal class AndroidAtomicOpenPgpIdentityFile(
 
     private inline fun <T> guarded(block: () -> SecurityResult<T>): SecurityResult<T> = try {
         block()
-    } catch (_: SecureStorageUnavailableException) {
-        failure(SecurityError.BACKEND_UNAVAILABLE)
     } catch (_: Exception) {
         failure(SecurityError.STORAGE_FAILURE)
     }
 
-    private fun supportsSecureStorage(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
-
-    private class SecureStorageUnavailableException : Exception()
 
     private class HeldOpenPgpIdentityReservation(
         private val path: String,

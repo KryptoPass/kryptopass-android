@@ -14,7 +14,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        minSdk = 28
+        minSdk = 30
         consumerProguardFiles("consumer-rules.pro")
     }
 
@@ -67,7 +67,7 @@ abstract class CargoNdkBuild @Inject constructor(private val exec: ExecOperation
         val arguments = buildList {
             add("ndk")
             abis.get().forEach { abi -> add("-t"); add(abi) }
-            addAll(listOf("--platform", "28", "-o", outputDirectory.get().asFile.absolutePath))
+            addAll(listOf("--platform", "30", "-o", outputDirectory.get().asFile.absolutePath))
             addAll(listOf("build", "-p", "kp-ffi", "--locked"))
             if (release.get()) add("--release")
         }

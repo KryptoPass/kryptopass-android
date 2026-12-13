@@ -126,7 +126,7 @@ docs/           → protocolo, amenazas, evidencias y guías
 ### Requisitos
 
 - JDK 17.
-- Android SDK con `compileSdk`/`targetSdk` 37 (`minSdk` 23; debug 28).
+- Android SDK con `compileSdk`/`targetSdk` 37 (`minSdk` 30).
 - Python 3 y GnuPG para la fixture sintética de las builds debug.
 - [just](https://github.com/casey/just) (recomendado).
 - Gradle Wrapper incluido en el repositorio.

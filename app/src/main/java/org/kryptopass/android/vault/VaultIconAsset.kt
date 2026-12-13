@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import android.util.Base64
 import android.util.JsonReader
 import android.util.JsonToken
@@ -213,42 +212,20 @@ object VaultIconAssets {
     }
 
     private fun decodeSource(input: ByteArray): Bitmap {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(ByteBuffer.wrap(input))
-            return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                require(!info.isAnimated) { "icon_animated" }
-                val width = info.size.width
-                val height = info.size.height
-                require(width in 1..4096 && height in 1..4096) { "icon_input_dimensions" }
-                val scale = minOf(1f, MAX_DIMENSION.toFloat() / maxOf(width, height))
-                decoder.setTargetSize(
-                    maxOf(1, (width * scale).toInt()),
-                    maxOf(1, (height * scale).toInt()),
-                )
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
-            }
+        val source = ImageDecoder.createSource(ByteBuffer.wrap(input))
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            require(!info.isAnimated) { "icon_animated" }
+            val width = info.size.width
+            val height = info.size.height
+            require(width in 1..4096 && height in 1..4096) { "icon_input_dimensions" }
+            val scale = minOf(1f, MAX_DIMENSION.toFloat() / maxOf(width, height))
+            decoder.setTargetSize(
+                maxOf(1, (width * scale).toInt()),
+                maxOf(1, (height * scale).toInt()),
+            )
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
         }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(input, 0, input.size, bounds)
-        require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096) { "icon_input_dimensions" }
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_DIMENSION) sample *= 2
-        val sampled = BitmapFactory.decodeByteArray(
-            input, 0, input.size,
-            BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            },
-        ) ?: throw IllegalArgumentException("icon_decode")
-        val scale = minOf(1f, MAX_DIMENSION.toFloat() / maxOf(sampled.width, sampled.height))
-        if (scale >= 1f) return sampled
-        return Bitmap.createScaledBitmap(
-            sampled,
-            maxOf(1, (sampled.width * scale).toInt()),
-            maxOf(1, (sampled.height * scale).toInt()),
-            true,
-        ).also { if (it !== sampled) sampled.recycle() }
     }
 
     /** Drops every chunk outside the allowlist (for example an sRGB ICC profile) without touching pixels. */

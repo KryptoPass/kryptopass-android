@@ -28,11 +28,7 @@ class HostingService : Service() {
         )
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification(), type)
-            } else {
-                startForeground(NOTIFICATION_ID, notification())
-            }
+            startForeground(NOTIFICATION_ID, notification(), type)
         } catch (failure: RuntimeException) {
             // Android can refuse a restart from the background; the app starts it again when opened.
             android.util.Log.w("KryptoPassPairing", "Hosting service refused reason=${failure.javaClass.simpleName}")

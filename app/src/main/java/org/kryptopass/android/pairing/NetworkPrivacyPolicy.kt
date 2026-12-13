@@ -6,7 +6,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import org.kryptopass.android.ui.DeviceNetworkBlockReason
@@ -684,10 +683,8 @@ private class AndroidDebugNetworkSnapshotProvider(context: Context) : NetworkSna
             "$destinationAddress/$destinationPrefix|$gateway|$routeInterface|${route.isDefaultRoute}"
         }.sorted()
         val dnsServers = properties.dnsServers.mapNotNull { it.hostAddress }.sorted()
-        val privateDnsActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && properties.isPrivateDnsActive
-        val privateDnsServerName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            properties.privateDnsServerName
-        } else null
+        val privateDnsActive = properties.isPrivateDnsActive
+        val privateDnsServerName = properties.privateDnsServerName
         return LinkPropertiesFingerprintInput(
             interfaceName = properties.interfaceName,
             addresses = addresses,

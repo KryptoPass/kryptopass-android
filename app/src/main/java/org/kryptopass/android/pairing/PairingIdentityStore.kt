@@ -1,6 +1,5 @@
 package org.kryptopass.android.pairing
 
-import android.os.Build
 import android.os.Process
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -38,7 +37,6 @@ class PairingIdentityStore(context: android.content.Context) {
 
     /** Creates a profile only when both its encrypted record and Keystore alias are absent. */
     fun createNew(profileId: ProfileId, identity: DeviceIdentity): SecurityResult<Unit> = synchronized(LOCK) {
-        if (!isAvailable()) return@synchronized failure(SecurityError.BACKEND_UNAVAILABLE)
         val reservation = try {
             ensureDirectory()
             val file = recordFile(profileId)
@@ -99,7 +97,6 @@ class PairingIdentityStore(context: android.content.Context) {
 
     /** Loads a profile only when both its record and its matching Keystore key exist. */
     fun loadExisting(profileId: ProfileId): SecurityResult<DeviceIdentity> = synchronized(LOCK) {
-        if (!isAvailable()) return@synchronized failure(SecurityError.BACKEND_UNAVAILABLE)
         val record = when (val read = readRecord(profileId)) {
             is SecurityResult.Failure -> return@synchronized read
             is SecurityResult.Success -> read.value
@@ -145,7 +142,6 @@ class PairingIdentityStore(context: android.content.Context) {
     }
 
     fun profileState(profileId: ProfileId): SecurityResult<ProfileState> = synchronized(LOCK) {
-        if (!isAvailable()) return@synchronized failure(SecurityError.BACKEND_UNAVAILABLE)
         val record = when (val read = readRecord(profileId)) {
             is SecurityResult.Failure -> return@synchronized read
             is SecurityResult.Success -> read.value
@@ -218,7 +214,6 @@ class PairingIdentityStore(context: android.content.Context) {
         if (!allowed(profileId)) {
             return@synchronized failure(SecurityError.INVALID_PROFILE_ID)
         }
-        if (!isAvailable()) return@synchronized failure(SecurityError.BACKEND_UNAVAILABLE)
         try {
             val directoryPresent = directoryIsPresent()
             if (directoryPresent) {
@@ -457,7 +452,6 @@ class PairingIdentityStore(context: android.content.Context) {
     }
 
     private fun ensureDirectory() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) throw UnsupportedOperationException()
         val parent = directory.parentFile ?: throw IllegalStateException()
         if (!parent.isDirectory) throw IllegalStateException()
         if (!directory.exists() && !directory.mkdir() && !directory.isDirectory) throw IllegalStateException()
@@ -489,8 +483,6 @@ class PairingIdentityStore(context: android.content.Context) {
         }
         return stat
     }
-
-    private fun isAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
 
     private class MissingDebugKeyException : Exception()
 

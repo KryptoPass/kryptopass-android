@@ -1,7 +1,6 @@
 package org.kryptopass.android.security
 
 import android.content.Context
-import android.os.Build
 
 enum class CapabilityReadiness {
     DEVICE_CHECK_REQUIRED,
@@ -24,18 +23,10 @@ class AndroidSecurityGraph(context: Context) {
     private val applicationContext = context.applicationContext
 
     val capabilities = AndroidSecurityCapabilities(
-        encryptedProfileStorage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            CapabilityReadiness.DEVICE_CHECK_REQUIRED
-        } else {
-            CapabilityReadiness.UNAVAILABLE
-        },
+        encryptedProfileStorage = CapabilityReadiness.DEVICE_CHECK_REQUIRED,
         deviceIdentity = CapabilityReadiness.NOT_IMPLEMENTED,
         trustedPeers = CapabilityReadiness.NOT_IMPLEMENTED,
-        gpg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            CapabilityReadiness.DEVICE_CHECK_REQUIRED
-        } else {
-            CapabilityReadiness.UNAVAILABLE
-        },
+        gpg = CapabilityReadiness.DEVICE_CHECK_REQUIRED,
     )
 
     val encryptedProfileStore: EncryptedProfileStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

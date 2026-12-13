@@ -3,7 +3,6 @@ package org.kryptopass.android.pairing
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.os.Build
 import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
@@ -316,7 +315,6 @@ class TrustRepository(
     }
 
     private fun openExistingValidated(file: File): SQLiteDatabase {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw TrustStoreException()
         validateFilesystemRecord(file)
         val database = openDatabase(file, writable = false)
         try {
@@ -329,7 +327,6 @@ class TrustRepository(
     }
 
     private fun openExistingWritableValidated(file: File): SQLiteDatabase {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw TrustStoreException()
         validateFilesystemRecord(file)
         val database = openDatabase(file, writable = true)
         try {
@@ -407,7 +404,6 @@ class TrustRepository(
     }
 
     private fun openDatabase(file: File, writable: Boolean, create: Boolean = false): SQLiteDatabase {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw TrustStoreException()
         storageStep = if (writable) "open-writable" else "open-readonly"
         var flags = if (writable) SQLiteDatabase.OPEN_READWRITE else SQLiteDatabase.OPEN_READONLY
         if (create) flags = flags or SQLiteDatabase.CREATE_IF_NECESSARY
@@ -462,7 +458,6 @@ class TrustRepository(
     }
 
     private fun ensureDirectory() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw TrustStoreException()
         if (!directory.exists() && !directory.mkdir() && !directory.isDirectory) throw TrustStoreException()
         validateDirectory()
         Os.chmod(directory.path, DIRECTORY_MODE)

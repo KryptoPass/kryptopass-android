@@ -195,7 +195,6 @@ fun DevicesScreen(
         showCodeSheet = true
     }
     fun scanQr() {
-        if (Build.VERSION.SDK_INT < 24) { showNotice("Utiliza el código manual en esta versión de Android."); return }
         qrLauncher.launch("Escanea el QR de Dispositivos en Desktop")
     }
 

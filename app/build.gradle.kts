@@ -17,8 +17,9 @@ android {
 
     defaultConfig {
         applicationId = "org.kryptopass.android"
-        // SQLite's strict open parameters, which the vault store relies on, need API 28.
-        minSdk = 28
+        // API 30: Keystore keys bound to strong biometrics (setUserAuthenticationParameters),
+        // inline autofill suggestions, and SQLite's strict open parameters.
+        minSdk = 30
         targetSdk = 37
         versionCode = 4
         versionName = "0.1.0"

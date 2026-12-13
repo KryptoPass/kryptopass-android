@@ -1,7 +1,6 @@
 package org.kryptopass.android.security
 
 import android.content.Context
-import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -19,9 +18,7 @@ class AndroidAtomicFileProfileRecords(context: Context) : AtomicProfileRecords {
     private val directory = File(context.noBackupFilesDir, DIRECTORY_NAME)
 
     override fun read(profileId: ProfileId): SecurityResult<ByteArray?> =
-        if (!supportsSecureFileOpen()) {
-            failure(SecurityError.BACKEND_UNAVAILABLE)
-        } else guardedStorage {
+        guardedStorage {
             withProfileLock(profileId) {
                 ensureDirectory()
                 val base = baseFile(profileId)
@@ -64,9 +61,7 @@ class AndroidAtomicFileProfileRecords(context: Context) : AtomicProfileRecords {
     override fun reserveCreate(
         profileId: ProfileId,
     ): SecurityResult<ProfileCreationReservation> =
-        if (!supportsSecureFileOpen()) {
-            failure(SecurityError.BACKEND_UNAVAILABLE)
-        } else guardedStorage {
+        guardedStorage {
             ensureDirectory()
             val base = baseFile(profileId)
             val reservationPath = base.path + ".create.lock"
@@ -116,9 +111,6 @@ class AndroidAtomicFileProfileRecords(context: Context) : AtomicProfileRecords {
     ): SecurityResult<Unit> {
         if (record.isEmpty() || record.size > MAX_RECORD_BYTES) {
             return failure(SecurityError.SIZE_LIMIT_EXCEEDED)
-        }
-        if (!supportsSecureFileOpen()) {
-            return failure(SecurityError.BACKEND_UNAVAILABLE)
         }
         return guardedStorage {
             withProfileLock(profileId) {
@@ -259,23 +251,16 @@ class AndroidAtomicFileProfileRecords(context: Context) : AtomicProfileRecords {
 
     private inline fun <T> guardedStorage(block: () -> SecurityResult<T>): SecurityResult<T> = try {
         block()
-    } catch (_: SecureFileOpenUnavailableException) {
-        failure(SecurityError.BACKEND_UNAVAILABLE)
     } catch (_: Exception) {
         failure(SecurityError.STORAGE_FAILURE)
     }
 
-    private fun supportsSecureFileOpen(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1
-
-    /** Opens without following symlinks and prevents descriptor inheritance on API 27+. */
+    /** Opens without following symlinks and prevents descriptor inheritance. */
     private fun openNoFollowCloexec(
         path: String,
         flags: Int,
         mode: Int,
     ): java.io.FileDescriptor {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
-            throw SecureFileOpenUnavailableException()
-        }
         return Os.open(path, flags or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, mode)
     }
 
@@ -308,7 +293,6 @@ class AndroidAtomicFileProfileRecords(context: Context) : AtomicProfileRecords {
         }
     }
 
-    private class SecureFileOpenUnavailableException : Exception()
 
     private class HeldProfileCreationReservation(
         private val path: String,

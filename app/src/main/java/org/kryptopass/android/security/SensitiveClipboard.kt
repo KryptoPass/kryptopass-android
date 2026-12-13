@@ -54,15 +54,13 @@ object SensitiveClipboard {
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
         val token = UUID.randomUUID().toString()
         val clip = ClipData.newPlainText(LABEL, text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            clip.description.extras = PersistableBundle().apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                } else {
-                    putBoolean(LEGACY_SENSITIVE_KEY, true)
-                }
-                putString(TOKEN_KEY, token)
+        clip.description.extras = PersistableBundle().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            } else {
+                putBoolean(LEGACY_SENSITIVE_KEY, true)
             }
+            putString(TOKEN_KEY, token)
         }
         clipboard.setPrimaryClip(clip)
 
@@ -70,13 +68,9 @@ object SensitiveClipboard {
 
         val cleanup = Runnable {
             if (pendingToken != token) return@Runnable
-            val currentToken = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                runCatching {
-                    clipboard.primaryClipDescription?.extras?.getString(TOKEN_KEY)
-                }.getOrNull()
-            } else {
-                null
-            }
+            val currentToken = runCatching {
+                clipboard.primaryClipDescription?.extras?.getString(TOKEN_KEY)
+            }.getOrNull()
             if (currentToken == token || (currentToken == null && forceClearInBackground)) {
                 clear(clipboard)
             }
@@ -89,10 +83,6 @@ object SensitiveClipboard {
     }
 
     private fun clear(clipboard: ClipboardManager) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            clipboard.clearPrimaryClip()
-        } else {
-            clipboard.setPrimaryClip(ClipData.newPlainText(LABEL, ""))
-        }
+        clipboard.clearPrimaryClip()
     }
 }

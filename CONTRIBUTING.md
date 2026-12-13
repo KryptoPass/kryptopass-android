@@ -19,7 +19,7 @@ funcionalidad nueva.
 Requisitos:
 
 - JDK 17.
-- Android SDK con `compileSdk`/`targetSdk` 37 (`minSdk` 23; debug 28).
+- Android SDK con `compileSdk`/`targetSdk` 37 (`minSdk` 30).
 - Python 3 y GnuPG para la fixture sintética de debug.
 - [just](https://github.com/casey/just) (recomendado).
 

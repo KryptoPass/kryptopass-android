@@ -1,7 +1,6 @@
 package org.kryptopass.android.pairing
 
 import android.content.Context
-import android.os.Build
 import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
@@ -40,7 +39,6 @@ internal object TurnBrokerConfig {
 
     /** HTTP is accepted only for explicit loopback tests; production callers use the default. */
     fun load(context: Context, allowLocalHttpForTests: Boolean = false): LoadResult {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return LoadResult.Invalid
         val appContext = context.applicationContext
         val directory = appContext.noBackupFilesDir
         val file = java.io.File(directory, FILE_NAME)
