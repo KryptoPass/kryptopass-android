@@ -32,6 +32,7 @@ import org.kryptopass.protocol.v1.SyntheticKeyDecision
 import org.kryptopass.protocol.v1.SyntheticKeyOffer
 import org.kryptopass.protocol.v1.SyntheticKeyReceipt
 import org.kryptopass.protocol.v1.VaultKeys
+import org.kryptopass.protocol.v1.RouteAnnouncement
 
 /**
  * Turns the payload bytes the shared core already validated into the app's generated Wire message.
@@ -69,6 +70,7 @@ internal object WirePayloads {
         MessageType.MESSAGE_TYPE_APPROVAL_REQUEST -> ApprovalRequest.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> ApprovalResponse.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_APPROVAL_CANCEL -> ApprovalCancel.ADAPTER.decode(payload)
+        MessageType.MESSAGE_TYPE_ROUTE_ANNOUNCEMENT -> RouteAnnouncement.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_PAIRING_INVITE,
         MessageType.MESSAGE_TYPE_UNSPECIFIED,
         -> throw PairingException(PairingErrorCode.PROTOCOL)

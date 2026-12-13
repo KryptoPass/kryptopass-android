@@ -51,6 +51,23 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
         edit.commit()
     }
 
+    /**
+     * Saves the Internet route a peer announced in an authenticated session. The LAN record is
+     * kept; without one, the Internet route also becomes the peer's record so [findInternet] sees it.
+     */
+    fun saveInternet(route: RecoveryRoute): Boolean = synchronized(STORE_LOCK) {
+        if (route.relayOrigin == null || !isValid(route)) return@synchronized false
+        val key = KEY_PREFIX + route.remoteDeviceIdHex
+        val edit = preferences.edit().putString(INTERNET_PREFIX + route.remoteDeviceIdHex, encode(route))
+        if (!preferences.contains(key)) {
+            if (preferences.all.keys.count { it.startsWith(KEY_PREFIX) } >= MAX_PERSISTED_PEERS) {
+                return@synchronized false
+            }
+            edit.putString(key, encode(route))
+        }
+        edit.commit()
+    }
+
     fun find(deviceId: DeviceId, localDeviceId: ByteArray): RecoveryRoute? = synchronized(STORE_LOCK) {
         val remoteHex = deviceId.copyBytes().useBytes { it.toHex() }
         val localHex = localDeviceId.copyOf().useBytes { it.toHex() }

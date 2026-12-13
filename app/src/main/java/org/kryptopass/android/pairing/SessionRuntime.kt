@@ -95,6 +95,7 @@ import org.kryptopass.protocol.v1.SyntheticKeyDecision
 import org.kryptopass.protocol.v1.SyntheticKeyChunk
 import org.kryptopass.protocol.v1.SyntheticKeyComplete
 import org.kryptopass.protocol.v1.SyntheticKeyOffer
+import org.kryptopass.protocol.v1.RouteAnnouncement
 import org.kryptopass.sync.SyncSession
 import org.kryptopass.sync.SyncSessionFailure
 
@@ -977,6 +978,11 @@ internal class SessionRuntime(
                     if (pendingPongs.size >= PairingController.MAX_PENDING_PONGS) return protocolFailure()
                     pendingPongs.addLast(nonce)
                 }
+                MessageType.MESSAGE_TYPE_ROUTE_ANNOUNCEMENT -> {
+                    val route = decoded.payload as? RouteAnnouncement
+                    if (!connected || route == null) return protocolFailure()
+                    persistAnnouncedInternetRoute(route)
+                }
                 MessageType.MESSAGE_TYPE_VAULT_KEYS -> {
                     // Validated by the codec; this phone never acts on the peer's list.
                     if (!connected || remoteVaultKeysVersion < 1 || decoded.payload !is VaultKeys) {
@@ -1141,6 +1147,45 @@ internal class SessionRuntime(
     private fun disableIntentForRemoteUserRequest(): Boolean = synchronized(metadataTransitionLock) {
         humanStopRequested.set(true)
         owner.instrumentedTestMode || owner.disableRecoveryIntent(peerId)
+    }
+
+    /**
+     * The peer's Internet room, announced inside this authenticated session (LAN included), so
+     * a phone paired at home can reconnect from outside. Routing only; Noise still authenticates.
+     * A bad value is dropped and logged, never fatal: the session itself stays valid.
+     */
+    private fun persistAnnouncedInternetRoute(route: RouteAnnouncement) {
+        synchronized(metadataTransitionLock) {
+            if (owner.instrumentedTestMode) return
+            if (humanStopRequested.get() || !isCurrent()) {
+                android.util.Log.i("KryptoPassRecovery", "phase=route_announcement reason=session_not_current")
+                return
+            }
+            val roomHex = route.room.hex()
+            if (route.room.size != 32 || roomHex.all { it == '0' } ||
+                !InternetTransportConfig.isValidRelayOrigin(route.relay_origin)
+            ) {
+                android.util.Log.w("KryptoPassRecovery", "phase=route_announcement reason=invalid_route")
+                return
+            }
+            val localId = session.localDeviceId()
+            try {
+                val record = RecoveryRoute(
+                    remoteDeviceIdHex = owner.deviceIdHex(peerId),
+                    localDeviceIdHex = with(owner) { localId.toLowerHex() },
+                    host = "",
+                    port = 0,
+                    durableMode = false,
+                    enabled = true,
+                    relayOrigin = route.relay_origin,
+                    roomHex = roomHex,
+                )
+                val saved = owner.recoveryMetadata.saveInternet(record)
+                android.util.Log.i("KryptoPassRecovery", "phase=route_announcement saved=$saved")
+            } finally {
+                localId.fill(0)
+            }
+        }
     }
 
     /** Only a Noise-authenticated SessionHello may commit routing metadata. */
