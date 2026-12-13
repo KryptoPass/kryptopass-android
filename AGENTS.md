@@ -6,9 +6,9 @@ Android es un igual de Desktop (`../kryptopass-desktop`), nunca su cliente: tien
 identidad y bóveda propias y no depende de otro dispositivo. Mismas capas que
 Desktop con prácticas de Android: `sync-core`, `vault-core`, `vault-store`,
 `peers`, capa de aplicación y UI. El formato común está en
-`../kryptopass-desktop/docs/sync/contrato.md` (resumen en `docs/sync-contract.md`):
+`../kryptopass-desktop/docs/sin-revisar/sync/contrato.md` (resumen en `docs/sync-contract.md`):
 cualquier cambio de formato se registra ahí antes de implementarlo en un lado.
-Lo pendiente está en `../kryptopass-desktop/docs/pendientes.md`; el historial
+Lo pendiente está en `../kryptopass-desktop/docs/hoja-de-ruta.md`; el historial
 de peticiones, en `docs/historial-peticiones.md`.
 
 ## Cómo trabajar
@@ -29,9 +29,17 @@ de peticiones, en `docs/historial-peticiones.md`.
 
 ## Backend
 
-- Backend 100% Kotlin, sin Rust ni JNI propios. Se reutilizan el contrato de
-  bytes y los vectores de Desktop, no su runtime. Única excepción: el SDK WebRTC
-  estándar.
+- Núcleo compartido en Rust vía UniFFI (`kp-ffi` en `../kryptopass-core`,
+  módulo Gradle `core-ffi`): protocolo, identidad, pairing, OpenPGP, Sync,
+  plantillas y bóveda, en el orden de
+  `../kryptopass-desktop/docs/plan-openpgp-y-nucleo-compartido.md`. Kotlin
+  implementa lo propio de Android detrás de interfaces de callback: UI,
+  custodia (Keystore + biometría), transporte (SDK de WebRTC), red y VPN,
+  servicios. Sin JNI escrito a mano: solo el que genera UniFFI. Sin
+  migraciones: al sustituir un módulo se borra el de Kotlin y se reinstala.
+- `core-ffi` compila el `.so` y sus interfaces de Kotlin en el mismo build
+  (`cargo-ndk`, NDK fijado en su `build.gradle.kts`): solo `arm64-v8a` en debug,
+  varias ABI en release, `-Pkp.ffi.abis=…` para cambiarlo. Receta: `just core-ffi`.
 - Primitivas y protocolos con bibliotecas estándar; nunca implementar a mano
   Noise, AES-GCM, HKDF ni Ed25519.
 - El teléfono invita y acepta conexiones siempre con la app abierta y, si el

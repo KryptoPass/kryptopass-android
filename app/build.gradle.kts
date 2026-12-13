@@ -90,6 +90,8 @@ dependencies {
     implementation(project(":vault-core"))
     implementation(project(":vault-store"))
     implementation(project(":template-core"))
+    implementation(project(":core-ffi"))
+    implementation(libs.kotlinx.coroutines.android)
     implementation("io.github.zxing-cpp:android:3.1.1")
     implementation("io.nayuki:qrcodegen:1.8.0")
     implementation("com.google.zxing:core:3.5.4")

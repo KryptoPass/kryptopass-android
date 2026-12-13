@@ -16,6 +16,8 @@ androidxBiometric = "1.1.0"
 junit = "4.13.2"
 gson = "2.14.0"
 torann = "0.3.1"
+jna = "5.19.1"
+kotlinxCoroutines = "1.11.0"
 zxcvbn = "1.9.0"
 onetimepassword = "3.0.0"
 androidxTest = "1.7.0"
@@ -41,6 +43,8 @@ pgpainless-core = { module = "org.pgpainless:pgpainless-core", version.ref = "pg
 junit = { module = "junit:junit", version.ref = "junit" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 torann = { module = "com.stonygrey:torann", version.ref = "torann" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 zxcvbn = { module = "com.nulab-inc:zxcvbn", version.ref = "zxcvbn" }
 onetimepassword = { module = "dev.turingcomplete:kotlin-onetimepassword", version.ref = "onetimepassword" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTest" }

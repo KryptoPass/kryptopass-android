@@ -10,6 +10,10 @@ prepare-synthetic-sync-fixture:
 build:
     ./gradlew assembleDebug
 
+# Núcleo Rust compartido (kp-ffi) y sus interfaces de Kotlin; solo arm64-v8a salvo que se pidan otras ABI.
+core-ffi abis="arm64-v8a":
+    ./gradlew :core-ffi:assembleDebug -Pkp.ffi.abis={{ quote(abis) }}
+
 install device:
     adb -s {{ quote(device) }} install -r -d app/build/outputs/apk/debug/app-debug.apk
     adb -s {{ quote(device) }} shell am start -n org.kryptopass.android.preview/org.kryptopass.android.MainActivity
