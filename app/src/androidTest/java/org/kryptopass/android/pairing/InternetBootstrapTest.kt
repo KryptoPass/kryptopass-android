@@ -18,92 +18,9 @@ import okio.ByteString.Companion.toByteString
 import org.kryptopass.protocol.v1.PairingInvite
 import org.kryptopass.devicecore.DeviceId
 
-/** Real-Android parser and isolated routing-metadata contract checks. */
+/** Real-Android isolated routing-metadata contract checks. */
 @RunWith(AndroidJUnit4::class)
 class InternetBootstrapTest {
-    @Test
-    fun internetReconnectPreservesPinnedIdentityAndRoutingFieldsAndCloseClearsOwnedBytes() {
-        val result = PairingBootstrapParser.parse(internetReconnectCode(), NOW_MS)
-        assertTrue("valid Internet reconnect parses", result is BootstrapParseResult.Success)
-        val bootstrap = (result as BootstrapParseResult.Success).value
-        assertTrue("Internet reconnect creates a reconnect bootstrap", bootstrap is PairingBootstrap.Reconnect)
-        val reconnect = bootstrap as PairingBootstrap.Reconnect
-
-        try {
-            assertEquals(PairingCarrier.INTERNET_WEBRTC, reconnect.carrier)
-            assertEquals(RELAY, reconnect.relayOrigin)
-            assertEquals("", reconnect.host)
-            assertEquals(0, reconnect.port)
-            assertBytesEqual(SESSION_ID, reconnect.copySessionId())
-            assertBytesEqual(ROOM_ID, checkNotNull(reconnect.copyRoomId()))
-            assertBytesEqual(DEVICE_ID, reconnect.copyExpectedDeviceId())
-        } finally {
-            reconnect.close()
-        }
-
-        assertBytesCleared(reconnect.copySessionId())
-        assertBytesCleared(checkNotNull(reconnect.copyRoomId()))
-        assertBytesCleared(reconnect.copyExpectedDeviceId())
-    }
-
-    @Test
-    fun internetPairInvitationParsesFromTheExistingFixedInvitationVector() {
-        // The QR carries a PairingInvite exactly as the shared core encodes it.
-        val qrBytes = PairingInvite(
-            invite_id = INVITE_ID.decodeHex().toByteString(),
-            single_use_token = INVITE_TOKEN.decodeHex().toByteString(),
-            expires_at_unix_ms = EXPIRES_AT_MS,
-            protocol_version = 1,
-        ).encode()
-        val encodedInvite = try {
-            encodeOuterBase64(qrBytes)
-        } finally {
-            qrBytes.fill(0)
-        }
-        val result = PairingBootstrapParser.parse(
-            internetCode(kind = "pair", data = encodedInvite),
-            NOW_MS,
-        )
-        assertTrue("valid fixed Internet invitation parses", result is BootstrapParseResult.Success)
-        val bootstrap = (result as BootstrapParseResult.Success).value
-        assertTrue("pair code creates a pairing bootstrap", bootstrap is PairingBootstrap.Pairing)
-        val pairing = bootstrap as PairingBootstrap.Pairing
-
-        try {
-            assertEquals(PairingCarrier.INTERNET_WEBRTC, pairing.carrier)
-            assertEquals(RELAY, pairing.relayOrigin)
-            assertEquals("", pairing.host)
-            assertEquals(0, pairing.port)
-            assertBytesEqual(SESSION_ID, pairing.copySessionId())
-            assertBytesEqual(ROOM_ID, checkNotNull(pairing.copyRoomId()))
-            assertBytesEqual(INVITE_ID, PairingInvite.ADAPTER.decode(pairing.invitation.toQrBytes()).invite_id.toByteArray())
-        } finally {
-            pairing.close()
-        }
-        assertBytesCleared(pairing.copySessionId())
-        assertBytesCleared(checkNotNull(pairing.copyRoomId()))
-        assertTrue(
-            "closing the bootstrap closes its bearer-token invitation",
-            runCatching { pairing.invitation.toQrBytes() }.exceptionOrNull() is IllegalStateException,
-        )
-    }
-
-    @Test
-    fun internetParserRejectsDuplicateAndExtraFieldsNoncanonicalBase64AndPublicWs() {
-        val reconnectJson = internetReconnectJson()
-        assertMalformed(encodeInternetJson(reconnectJson.replaceFirst("\"v\":1", "\"v\":1,\"v\":1")))
-        assertMalformed(encodeInternetJson(reconnectJson.dropLast(1) + ",\"extra\":true}"))
-        assertMalformed(paddedInternetCode(reconnectJson))
-        assertMalformed(internetCode(relay = "ws://signal.kryptopass.org"))
-    }
-
-    @Test
-    fun internetParserRejectsZeroRoomSessionAndPinnedDeviceIds() {
-        assertMalformed(internetCode(room = ZERO_ROOM_ID))
-        assertMalformed(internetCode(session = ZERO_SESSION_ID))
-        assertMalformed(internetCode(data = ZERO_DEVICE_ID))
-    }
-
     @Test
     fun internetRouteV2PersistsReopensBoundToLocalIdentityAndRetainsDisableIntent() =
         withIsolatedStore { context, profileName, store ->
@@ -174,73 +91,6 @@ class InternetBootstrapTest {
                 remoteId.fill(0)
             }
         }
-
-    private fun assertMalformed(code: String) {
-        assertEquals(
-            BootstrapParseResult.Failure(BootstrapFailure.MALFORMED),
-            PairingBootstrapParser.parse(code, NOW_MS),
-        )
-    }
-
-    private fun internetReconnectCode(): String = internetCode()
-
-    private fun internetCode(
-        relay: String = RELAY,
-        room: String = ROOM_ID,
-        session: String = SESSION_ID,
-        kind: String = "reconnect",
-        data: String = DEVICE_ID,
-    ): String = encodeInternetJson(
-        """{"v":1,"relay":"$relay","room":"$room","session":"$session","kind":"$kind","data":"$data"}""",
-    )
-
-    private fun internetReconnectJson(): String =
-        """{"v":1,"relay":"$RELAY","room":"$ROOM_ID","session":"$SESSION_ID","kind":"reconnect","data":"$DEVICE_ID"}"""
-
-    private fun paddedInternetCode(json: String): String {
-        var value = json
-        while (value.toByteArray(StandardCharsets.UTF_8).size % 3 == 0) value += " "
-        val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        return try {
-            val padded = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP)
-            assertTrue("fixture should have Base64 padding", padded.endsWith('='))
-            "kpnet1:$padded"
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun encodeInternetJson(json: String): String {
-        val bytes = json.toByteArray(StandardCharsets.UTF_8)
-        return try {
-            "kpnet1:${encodeOuterBase64(bytes)}"
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun encodeOuterBase64(bytes: ByteArray): String = Base64.encodeToString(
-        bytes,
-        Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
-    )
-
-    private fun assertBytesEqual(expectedHex: String, actual: ByteArray) {
-        val expected = expectedHex.decodeHex()
-        try {
-            assertArrayEquals(expected, actual)
-        } finally {
-            expected.fill(0)
-            actual.fill(0)
-        }
-    }
-
-    private fun assertBytesCleared(actual: ByteArray) {
-        try {
-            assertArrayEquals(ByteArray(actual.size), actual)
-        } finally {
-            actual.fill(0)
-        }
-    }
 
     private fun withIsolatedStore(block: (Context, String, RecoveryMetadataStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext

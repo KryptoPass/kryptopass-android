@@ -3,7 +3,6 @@ package org.kryptopass.peers
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.Socket
-import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -165,24 +164,6 @@ class LanSignalingTest {
         val connection = accepted.get(5, TimeUnit.SECONDS)!!
         socket.getOutputStream().write(maskedFrame(8, ByteArray(0)))
         assertNull(connection.receiveText(5_000))
-    }
-
-    @Test
-    fun bootstrapTextsMatchWhatTheScannerExpects() {
-        val session = ByteArray(16) { 1 }
-        val invite = ByteArray(8) { 2 }
-        val room = ByteArray(32) { 3 }
-        fun decoded(text: String) = String(Base64.getUrlDecoder().decode(text.substringAfter(':')))
-        val net = PairingBootstrapText.encode(session, invite, null, 0, "wss://r.example", room)
-        assertTrue(net.startsWith("kpnet1:"))
-        assertEquals(
-            """{"v":1,"relay":"wss://r.example","room":"${"03".repeat(32)}","session":"${"01".repeat(16)}","kind":"pair","data":"AgICAgICAgI"}""",
-            decoded(net),
-        )
-        val lan = PairingBootstrapText.encode(session, invite, "192.168.1.5", 4000, null, null)
-        assertTrue(lan.startsWith("kplan1:"))
-        assertTrue(decoded(lan).contains(""""host":"192.168.1.5","port":4000"""))
-        assertTrue(PairingBootstrapText.encode(session, invite, "192.168.1.5", 4000, "wss://r.example", room).startsWith("kpauto1:"))
     }
 
 }

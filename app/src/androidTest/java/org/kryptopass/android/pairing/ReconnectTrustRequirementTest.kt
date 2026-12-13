@@ -1,10 +1,8 @@
 package org.kryptopass.android.pairing
 
 import android.content.Context
-import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -167,22 +165,24 @@ class ReconnectTrustRequirementTest {
         }
     }
 
-    private fun validLanReconnectCode(deviceId: ByteArray): String {
-        val json = """{"v":1,"host":"192.168.1.44","port":41234,"session":"0102030405060708090a0b0c0d0e0f10","kind":"reconnect","data":"${deviceId.toLowerHex()}"}"""
-        val bytes = json.toByteArray(StandardCharsets.UTF_8)
-        return try {
-            "kplan1:" + Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-        } finally {
-            bytes.fill(0)
-        }
-    }
+    private fun validLanReconnectCode(deviceId: ByteArray): String =
+        org.kryptopass.core.ffi.encodePairingOffer(
+            org.kryptopass.core.ffi.FfiPairingOffer(
+                sessionId = "0102030405060708090a0b0c0d0e0f10".decodeHex(),
+                invitation = null,
+                reconnectDeviceId = deviceId.copyOf(),
+                lan = listOf(
+                    org.kryptopass.core.ffi.FfiLanEndpoint(byteArrayOf(192.toByte(), 168.toByte(), 1, 44), 41234.toUShort()),
+                ),
+                relayOrigin = null,
+                room = null,
+            ),
+        )
 
     private fun <T> successfulValue(result: SecurityResult<T>): T = when (result) {
         is SecurityResult.Success -> result.value
         is SecurityResult.Failure -> error("isolated profile storage operation failed: ${result.code}")
     }
-
-    private fun ByteArray.toLowerHex(): String = joinToString(separator = "") { "%02x".format(it) }
 
     private fun String.decodeHex(): ByteArray = ByteArray(length / 2) { index ->
         substring(index * 2, index * 2 + 2).toInt(16).toByte()

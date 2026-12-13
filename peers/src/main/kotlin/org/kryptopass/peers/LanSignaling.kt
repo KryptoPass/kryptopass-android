@@ -13,6 +13,9 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.Base64
+import org.kryptopass.core.ffi.FfiLanEndpoint
+import org.kryptopass.core.ffi.FfiPairingOffer
+import org.kryptopass.core.ffi.encodePairingOffer
 
 /**
  * The WebSocket a device on the same network signals through when this device hosts, the phone's
@@ -209,18 +212,12 @@ class LanSignalingConnection internal constructor(
     }
 }
 
-/** The texts a guest scans or types to answer an invitation, as Desktop writes them. */
+/** The `kp2:` text a guest scans or types to answer this phone's invitation, as Desktop writes it. */
 object PairingBootstrapText {
-    private val encoder = Base64.getUrlEncoder().withoutPadding()
-
-    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
-    private fun quote(text: String): String {
-        require(text.none { it == '"' || it == '\\' || it.code < 0x20 }) { "bootstrap_text" }
-        return "\"$text\""
-    }
-
-    /** `kpauto1` with a LAN address and the relay, `kpnet1` without one, `kplan1` without a relay. */
+    /**
+     * Encodes the offer through the shared core. [lanHost] must be a numeric LAN literal (no DNS
+     * lookup happens); [relayOrigin] and [roomId] go together.
+     */
     fun encode(
         sessionId: ByteArray,
         invitationBytes: ByteArray,
@@ -231,24 +228,21 @@ object PairingBootstrapText {
     ): String {
         require(lanHost != null || relayOrigin != null) { "bootstrap_route" }
         require((relayOrigin == null) == (roomId == null)) { "bootstrap_relay" }
-        val fields = ArrayList<String>()
-        fields += "\"v\":1"
-        if (lanHost != null) {
-            fields += "\"host\":${quote(lanHost)}"
-            fields += "\"port\":$lanPort"
-        }
-        if (relayOrigin != null) {
-            fields += "\"relay\":${quote(relayOrigin)}"
-            fields += "\"room\":${quote(hex(checkNotNull(roomId)))}"
-        }
-        fields += "\"session\":${quote(hex(sessionId))}"
-        fields += "\"kind\":\"pair\""
-        fields += "\"data\":${quote(encoder.encodeToString(invitationBytes))}"
-        val prefix = when {
-            lanHost != null && relayOrigin != null -> "kpauto1"
-            relayOrigin != null -> "kpnet1"
-            else -> "kplan1"
-        }
-        return prefix + ":" + encoder.encodeToString(fields.joinToString(",", "{", "}").toByteArray(Charsets.UTF_8))
+        val lan = lanHost?.let { host ->
+            require(host.isNotEmpty() && host.all { it.isDigit() || it == '.' || it == ':' || it in 'a'..'f' || it in 'A'..'F' }) {
+                "bootstrap_host"
+            }
+            listOf(FfiLanEndpoint(InetAddress.getByName(host).address, lanPort.toUShort()))
+        }.orEmpty()
+        return encodePairingOffer(
+            FfiPairingOffer(
+                sessionId = sessionId.copyOf(),
+                invitation = invitationBytes.copyOf(),
+                reconnectDeviceId = null,
+                lan = lan,
+                relayOrigin = relayOrigin,
+                room = roomId?.copyOf(),
+            ),
+        )
     }
 }

@@ -47,7 +47,7 @@ No pedir el nombre para habilitar pairing: es una preferencia local opcional.
 ## QR y código de conexión
 
 Qt genera el QR localmente a partir del **bootstrap exacto**, sin archivo temporal:
-`kplan1:<base64url(JSON)>` para LAN o `kpdev1`/`kpdevr1` para emulador.
+`kp2:<base64url(PairingOffer)>`, el mismo para LAN, Internet y emulador.
 No hay un nuevo formato «QT» ni hay que agregar `kryptopass://`, JSON extra,
 base64 doble, nombre de dispositivo o claves OpenPGP al contenido escaneado.
 

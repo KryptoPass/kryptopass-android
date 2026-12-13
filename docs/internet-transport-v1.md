@@ -7,15 +7,17 @@ la autorización pertenece a Noise, las identidades guardadas y el SAS humano.
 
 ## Localizador y señalización
 
-`kpnet1:` seguido de JSON UTF-8 en base64url canónico sin padding. Máximo 4096
-caracteres de código y 2048 bytes JSON. Exactamente estos campos, sin duplicados:
+Un único formato de QR para todas las rutas: `kp2:` seguido de un mensaje
+Protobuf `PairingOffer` (`protocol.proto`) en base64url sin padding, como
+máximo 2048 caracteres. Lo codifica y valida el núcleo (`kp-protocol`); Android
+lo usa a través de `kp-ffi` (`decode_pairing_offer`, `encode_pairing_offer`).
+Lleva la versión (2), la sesión (16 bytes no nulos), la invitación Protobuf o,
+para reconectar, el DeviceId del equipo que ofrece, hasta 16 direcciones LAN
+con su puerto en el orden de prueba y, opcionalmente, el servidor `wss://` con
+su sala de 32 bytes. Los formatos `kpdev1`, `kpdevr1`, `kplan1`, `kpnet1` y
+`kpauto1` ya no existen.
 
-```json
-{"v":1,"relay":"wss://signal.kryptopass.org","room":"<64 hex minúsculas>","session":"<32 hex minúsculas>","kind":"pair","data":"<invitación Protobuf base64url>"}
-```
-
-kind=reconnect usa el DeviceId Desktop hex64 como data. Room aleatorio de
-32 bytes y session de 16 bytes, ambos no nulos. El localizador y la invitación
+Room aleatorio de 32 bytes y session de 16 bytes, ambos no nulos. El localizador y la invitación
 se intercambian por QR/código fuera del relay. El token de invitación nunca se
 envía por señalización. URL de relay: origen wss://, host DNS/IP literal, puerto
 opcional; sin usuario, contraseña, query, fragmento ni path salvo /. Solo tests
@@ -96,9 +98,8 @@ operativo. Ambos extremos deben disponer de una configuración compatible.
 Despliegue dedicado, estado y retirada: [operación del relay](../../kryptopass-relay/OPERATIONS.es.md).
 El repositorio del relay es independiente y no contiene credenciales Cloudflare.
 Las apps conservan identidad y confianza al actualizar. Para habilitar Internet
-en un peer LAN existente se genera una primera reconexión con QR `kpnet1`;
-no requiere otro SAS si las claves coinciden. Después la ruta autenticada se
-puede reutilizar. Un código por sí solo no añade un peer al trust store.
+en un peer emparejado por LAN basta una sesión: Desktop anuncia su servidor y
+sala con `RouteAnnouncement` y el teléfono la guarda. Un código por sí solo no añade un peer al trust store.
 
 ## Selección de ruta durable
 

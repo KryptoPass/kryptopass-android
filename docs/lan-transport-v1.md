@@ -25,29 +25,24 @@ No se transfieren credenciales ni claves OpenPGP en este laboratorio.
 
 ## Invitación y localización
 
-El código es `kplan1:<base64url-sin-padding(JSON-UTF8)>`. El objeto contiene
-exactamente seis campos:
+Un único formato de QR para todas las rutas: `kp2:` seguido de un mensaje
+Protobuf `PairingOffer` (`protocol.proto`) en base64url sin padding, como
+máximo 2048 caracteres. Lo codifica y valida el núcleo (`kp-protocol`); Android
+lo usa a través de `kp-ffi` (`decode_pairing_offer`, `encode_pairing_offer`).
+Lleva la versión (2), la sesión (16 bytes no nulos), la invitación Protobuf o,
+para reconectar, el DeviceId del equipo que ofrece, hasta 16 direcciones LAN
+con su puerto en el orden de prueba y, opcionalmente, el servidor `wss://` con
+su sala de 32 bytes. Los formatos `kpdev1`, `kpdevr1`, `kplan1`, `kpnet1` y
+`kpauto1` ya no existen.
 
-```json
-{"v":1,"host":"192.168.1.20","port":49152,"session":"00000000000000000000000000000001","kind":"reconnect","data":"<device-id-Desktop-hex64>"}
-```
+El teléfono prueba todas las direcciones a la vez (Happy Eyeballs, RFC 8305:
+una conexión TCP por dirección, 250 ms entre una y otra) y usa la primera que
+responde; si ninguna responde en 3 s y el código trae servidor, pasa por él.
+Una oferta cuyas direcciones son todas `127.0.0.1` y sin servidor es el modo
+emulador (debug): Android conecta a `10.0.2.2` por el puente TCP.
 
-- `v`: entero 1.
-- `host`: IP literal admitida, sin esquema, DNS ni puerto.
-- `port`: entero decimal de 1 a 65535.
-- `session`: 16 bytes no nulos, en 32 caracteres hexadecimales minúsculos.
-- `kind`: `pair` o `reconnect`.
-- `data`: para `pair`, los bytes Protobuf PairingInvite ya definidos, en base64url
-  canónico sin padding; para `reconnect`, el DeviceId de Desktop en hex64.
-
-El JSON decodificado ocupa como máximo 2048 bytes; el código, 4096 caracteres.
-Se rechazan duplicados, claves desconocidas, coerciones de tipos, UTF-8 inválido,
-base64 no canónico, sesiones nulas e invitaciones vencidas. Este JSON es un
-localizador no confiable y no es una representación firmada. Las firmas siguen
+El código es un localizador no confiable y no está firmado. Las firmas siguen
 cubriendo el contexto canónico del protocolo de pairing.
-
-Los códigos anteriores `kpdev1` y `kpdevr1` siguen operando exclusivamente con el
-puente TCP del emulador. No se reinterpretan como invitaciones WebRTC.
 
 ## Señalización local
 

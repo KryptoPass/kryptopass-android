@@ -525,11 +525,11 @@ fun DevicesScreen(
         }
         val connect: () -> Unit = {
             val code = manualInviteCode.trim()
-            val internet = code.startsWith("kpnet1:")
-            // An auto or kp2 code carries its own LAN addresses and falls back to the relay.
-            val auto = code.startsWith("kpauto1:") || code.startsWith("kp2:")
-            val host = if (internet || auto) "" else selectedDesktop?.host.orEmpty()
-            withNetwork(requireLanAccess = !internet && !auto) {
+            // A kp2 code carries its own addresses and relay; only a typed code for a
+            // discovered Desktop uses that Desktop's address.
+            val offer = code.startsWith("kp2:")
+            val host = if (offer) "" else selectedDesktop?.host.orEmpty()
+            withNetwork(requireLanAccess = !offer) {
                 pairingAttemptActive = true
                 pairingError = null
                 backend?.connect(code, host, expectedReconnectDevice)
