@@ -157,3 +157,55 @@ sale por la VPN, no que Internet quede siempre bloqueado. Desktop (Linux) ahora:
 
 Android conserva por ahora el bloqueo de Internet sobre VPN
 (`DebugNetworkPrivacyPolicy.kt`); alinear su semántica queda pendiente.
+
+## Cambio de semántica en Android — 2026-12-13
+
+Petición del usuario: con la VPN puesta la app no conectaba nunca, ni siquiera
+por LAN en casa. Android se alinea con Desktop:
+
+- Con una VPN como red por defecto de la app, Internet sale **solo por la VPN**,
+  en los dos modos. La máscara de adaptadores de WebRTC ignora Wi‑Fi, datos
+  móviles y Ethernet. Señalización, broker y DNS se enlazan al `Network` de la
+  VPN.
+- La máscara no basta como prueba: antes de enviar la oferta o la respuesta,
+  cada candidato local se compara con las direcciones de la interfaz VPN
+  (`VpnCandidateCheck`). Un candidato `host`, o un `srflx`/`prflx` cuyo `raddr`
+  no sea de la VPN, rechaza el SDP entero y lo registra sin direcciones. Los
+  candidatos sin dirección comprobable (mDNS o `raddr` oculto) se descartan
+  uno a uno. Los `relay` pasan; su socket base sale por las mismas interfaces
+  ya comprobadas.
+- Solo se bloquea (`VPN_COVERAGE_UNVERIFIABLE`) si hay más de una red VPN o no
+  se pueden leer sus direcciones.
+- «Exigir VPN para Internet»: sin VPN, Internet bloqueado (`VPN_REQUIRED`);
+  con VPN, funciona por ella. No cambia nada de la LAN.
+- «Conexiones LAN» viene activado por defecto, también con VPN: el destino es
+  un equipo de la propia red, la sesión va cifrada y autenticada con Noise, y
+  solo se expone la IP local a esa red. Se puede apagar.
+- «Usar solo retransmisión» queda en Diagnóstico, solo en builds debug; una
+  build release ignora el valor guardado.
+- Ajustes muestra una línea de estado: «Internet por VPN · LAN activa», o el
+  motivo concreto del bloqueo.
+
+Sigue sin ser un kill switch: si la VPN cae, el cambio de ruta invalida la
+sesión, y la reconexión usa la red que quede, salvo con «Exigir VPN».
+
+### LAN con una VPN no saltable (comprobado con Proton VPN, 2026-12-13)
+
+Proton marca su VPN como no saltable (`bypassable=false`) y, con «conexiones
+LAN» activado, deja fuera de sus rutas 10/8, 172.16/12 y 192.168/16. Android
+prohíbe entonces enlazar un socket a la red Wi‑Fi (`EPERM`), tanto el
+WebSocket de señalización como los sockets UDP que el monitor de red de WebRTC
+enlaza a su red. Si ninguna ruta de la VPN cubre el destino LAN:
+
+- la señalización abre el socket sobre la red de la VPN
+  (`LanNetworkCapture.socketNetwork`) y el sistema lo envía por la LAN;
+- WebRTC se crea sin monitor de red (`disableNetworkMonitor`): sus sockets se
+  enlazan solo a la dirección de la interfaz Wi‑Fi y la máscara sigue
+  limitándolo a Wi‑Fi.
+
+Si la VPN cubre el destino, la LAN sigue intentando el enlace explícito a la
+Wi‑Fi, que solo funciona con una VPN saltable.
+
+Una ruta de Internet hacia Desktop solo existe si se emparejó o reconectó por
+Internet: un equipo emparejado por LAN no tiene ninguna. «Conectar» lo dice en
+lugar de un aviso genérico.

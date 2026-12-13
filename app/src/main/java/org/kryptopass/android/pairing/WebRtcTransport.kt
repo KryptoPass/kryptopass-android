@@ -580,10 +580,16 @@ class WebRtcTransport private constructor(
         val selectedIceBundle = synchronized(stateLock) { internetIceBundle }
         val capture = internetNetworkCapture
         val relayOnly = capture?.relayOnly == true || selectedIceBundle?.relayOnly == true
+        // Under a VPN that leaves the LAN out of its routes, binding sockets to the Wi-Fi network
+        // is forbidden (EPERM). Without the network monitor WebRTC binds to the interface address
+        // only, and the system sends the packets over the LAN as it does for the signaling socket.
+        val unboundLanSockets = !internetMode && lanNetworkCapture?.socketNetwork != null
+        if (unboundLanSockets) Log.i(LOG_TAG, "WebRTC LAN under VPN: network monitor off")
         val factory = createFactory(
             applicationContext,
             if (internetMode) checkNotNull(capture).networkIgnoreMask
             else checkNotNull(lanNetworkCapture).networkIgnoreMask,
+            disableNetworkMonitor = unboundLanSockets,
         )
         if (!installFactory(factory)) {
             runCatching { factory.dispose() }
@@ -908,7 +914,7 @@ class WebRtcTransport private constructor(
         if (!LanRouteReachability.matches(properties.routes.map { it.destination }, destination)) {
             throw java.io.IOException("LAN destination is outside the captured network")
         }
-        return try { selected.socketFactory } catch (_: Exception) {
+        return try { (capture.socketNetwork ?: selected).socketFactory } catch (_: Exception) {
             throw java.io.IOException("LAN socket binding unavailable")
         }
     }
@@ -1124,6 +1130,7 @@ class WebRtcTransport private constructor(
         val relayOnly = internetNetworkCapture?.relayOnly == true || synchronized(stateLock) {
             internetIceBundle?.relayOnly == true
         }
+        val vpnAddresses = if (internetMode) internetNetworkCapture?.vpnAddresses else null
 
         val safeLines = ArrayList<String>(lines.size)
         var candidateCount = 0
@@ -1139,6 +1146,16 @@ class WebRtcTransport private constructor(
                     safeLines += normalizeInternetOfferConnection(line) ?: return null
                 }
                 line.startsWith("a=candidate:") -> {
+                    when (VpnCandidateCheck.classify(line, vpnAddresses)) {
+                        VpnCandidateCheck.Verdict.OFF_VPN_INTERFACE -> {
+                            // WebRTC gathered on another interface despite the VPN-only mask:
+                            // sending anything would risk the real address, so fail closed.
+                            android.util.Log.w("KryptoPassLan", "WebRTC candidate outside the VPN; offer refused")
+                            return null
+                        }
+                        VpnCandidateCheck.Verdict.UNVERIFIABLE -> continue
+                        VpnCandidateCheck.Verdict.OK -> Unit
+                    }
                     val safeCandidate = InternetSdpPrivacy.sanitizeCandidateLine(
                         line,
                         relayOnly,
@@ -1863,6 +1880,12 @@ class WebRtcTransport private constructor(
         }
 
         override fun onFailure(webSocket: WebSocket, error: Throwable, response: okhttp3.Response?) {
+            // Class and errno only (EPERM, ECONNREFUSED...): the message itself carries addresses.
+            val errno = generateSequence(error) { it.cause }.mapNotNull { cause ->
+                cause.message?.let { Regex("\\bE[A-Z]{2,}\\b").find(it)?.value }
+            }.firstOrNull()
+            Log.w(LOG_TAG, "WebRTC signaling socket failed error=${error.javaClass.simpleName} " +
+                "cause=${error.cause?.javaClass?.simpleName} errno=$errno http=${response?.code}")
             val opened = synchronized(stateLock) { !closed && dataChannelOpen }
             if (!closed && !opened) failSignalingBeforeDataChannelOpen(webSocket)
         }
@@ -2320,7 +2343,11 @@ class WebRtcTransport private constructor(
             }
         }
 
-        private fun createFactory(context: Context, networkIgnoreMask: Int): PeerConnectionFactory {
+        private fun createFactory(
+            context: Context,
+            networkIgnoreMask: Int,
+            disableNetworkMonitor: Boolean = false,
+        ): PeerConnectionFactory {
             synchronized(initializationLock) {
                 if (!webRtcInitialized) {
                     PeerConnectionFactory.initialize(
@@ -2333,6 +2360,7 @@ class WebRtcTransport private constructor(
             }
             val options = PeerConnectionFactory.Options().apply {
                 this.networkIgnoreMask = networkIgnoreMask
+                this.disableNetworkMonitor = disableNetworkMonitor
             }
             return PeerConnectionFactory.builder().setOptions(options).createPeerConnectionFactory()
         }

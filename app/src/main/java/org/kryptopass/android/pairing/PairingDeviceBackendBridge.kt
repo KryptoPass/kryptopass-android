@@ -167,6 +167,8 @@ class PairingDeviceBackendBridge(context: Context) : DeviceBackendBridge {
 
     override fun reconnectDevice(deviceId: DeviceId): Boolean = owner.reconnectDevice(deviceId)
 
+    override fun lastReconnectFailure(): String? = owner.lastReconnectFailure
+
     override fun reconnectRequiresLanPermission(deviceId: DeviceId): Boolean =
         owner.reconnectRequiresLanPermission(deviceId)
 

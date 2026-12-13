@@ -53,7 +53,7 @@ tocar una clave.
 | **Reconexión** | Cambio de Wi-Fi, nueva dirección o reinicio sin repetir QR/SAS para identidades ya autorizadas. |
 | **Sync de bóveda** | Ledger firmado, revisiones cifradas, conflictos visibles y nada de pérdidas silenciosas. |
 | **Claves OpenPGP** | Transferencia Desktop → Android en debug con aprobación local, contraseña, biometría y recibo con desafío. |
-| **Privacidad de red** | Respeta la ruta y la VPN del sistema; «Exigir VPN» bloquea si no puede verificarse. |
+| **Privacidad de red** | Con VPN, Internet sale solo por ella (comprobado candidato a candidato); «Exigir VPN» bloquea Internet sin VPN; la LAN es un ajuste aparte. |
 | **Interfaz** | Nueve tipos de entrada, TOTP, generador de contraseñas, bóveda por carpetas y pantallas de dispositivos. |
 
 ### Estado de madurez

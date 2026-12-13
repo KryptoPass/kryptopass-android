@@ -32,12 +32,12 @@ class NetworkPrivacyPolicyTest {
         try {
             val defaults = NetworkPrivacySettingsStore(context).readSettings()
             assertEquals(DeviceNetworkPrivacyMode.FOLLOW_SYSTEM, defaults.mode)
-            assertFalse("the local LAN exception starts disabled", defaults.allowLanWhenVpnRequired)
+            assertTrue("LAN starts enabled", defaults.lanEnabled)
             assertFalse("relay-only starts disabled", defaults.relayOnly)
 
             val expected = DeviceNetworkPrivacySettings(
                 mode = DeviceNetworkPrivacyMode.REQUIRE_VPN,
-                allowLanWhenVpnRequired = true,
+                lanEnabled = false,
                 relayOnly = true,
             )
             assertTrue(NetworkPrivacySettingsStore(context).saveSettings(expected))
@@ -74,12 +74,12 @@ class NetworkPrivacyPolicyTest {
                     DeviceNetworkPrivacySettings(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN),
                 ),
             )
-            assertFalse("strict VPN mode disables LAN unless explicitly allowed", controller.isLanAllowed())
-            assertFalse("strict VPN mode still cannot start Internet use", controller.currentState().internetAllowed)
+            assertTrue("LAN stays on with Exigir VPN", controller.isLanAllowed())
+            assertFalse("Exigir VPN without a VPN blocks Internet", controller.currentState().internetAllowed)
 
             val lanExceptionSettings = DeviceNetworkPrivacySettings(
                 mode = DeviceNetworkPrivacyMode.REQUIRE_VPN,
-                allowLanWhenVpnRequired = true,
+                lanEnabled = true,
             )
             assertTrue(controller.updateSettings(lanExceptionSettings))
 
@@ -88,7 +88,7 @@ class NetworkPrivacyPolicyTest {
             assertTrue("policy changes advance the cancellation generation", lanExceptionState.generation > captured.generation)
             assertFalse("a previous in-flight route capture is cancelled", controller.isCurrent(captured))
             assertFalse(lanExceptionState.internetAllowed)
-            assertTrue("an explicit exception enables local LAN use only", controller.isLanAllowed())
+            assertTrue("LAN is allowed while Internet waits for the VPN", controller.isLanAllowed())
             assertNull(
                 "a synthetic Network handle is not a native route that can be captured",
                 controller.captureLan(),
@@ -100,7 +100,7 @@ class NetworkPrivacyPolicyTest {
             val relayOnlyState = controller.currentState()
             assertEquals(relayOnlySettings, relayOnlyState.settings)
             assertTrue("relay-only changes advance the cancellation generation", relayOnlyState.generation > lanExceptionState.generation)
-            assertFalse("relay-only disables LAN even when its VPN exception is set", controller.isLanAllowed())
+            assertFalse("relay-only disables LAN", controller.isLanAllowed())
             assertEquals("relay-only does not unblock Internet under strict VPN policy", null, controller.captureInternet())
             assertEquals("relay-only cannot create a direct LAN capture", null, controller.captureLan())
         } finally {
@@ -140,9 +140,9 @@ class NetworkPrivacyPolicyTest {
             )
             val vpnState = controller.currentState()
             assertTrue("an observed VPN transition advances the route generation", vpnState.generation > stableGeneration)
-            assertFalse("Follow System blocks an unverifiable VPN route", vpnState.internetAllowed)
+            assertTrue("Follow System allows Internet through the VPN", vpnState.internetAllowed)
             assertFalse("the old physical-route lease is stale", controller.isCurrent(initial))
-            assertEquals("blocked route changes cannot capture an Internet session", null, controller.captureInternet())
+            assertEquals("a VPN whose addresses cannot be read is not captured", null, controller.captureInternet())
 
             sample = NetworkSample(
                 snapshot = snapshot(route = NetworkRouteKind.CELLULAR),

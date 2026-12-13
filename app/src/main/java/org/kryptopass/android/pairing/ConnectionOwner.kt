@@ -67,6 +67,7 @@ class ConnectionOwner private constructor(context: Context) : AutoCloseable {
     fun disconnect() = controller.disconnect()
     fun disconnectDevice(deviceId: DeviceId): Boolean = controller.disconnectDevice(deviceId)
     fun reconnectDevice(deviceId: DeviceId): Boolean = controller.reconnectDevice(deviceId)
+    val lastReconnectFailure: String? get() = controller.lastReconnectFailure
 
     fun reconnectRequiresLanPermission(deviceId: DeviceId): Boolean =
         controller.reconnectRequiresLanPermission(deviceId)

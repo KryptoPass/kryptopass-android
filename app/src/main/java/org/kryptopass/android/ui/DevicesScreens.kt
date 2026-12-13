@@ -337,7 +337,7 @@ fun DevicesScreen(
             pairingError = null
             if (backend?.reconnectDevice(id) != true) {
                 pairingAttemptActive = false
-                showNotice("No se pudo iniciar la conexión. Espera a que termine la operación actual y vuelve a intentarlo.")
+                showNotice(backend?.lastReconnectFailure() ?: "No se pudo iniciar la conexión.")
             }
         }
     }

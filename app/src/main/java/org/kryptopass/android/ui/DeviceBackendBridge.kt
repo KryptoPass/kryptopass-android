@@ -120,7 +120,8 @@ enum class DeviceNetworkPrivacyMode {
 /** Persisted locally and never supplied by a QR or remote peer. */
 data class DeviceNetworkPrivacySettings(
     val mode: DeviceNetworkPrivacyMode = DeviceNetworkPrivacyMode.FOLLOW_SYSTEM,
-    val allowLanWhenVpnRequired: Boolean = false,
+    /** Direct connections on the local network, also while a VPN is active. */
+    val lanEnabled: Boolean = true,
     val relayOnly: Boolean = false,
 )
 
@@ -191,6 +192,8 @@ interface DeviceBackendBridge {
     fun connect(code: String, manualHost: String = "", expectedDeviceId: DeviceId? = null)
     /** Reconnects only to a persisted authorized identity; false means no attempt was started. */
     fun reconnectDevice(deviceId: DeviceId): Boolean
+    /** Why the last [reconnectDevice] could not start, in one line for the user; null if unknown. */
+    fun lastReconnectFailure(): String? = null
     /** Internet routes use system-default egress and must not prompt for local-network access. */
     fun reconnectRequiresLanPermission(deviceId: DeviceId): Boolean = true
     /** Resumes enabled connections without requesting permission or creating an identity. */

@@ -30,23 +30,19 @@ internal fun DevicePrivacyControls(
         ToggleRow(
             title = "Exigir VPN para Internet",
             checked = state.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN,
-            subtitle = "Si no se puede comprobar la VPN, la conexión por Internet queda en pausa.",
+            subtitle = "Sin VPN no conecta por Internet. Con VPN, Internet siempre va por ella.",
             onChecked = { required -> onChange(state.settings.copy(mode =
                 if (required) DeviceNetworkPrivacyMode.REQUIRE_VPN else DeviceNetworkPrivacyMode.FOLLOW_SYSTEM)) },
         )
-        if (state.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN || state.vpnDetected || state.route == DeviceNetworkRoute.VPN) {
-            ToggleRow(
-                title = "Permitir también la red local",
-                checked = state.settings.allowLanWhenVpnRequired,
-                subtitle = "Permite encontrar y conectar equipos cercanos fuera de la VPN.",
-                onChecked = { onChange(state.settings.copy(allowLanWhenVpnRequired = it)) },
-            )
-        }
-        Text(if (state.vpnDetected) "VPN detectada" else "Sin VPN detectada",
-            style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
-        Text(connectionPrivacyMessage(state), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        ToggleRow(
+            title = "Conexiones LAN",
+            checked = state.settings.lanEnabled,
+            subtitle = "Directo con equipos de tu misma red, también con VPN.",
+            onChecked = { onChange(state.settings.copy(lanEnabled = it)) },
+        )
+        Text(connectionPrivacySummary(state), style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
         if (state.settings.relayOnly) {
-            Text("Está activo el modo de solo retransmisión.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Text("Solo retransmisión (depuración)", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             KryptoButton("Usar conexión automática", Icons.Outlined.Wifi,
                 onClick = { onChange(state.settings.copy(relayOnly = false)) },
                 kind = ButtonKind.Secondary,
@@ -110,17 +106,21 @@ private fun networkRouteLabel(route: DeviceNetworkRoute): String = when (route) 
     DeviceNetworkRoute.UNKNOWN -> "No disponible"
 }
 
-private fun connectionPrivacyMessage(state: DeviceNetworkPrivacyState): String {
-    if (state.internetAllowed) return if (state.settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN)
-        "La conexión por Internet está permitida con la VPN detectada."
-    else "La conexión por Internet sigue los ajustes de Android."
-    return when (state.blockReason) {
-        DeviceNetworkBlockReason.VPN_REQUIRED -> "Activa una VPN para conectar por Internet."
-        DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE -> "No se puede comprobar la VPN para esta conexión. Internet permanece en pausa."
-        DeviceNetworkBlockReason.SETTINGS_STORAGE_UNAVAILABLE -> "No se pudieron leer tus preferencias. La conexión por Internet queda en pausa."
-        DeviceNetworkBlockReason.INTERNET_UNAVAILABLE, DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE -> "No hay una conexión a Internet disponible."
-        else -> "No se pudo comprobar la conexión de red. Internet permanece en pausa."
+/** One line: where Internet goes and whether LAN is on, or the exact reason it is blocked. */
+private fun connectionPrivacySummary(state: DeviceNetworkPrivacyState): String {
+    val vpn = state.vpnDetected || state.route == DeviceNetworkRoute.VPN
+    val internet = if (state.internetAllowed) {
+        if (vpn) "Internet por VPN" else "Internet por ${networkRouteLabel(state.route)}"
+    } else when (state.blockReason) {
+        DeviceNetworkBlockReason.VPN_REQUIRED -> "Internet bloqueado: activa la VPN"
+        DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE -> "Internet bloqueado: la VPN no tiene una interfaz utilizable"
+        DeviceNetworkBlockReason.SETTINGS_STORAGE_UNAVAILABLE -> "Internet bloqueado: no se pudieron leer los ajustes"
+        DeviceNetworkBlockReason.INTERNET_UNAVAILABLE, DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE -> "Sin Internet"
+        DeviceNetworkBlockReason.AMBIGUOUS_ROUTE -> "Internet bloqueado: varias redes del mismo tipo"
+        else -> "Internet bloqueado: no se pudo leer la red"
     }
+    val lan = if (state.lanAllowed) "LAN activa" else "LAN desactivada"
+    return "$internet · $lan"
 }
 
 /** The choice to keep accepting linked devices with the app closed, behind a visible notification. */

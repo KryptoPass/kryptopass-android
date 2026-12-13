@@ -23,30 +23,45 @@ class NetworkPrivacyResolverTest {
     }
 
     @Test
-    fun requireVpnBlocksBeforeNetworkUseWhenVpnIsAbsentOrCoverageCannotBeProved() {
+    fun requireVpnBlocksWithoutVpnAndAllowsThroughIt() {
         val settings = DeviceNetworkPrivacySettings(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN)
-        val noVpn = NetworkPrivacyResolver.resolve(settings, snapshot())
-        val detectedVpn = NetworkPrivacyResolver.resolve(
-            settings,
-            snapshot(route = NetworkRouteKind.VPN, isVpn = true),
-        )
-
         assertEquals(
             NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_REQUIRED),
-            noVpn,
+            NetworkPrivacyResolver.resolve(settings, snapshot()),
         )
         assertEquals(
-            "an observed VPN still blocks when complete native coverage is unverifiable",
-            NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE),
-            detectedVpn,
+            "with a VPN, Internet is allowed on the VPN adapter only",
+            NetworkPrivacyDecision.Allowed(NetworkPrivacyResolver.networkIgnoreMaskFor(NetworkRouteKind.VPN)),
+            NetworkPrivacyResolver.resolve(settings, vpnSnapshot()),
         )
     }
 
     @Test
-    fun followSystemFailsClosedForVpnAmbiguousOrUnverifiableInventory() {
+    fun vpnMaskIgnoresEveryPhysicalAdapter() {
+        val mask = NetworkPrivacyResolver.networkIgnoreMaskFor(NetworkRouteKind.VPN)
+        val options = org.webrtc.PeerConnectionFactory.Options::class.java
+        assertEquals(0, mask and org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_VPN)
+        listOf(
+            org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_WIFI,
+            org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_CELLULAR,
+            org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_ETHERNET,
+        ).forEach { adapter -> assertTrue("$options adapter $adapter ignored", mask and adapter != 0) }
+    }
+
+    @Test
+    fun followSystemUsesTheVpnWhenOneIsActive() {
+        assertTrue(NetworkPrivacyResolver.resolve(DeviceNetworkPrivacySettings(), vpnSnapshot()) is NetworkPrivacyDecision.Allowed)
+        listOf(vpnSnapshot(sameRouteInternetNetworks = 2), vpnSnapshot(linkPropertiesKnown = false)).forEach { network ->
+            assertEquals(
+                NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE),
+                NetworkPrivacyResolver.resolve(DeviceNetworkPrivacySettings(), network),
+            )
+        }
+    }
+
+    @Test
+    fun followSystemFailsClosedForAmbiguousOrUnverifiableInventory() {
         val cases = listOf(
-            snapshot(route = NetworkRouteKind.VPN, isVpn = true) to
-                DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE,
             snapshot(sameRouteInternetNetworks = 2) to DeviceNetworkBlockReason.AMBIGUOUS_ROUTE,
             snapshot(unknownInternetNetworkPresent = true) to DeviceNetworkBlockReason.AMBIGUOUS_ROUTE,
             snapshot(linkPropertiesKnown = false) to DeviceNetworkBlockReason.AMBIGUOUS_ROUTE,
@@ -64,6 +79,13 @@ class NetworkPrivacyResolverTest {
             )
         }
     }
+
+    private fun vpnSnapshot(sameRouteInternetNetworks: Int = 1, linkPropertiesKnown: Boolean = true) = snapshot(
+        route = NetworkRouteKind.VPN,
+        isVpn = true,
+        sameRouteInternetNetworks = sameRouteInternetNetworks,
+        linkPropertiesKnown = linkPropertiesKnown,
+    )
 
     private fun snapshot(
         defaultPresent: Boolean = true,

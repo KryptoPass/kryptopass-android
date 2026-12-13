@@ -85,7 +85,9 @@ de peticiones, en `docs/historial-peticiones.md`.
   petición firmada con una identidad existente; relay-only es una prueba
   explícita sin fallback directo.
 - Respetar las rutas del sistema y la VPN del usuario; no añadir interfaces
-  físicas arbitrarias a ICE. «Exigir VPN» bloquea si no se puede verificar, con
-  excepción LAN explícita y persistente. No modificar VPN ni firewall.
+  físicas arbitrarias a ICE. Con VPN, Internet sale solo por ella y cada
+  candidato local se comprueba contra sus direcciones; «Exigir VPN» bloquea
+  Internet sin VPN. La LAN es un ajuste aparte, activado por defecto también con
+  VPN. No modificar VPN ni firewall.
 - No atribuir seguridad de producción a que algo compile o funcione: pairing,
   reconexión, Sync y transferencia de claves siguen sin revisión independiente.

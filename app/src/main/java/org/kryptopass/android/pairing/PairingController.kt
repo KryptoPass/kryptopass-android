@@ -458,7 +458,13 @@ class PairingController(
     }
 
     /** Starts a manual durable resume only for a peer already present in the validated directory. */
+    /** One line for the user about the last manual reconnect that could not start. */
+    @Volatile
+    internal var lastReconnectFailure: String? = null
+        private set
+
     fun reconnectDevice(deviceId: DeviceId): Boolean {
+        lastReconnectFailure = "Hay otra conexión en curso. Espera a que termine."
         if (closed.get() || instrumentedTestMode) return false
         val idBytes = deviceId.copyBytes()
         val idHex = idBytes.toLowerHex()
@@ -502,8 +508,16 @@ class PairingController(
                 lanAllowed = netState.lanAllowed, internetAllowed = netState.internetAllowed,
                 relayOnly = netState.settings.relayOnly,
             )
+            android.util.Log.i(
+                "KryptoPassRecovery",
+                "phase=manual_route selection=$selection cached_internet=${internetRoute != null} " +
+                    "cached_lan=${cachedRoute != null} discovered_lan=${endpoint != null} " +
+                    "lan_usable=${selectedEndpoint != null} lan_allowed=${netState.lanAllowed} " +
+                    "internet_allowed=${netState.internetAllowed}",
+            )
             if (selection == RecoveryRoutePolicy.Selection.INTERNET && internetRoute != null) {
                 if (!startRecoveryReconnect(deviceId, internetRoute, manual = true)) {
+                    android.util.Log.i("KryptoPassRecovery", "phase=manual_route reason=internet_start_refused")
                     val alreadyStarted = synchronized(operationLock) {
                         durableAttempt?.deviceId == deviceId || activeSession?.deviceId == deviceId
                     }
@@ -527,6 +541,14 @@ class PairingController(
             } else {
                 val started = startDurableRecoveryDiscovery()
                 if (!started) {
+                    android.util.Log.i("KryptoPassRecovery", "phase=manual_route reason=no_route_and_no_discovery")
+                    lastReconnectFailure = when {
+                        !netState.lanAllowed && internetRoute == null ->
+                            "Sin ruta: activa Conexiones LAN. Este equipo no tiene ruta por Internet."
+                        !netState.lanAllowed && !netState.internetAllowed -> "Sin ruta: LAN desactivada e Internet bloqueado."
+                        !hasLanPermission() -> "Falta el permiso de red local."
+                        else -> "No se encontró el equipo en la red local."
+                    }
                     finishPendingManualReconnect(idHex)
                     return false
                 }

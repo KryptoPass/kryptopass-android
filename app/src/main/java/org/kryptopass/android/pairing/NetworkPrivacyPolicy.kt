@@ -48,15 +48,9 @@ internal object NetworkPrivacyResolver {
         settings: DeviceNetworkPrivacySettings,
         snapshot: EffectiveNetworkSnapshot,
     ): NetworkPrivacyDecision {
-        if (settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN) {
-            return if (!snapshot.defaultPresent || !snapshot.hasInternet || !snapshot.isVpn) {
-                NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_REQUIRED)
-            } else {
-                // NetworkCapabilities proves only the app's effective default network. It does
-                // not prove that every native ICE socket, probe, DNS query, and SDP candidate is
-                // confined to that VPN, so strict mode remains unavailable on this SDK path.
-                NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE)
-            }
+        val vpn = snapshot.isVpn || snapshot.route == NetworkRouteKind.VPN
+        if (settings.mode == DeviceNetworkPrivacyMode.REQUIRE_VPN && !vpn) {
+            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_REQUIRED)
         }
         if (!snapshot.defaultPresent) {
             return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.DEFAULT_ROUTE_UNAVAILABLE)
@@ -64,8 +58,14 @@ internal object NetworkPrivacyResolver {
         if (!snapshot.hasInternet) {
             return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.INTERNET_UNAVAILABLE)
         }
-        if (snapshot.isVpn || snapshot.route == NetworkRouteKind.VPN) {
-            return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE)
+        if (vpn) {
+            // Internet goes through the VPN only: WebRTC sees no other adapter, and the
+            // transport refuses any candidate whose address is not on the VPN interface.
+            // One VPN network with known addresses is required to make that check.
+            if (snapshot.sameRouteInternetNetworks != 1 || !snapshot.linkPropertiesKnown) {
+                return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.VPN_COVERAGE_UNVERIFIABLE)
+            }
+            return NetworkPrivacyDecision.Allowed(networkIgnoreMaskFor(NetworkRouteKind.VPN))
         }
         if (!snapshot.inventoryKnown) {
             return NetworkPrivacyDecision.Blocked(DeviceNetworkBlockReason.NETWORK_INVENTORY_UNAVAILABLE)
@@ -83,6 +83,7 @@ internal object NetworkPrivacyResolver {
             NetworkRouteKind.WIFI -> org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_WIFI
             NetworkRouteKind.CELLULAR -> org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_CELLULAR or CELLULAR_SUBTYPES
             NetworkRouteKind.ETHERNET -> org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_ETHERNET
+            NetworkRouteKind.VPN -> org.webrtc.PeerConnectionFactory.Options.ADAPTER_TYPE_VPN
             else -> return ALL_KNOWN_ADAPTER_TYPES
         }
         return ALL_KNOWN_ADAPTER_TYPES and selected.inv()
@@ -126,8 +127,9 @@ internal class NetworkPrivacySettingsStore(context: Context) {
                     return DeviceNetworkPrivacySettings(mode = DeviceNetworkPrivacyMode.REQUIRE_VPN)
                 }
             }
-            val lan = preferences.getBoolean(KEY_ALLOW_LAN, false)
-            val relayOnly = preferences.getBoolean(KEY_RELAY_ONLY, false)
+            val lan = preferences.getBoolean(KEY_LAN_ENABLED, true)
+            // Relay-only is a debug tool; a release build never inherits it.
+            val relayOnly = org.kryptopass.android.BuildConfig.DEBUG && preferences.getBoolean(KEY_RELAY_ONLY, false)
             healthy = true
             DeviceNetworkPrivacySettings(mode, lan, relayOnly)
         } catch (_: Exception) {
@@ -143,7 +145,7 @@ internal class NetworkPrivacySettingsStore(context: Context) {
         val saved = try {
             preferences.edit()
                 .putString(KEY_MODE, settings.mode.name)
-                .putBoolean(KEY_ALLOW_LAN, settings.allowLanWhenVpnRequired)
+                .putBoolean(KEY_LAN_ENABLED, settings.lanEnabled)
                 .putBoolean(KEY_RELAY_ONLY, settings.relayOnly)
                 .commit()
         } catch (_: Exception) {
@@ -156,7 +158,7 @@ internal class NetworkPrivacySettingsStore(context: Context) {
     private companion object {
         const val PREFERENCES = "kp_network_privacy_v1"
         const val KEY_MODE = "mode"
-        const val KEY_ALLOW_LAN = "allow_lan_when_vpn_required"
+        const val KEY_LAN_ENABLED = "lan_enabled"
         const val KEY_RELAY_ONLY = "relay_only"
     }
 }
@@ -282,7 +284,11 @@ internal data class InternetNetworkCapture(
     val network: Network,
     val networkIgnoreMask: Int,
     val relayOnly: Boolean,
-)
+    /** With a VPN, the addresses of its interface: every local ICE candidate must use one. */
+    val vpnAddresses: Set<java.net.InetAddress>? = null,
+) {
+    override fun toString(): String = "InternetNetworkCapture([redacted])"
+}
 
 /** Generation lease for a LAN operation. The exception bit is true only for explicit local policy. */
 internal data class LanNetworkCapture(
@@ -291,7 +297,15 @@ internal data class LanNetworkCapture(
     val networkIgnoreMask: Int,
     val allowPhysicalNetworkException: Boolean,
     val targetHost: String? = null,
-)
+    /**
+     * With a VPN that leaves this LAN destination out of its routes: open sockets on the VPN
+     * network and let the system send them over the LAN. A non-bypassable VPN (Proton, for
+     * example) forbids binding to the Wi-Fi network itself (EPERM).
+     */
+    val socketNetwork: Network? = null,
+) {
+    override fun toString(): String = "LanNetworkCapture([redacted])"
+}
 
 /** Process-owned policy, effective-default observer, persisted controls and generation counter. */
 internal class NetworkPrivacyController(
@@ -380,12 +394,14 @@ internal class NetworkPrivacyController(
                 val defaultNetwork = sample.network ?: return@synchronized null
                 resolveLanRouteForNetwork(defaultNetwork, host, sample.snapshot.route)
             } ?: return@synchronized null
+            val socketNetwork = if (vpnRoute && host != null) vpnExcludedLanNetwork(host) else null
             LanNetworkCapture(
                 generation = generation,
                 network = lane.network,
                 networkIgnoreMask = NetworkPrivacyResolver.networkIgnoreMaskFor(lane.routeKind),
-                allowPhysicalNetworkException = vpnRoute && settings.allowLanWhenVpnRequired,
+                allowPhysicalNetworkException = vpnRoute,
                 targetHost = host,
+                socketNetwork = socketNetwork,
             )
         }
     }
@@ -395,15 +411,27 @@ internal class NetworkPrivacyController(
         return synchronized(lock) {
             val vpnRoute = sample.snapshot.isVpn || sample.snapshot.route == NetworkRouteKind.VPN
             generation == capture.generation && state.lanAllowed &&
-                (if (vpnRoute) capture.allowPhysicalNetworkException && settings.allowLanWhenVpnRequired
+                (if (vpnRoute) capture.allowPhysicalNetworkException
                 else sample.network == capture.network)
         }
     }
 
     fun isCurrentLan(capture: LanNetworkCapture): Boolean = isLanCurrent(capture)
 
+    /** The VPN network, when none of its routes covers [host]: LAN traffic then skips the tunnel. */
+    private fun vpnExcludedLanNetwork(host: String): Network? {
+        val vpnNetwork = sample.network ?: return null
+        val destination = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return null
+        val routes = runCatching { connectivity?.getLinkProperties(vpnNetwork) }.getOrNull()?.routes ?: return null
+        val tunnelled = routes.any { route ->
+            runCatching { route.destination.prefixLength > 0 && route.destination.contains(destination) }.getOrDefault(false)
+        } || routes.any { it.isDefaultRoute }
+        android.util.Log.i("KryptoPassRecovery", "phase=lan_capture vpn_routes_cover_lan=$tunnelled")
+        return if (tunnelled) null else vpnNetwork
+    }
+
     private fun resolveExplicitLanNetwork(host: String?): LanRoute? {
-        if (!settings.allowLanWhenVpnRequired) return null
+        if (!settings.lanEnabled) return null
         val manager = connectivity ?: return null
         val networks = runCatching {
             @Suppress("DEPRECATION")
@@ -480,7 +508,16 @@ internal class NetworkPrivacyController(
             val allowed = decision as? NetworkPrivacyDecision.Allowed ?: return@synchronized null
             val network = sample.network ?: return@synchronized null
             if (!state.internetAllowed) return@synchronized null
-            InternetNetworkCapture(generation, network, allowed.networkIgnoreMask, settings.relayOnly)
+            val vpnAddresses = if (sample.snapshot.isVpn || sample.snapshot.route == NetworkRouteKind.VPN) {
+                val addresses = runCatching { connectivity?.getLinkProperties(network) }.getOrNull()
+                    ?.linkAddresses?.map { it.address }?.toSet()
+                if (addresses.isNullOrEmpty()) {
+                    android.util.Log.i("KryptoPassRecovery", "phase=internet_capture reason=vpn_addresses_unavailable")
+                    return@synchronized null
+                }
+                addresses
+            } else null
+            InternetNetworkCapture(generation, network, allowed.networkIgnoreMask, settings.relayOnly, vpnAddresses)
         }
     }
 
@@ -539,7 +576,9 @@ internal class NetworkPrivacyController(
             lastDecision = nextDecision
             if (changed) {
                 generation = if (generation == Long.MAX_VALUE) 1L else generation + 1L
-                android.util.Log.i("KryptoPassRecovery", "phase=network_generation changed=${changes.joinToString("|")}")
+                android.util.Log.i("KryptoPassRecovery", "phase=network_generation changed=${changes.joinToString("|")} " +
+                    "route=${nextSample.snapshot.route} vpn=${nextSample.snapshot.isVpn} decision=$nextDecision " +
+                    "lan_enabled=${settings.lanEnabled} mode=${settings.mode}")
             }
             state = makeStateLocked()
             nextState = state
@@ -565,9 +604,7 @@ internal class NetworkPrivacyController(
             settings = settings,
             route = snap.route.toUiRoute(),
             vpnDetected = snap.isVpn,
-            lanAllowed = !settings.relayOnly &&
-                ((!snap.isVpn && snap.route != NetworkRouteKind.VPN &&
-                    settings.mode != DeviceNetworkPrivacyMode.REQUIRE_VPN) || settings.allowLanWhenVpnRequired),
+            lanAllowed = !settings.relayOnly && settings.lanEnabled,
             internetAllowed = decision is NetworkPrivacyDecision.Allowed,
             blockReason = reason,
             generation = generation,
