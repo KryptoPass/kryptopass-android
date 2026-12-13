@@ -2,6 +2,7 @@ package org.kryptopass.peers
 
 import com.squareup.wire.Message
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 import org.kryptopass.core.ffi.FfiCancellation
 import org.kryptopass.core.ffi.FfiDeviceIdentity
 import org.kryptopass.core.ffi.FfiInvitation
@@ -306,11 +307,15 @@ class EstablishedSession internal constructor(
     val sas: List<SasEmoji>?
         get() = sasItems?.toList()
 
+    /** Set once [close] ran; the core object is destroyed then and must not be touched. */
+    private val released = AtomicBoolean(false)
+
     val isClosed: Boolean
-        get() = core.isClosed()
+        get() = released.get() || core.isClosed()
 
     /** No key material or protocol counters are exposed through diagnostics. */
-    fun connectionInfo(): ConnectionInfo? = core.connectionInfo()?.let(CoreValues::connectionInfo)
+    fun connectionInfo(): ConnectionInfo? =
+        if (released.get()) null else core.connectionInfo()?.let(CoreValues::connectionInfo)
 
     /** Returns a copy of the authenticated local device id. */
     fun localDeviceId(): ByteArray = translated { core.localDeviceId() }
@@ -357,8 +362,13 @@ class EstablishedSession internal constructor(
         }
     }
 
-    /** Closes the session, letting the carrier flush a queued close frame first. */
+    /**
+     * Closes the session, letting the carrier flush a queued close frame first. Idempotent: a
+     * session closed before a failed recovery is closed again when the runtime ends, and the
+     * destroyed core object would throw.
+     */
     override fun close() {
+        if (!released.compareAndSet(false, true)) return
         try {
             core.shutdown()
         } finally {
