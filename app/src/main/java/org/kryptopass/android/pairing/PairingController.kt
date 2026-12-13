@@ -1826,7 +1826,8 @@ class PairingController(
                 val autoFallback = parsedBootstrap.carrier == PairingCarrier.LAN_WEBRTC &&
                     parsedBootstrap.relayOrigin != null && parsedBootstrap.copyRoomId()?.also { it.fill(0) } != null
                 var internetCarrier = parsedBootstrap.carrier == PairingCarrier.INTERNET_WEBRTC
-                val host = if (internetCarrier) "" else manualHost.trim().ifEmpty { parsedBootstrap.host }
+                var host = if (internetCarrier) "" else manualHost.trim().ifEmpty { parsedBootstrap.host }
+                var lanPort = parsedBootstrap.port
                 if (manualHost.isNotBlank() && parsedBootstrap.carrier != PairingCarrier.LAN_WEBRTC) {
                     finishOperation(op, PairingUiStatus.FAILED)
                     return@execute
@@ -1907,6 +1908,26 @@ class PairingController(
                     if (!autoFallback) throw PairingTransportException(PairingTransportError.CANCELLED)
                     internetCarrier = true
                 }
+                // An offer with several addresses: race them and keep the first that answers.
+                if (!internetCarrier && manualHost.isBlank() && parsedBootstrap.lanEndpoints.size > 1) {
+                    val winner = LanEndpointRace.first(
+                        parsedBootstrap.lanEndpoints,
+                        LAN_RACE_TIMEOUT_MS,
+                        ::lanSocketFactory,
+                    ) { closed.get() || op.finished.get() || cancellation.isCancelled }
+                    requireActive(op)
+                    when {
+                        winner != null -> {
+                            host = winner.host
+                            lanPort = winner.port
+                        }
+                        autoFallback -> {
+                            android.util.Log.i("KryptoPassPairing", "Auto pairing: no offered LAN address answered, trying the relay")
+                            internetCarrier = true
+                        }
+                        else -> throw PairingTransportException(PairingTransportError.TIMEOUT)
+                    }
+                }
                 // The advertised address may not be reachable from this network at all. An auto code
                 // then goes straight to its relay instead of giving up.
                 if (autoFallback && !internetCarrier && networkPrivacy.captureLan(host) == null) {
@@ -1937,7 +1958,7 @@ class PairingController(
                     PairingCarrier.LAN_WEBRTC -> {
                         val transportSession = parsedBootstrap.copySessionId()
                         try {
-                            WebRtcTransport(appContext, host, parsedBootstrap.port, transportSession)
+                            WebRtcTransport(appContext, host, lanPort, transportSession)
                         } finally {
                             transportSession.fill(0)
                         }
@@ -2688,6 +2709,12 @@ class PairingController(
         runtime?.requestDisconnect(sessionReason)
     }
 
+    /** The socket factory for a LAN probe to [endpoint], on the network the policy allows. */
+    private fun lanSocketFactory(endpoint: LanEndpoint): javax.net.SocketFactory? {
+        val capture = networkPrivacy.captureLan(endpoint.host) ?: return null
+        return runCatching { (capture.socketNetwork ?: capture.network).socketFactory }.getOrNull()
+    }
+
     internal fun prepareLanPolicy(transport: WebRtcTransport, host: String) {
         val capture = networkPrivacy.captureLan(host)
             ?: throw PairingTransportException(PairingTransportError.CANCELLED)
@@ -3208,6 +3235,8 @@ class PairingController(
         internal const val SESSION_TIMEOUT_MS = 120_000L
         // Short enough that an unreachable LAN address falls back to the relay quickly.
         private const val AUTO_LAN_TIMEOUT_MS = 8_000L
+        /** How long the offered LAN addresses get to answer before the relay is tried. */
+        private const val LAN_RACE_TIMEOUT_MS = 3_000L
         internal const val MAX_RESUME_CONNECT_MILLIS = 30_000L
         internal const val SESSION_VERSION = 1
         internal const val CONTINUOUS_SYNC_ROUNDS_VERSION = 1

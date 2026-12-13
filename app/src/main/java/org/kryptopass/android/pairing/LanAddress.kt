@@ -7,7 +7,7 @@ object LanAddress {
     )
 
     /**
-     * Accepts only canonical IPv4 literals in private, link-local, or loopback ranges,
+     * Accepts only canonical IPv4 literals in private, shared (100.64/10), link-local, or loopback ranges,
      * and IPv6 literals in ULA or loopback ranges. IPv6 link-local scope handling is
      * intentionally pending; scoped addresses are rejected.
      */
@@ -46,6 +46,8 @@ object LanAddress {
             (a == 172 && b in 16..31) ||
             (a == 192 && b == 168) ||
             (a == 169 && b == 254) ||
+            // 100.64.0.0/10: mesh VPNs such as Tailscale, as in kp-net.
+            (a == 100 && b in 64..127) ||
             a == 127
     }
 

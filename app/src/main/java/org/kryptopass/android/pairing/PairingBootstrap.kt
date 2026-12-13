@@ -7,6 +7,8 @@ import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.net.InetAddress
+import org.kryptopass.core.ffi.decodePairingOffer
 import org.kryptopass.peers.PairingInvitation
 import org.kryptopass.core.protocol.ProtocolLimits
 
@@ -16,7 +18,15 @@ enum class PairingCarrier {
     INTERNET_WEBRTC,
 }
 
-/** A parsed debug bootstrap. Its session id and invitation are wiped when closed. */
+/** One address the offering device listens on, already checked as a LAN literal. */
+data class LanEndpoint(val host: String, val port: Int) {
+    override fun toString(): String = "LanEndpoint(family=${if (':' in host) "ipv6" else "ipv4"}, port=$port)"
+}
+
+/**
+ * A parsed bootstrap. Its session id and invitation are wiped when closed. [host] and [port]
+ * are the first of [lanEndpoints]; a `kp2:` offer may list several, tried at once.
+ */
 sealed class PairingBootstrap protected constructor(
     val port: Int,
     private val sessionIdBytes: ByteArray,
@@ -24,7 +34,11 @@ sealed class PairingBootstrap protected constructor(
     val carrier: PairingCarrier,
     val relayOrigin: String? = null,
     roomId: ByteArray? = null,
+    lanEndpoints: List<LanEndpoint>? = null,
 ) : AutoCloseable {
+    val lanEndpoints: List<LanEndpoint> = lanEndpoints
+        ?: if (carrier == PairingCarrier.LAN_WEBRTC) listOf(LanEndpoint(host, port)) else emptyList()
+
     private val roomIdBytes = roomId?.copyOf()
 
     fun copySessionId(): ByteArray = synchronized(this) { sessionIdBytes.copyOf() }
@@ -50,7 +64,8 @@ sealed class PairingBootstrap protected constructor(
         carrier: PairingCarrier = PairingCarrier.LOOPBACK_TCP,
         relayOrigin: String? = null,
         roomId: ByteArray? = null,
-    ) : PairingBootstrap(port, sessionId, host, carrier, relayOrigin, roomId) {
+        lanEndpoints: List<LanEndpoint>? = null,
+    ) : PairingBootstrap(port, sessionId, host, carrier, relayOrigin, roomId, lanEndpoints) {
         override fun closeContents() = invitation.close()
 
         override fun toString(): String = "PairingBootstrap.Pairing(port=$port, data=[redacted])"
@@ -64,7 +79,8 @@ sealed class PairingBootstrap protected constructor(
         carrier: PairingCarrier = PairingCarrier.LOOPBACK_TCP,
         relayOrigin: String? = null,
         roomId: ByteArray? = null,
-    ) : PairingBootstrap(port, sessionId, host, carrier, relayOrigin, roomId) {
+        lanEndpoints: List<LanEndpoint>? = null,
+    ) : PairingBootstrap(port, sessionId, host, carrier, relayOrigin, roomId, lanEndpoints) {
         private val expectedDeviceIdBytes = expectedDeviceId.copyOf()
 
         fun copyExpectedDeviceId(): ByteArray = synchronized(this) { expectedDeviceIdBytes.copyOf() }
@@ -93,6 +109,8 @@ sealed interface BootstrapParseResult {
 /** Strict parser for the debug-only out-of-band invitation and trusted-peer reconnect codes. */
 object PairingBootstrapParser {
     private const val MAX_BOOTSTRAP_CHARS = 4096
+    private const val OFFER_PREFIX = "kp2:"
+    private const val LOG_TAG = "KryptoPassPairing"
     private const val MAX_LEGACY_BOOTSTRAP_CHARS = 1024
     private const val MAX_LAN_JSON_BYTES = 2048
     private val portPattern = Regex("[1-9][0-9]{0,4}")
@@ -112,6 +130,7 @@ object PairingBootstrapParser {
         allowLocalWsForTests: Boolean = false,
     ): BootstrapParseResult {
         if (input.length !in 1..MAX_BOOTSTRAP_CHARS) return malformed()
+        if (input.startsWith(OFFER_PREFIX)) return parseOffer(input, nowUnixMs, allowLocalWsForTests)
         if (input.startsWith("kplan1:")) return parseLan(input, nowUnixMs)
         if (input.startsWith("kpnet1:")) return parseInternet(input, nowUnixMs, allowLocalWsForTests)
         if (input.startsWith("kpauto1:")) return parseAuto(input, nowUnixMs, allowLocalWsForTests)
@@ -396,6 +415,100 @@ object PairingBootstrapParser {
             )
         } finally {
             deviceId.fill(0)
+        }
+    }
+
+    /**
+     * The one QR format: `kp2:` + a protobuf PairingOffer, decoded and validated by the shared
+     * core. Every LAN endpoint is checked again here as a LAN literal; the ones that fail are
+     * dropped, and an offer left with no route at all is malformed.
+     */
+    private fun parseOffer(
+        input: String,
+        nowUnixMs: Long,
+        allowLocalWsForTests: Boolean,
+    ): BootstrapParseResult {
+        val offer = try {
+            decodePairingOffer(input)
+        } catch (_: Exception) {
+            android.util.Log.w(LOG_TAG, "phase=offer_parse result=rejected")
+            return malformed()
+        }
+        val sessionId = offer.sessionId
+        val roomId = offer.room
+        val invitationBytes = offer.invitation
+        val deviceId = offer.reconnectDeviceId
+        var sessionOwned = false
+        try {
+            val endpoints = offer.lan.mapNotNull { endpoint ->
+                val host = runCatching { InetAddress.getByAddress(endpoint.address).hostAddress }
+                    .getOrNull()
+                    ?.takeIf { LanAddress.isAllowed(it) }
+                host?.let { LanEndpoint(it, endpoint.port.toInt()) }
+            }
+            val relay = offer.relayOrigin
+            if (relay != null && !isValidRelayOrigin(relay, allowLocalWsForTests)) return malformed()
+            if (relay != null && roomId == null) return malformed()
+            if (endpoints.isEmpty() && relay == null) return malformed()
+            if (sessionId.size != 16 || sessionId.all { it == 0.toByte() }) return malformed()
+            val carrier = if (endpoints.isEmpty()) PairingCarrier.INTERNET_WEBRTC else PairingCarrier.LAN_WEBRTC
+            val first = endpoints.firstOrNull()
+            android.util.Log.i(
+                LOG_TAG,
+                "phase=offer_parse result=ok kind=${if (deviceId != null) "reconnect" else "pair"} " +
+                    "lan=${endpoints.size}/${offer.lan.size} " +
+                    "ipv4=${endpoints.count { ':' !in it.host }} internet=${relay != null}",
+            )
+            val result = when {
+                invitationBytes != null -> {
+                    if (invitationBytes.size > ProtocolLimits.MAX_PAIRING_INVITE_SIZE) return malformed()
+                    val invitation = try {
+                        PairingInvitation.fromQrBytes(invitationBytes)
+                    } catch (_: Exception) {
+                        return malformed()
+                    }
+                    if (nowUnixMs < 0 || invitation.expiresAtUnixMs <= nowUnixMs.toULong()) {
+                        invitation.close()
+                        return BootstrapParseResult.Failure(BootstrapFailure.EXPIRED)
+                    }
+                    BootstrapParseResult.Success(
+                        PairingBootstrap.Pairing(
+                            port = first?.port ?: 0,
+                            sessionId = sessionId,
+                            invitation = invitation,
+                            host = first?.host ?: "",
+                            carrier = carrier,
+                            relayOrigin = relay,
+                            roomId = roomId,
+                            lanEndpoints = endpoints,
+                        ),
+                    )
+                }
+                deviceId != null -> {
+                    if (deviceId.size != 32 || deviceId.all { it == 0.toByte() }) return malformed()
+                    BootstrapParseResult.Success(
+                        PairingBootstrap.Reconnect(
+                            port = first?.port ?: 0,
+                            sessionId = sessionId,
+                            expectedDeviceId = deviceId,
+                            host = first?.host ?: "",
+                            carrier = carrier,
+                            relayOrigin = relay,
+                            roomId = roomId,
+                            lanEndpoints = endpoints,
+                        ),
+                    )
+                }
+                else -> return malformed()
+            }
+            // The bootstrap keeps the session id and wipes it when closed.
+            sessionOwned = true
+            return result
+        } finally {
+            if (!sessionOwned) sessionId.fill(0)
+            roomId?.fill(0)
+            invitationBytes?.fill(0)
+            deviceId?.fill(0)
         }
     }
 
