@@ -14,7 +14,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.kryptopass.core.protocol.PairingInvitation
+import okio.ByteString.Companion.toByteString
+import org.kryptopass.protocol.v1.PairingInvite
 import org.kryptopass.devicecore.DeviceId
 
 /** Real-Android parser and isolated routing-metadata contract checks. */
@@ -47,19 +48,13 @@ class InternetBootstrapTest {
 
     @Test
     fun internetPairInvitationParsesFromTheExistingFixedInvitationVector() {
-        val inviteId = INVITE_ID.decodeHex()
-        val token = INVITE_TOKEN.decodeHex()
-        val invitation = try {
-            PairingInvitation.create(inviteId, token, EXPIRES_AT_MS.toULong())
-        } finally {
-            inviteId.fill(0)
-            token.fill(0)
-        }
-        val qrBytes = try {
-            invitation.toQrBytes()
-        } finally {
-            invitation.close()
-        }
+        // The QR carries a PairingInvite exactly as the shared core encodes it.
+        val qrBytes = PairingInvite(
+            invite_id = INVITE_ID.decodeHex().toByteString(),
+            single_use_token = INVITE_TOKEN.decodeHex().toByteString(),
+            expires_at_unix_ms = EXPIRES_AT_MS,
+            protocol_version = 1,
+        ).encode()
         val encodedInvite = try {
             encodeOuterBase64(qrBytes)
         } finally {
@@ -81,7 +76,7 @@ class InternetBootstrapTest {
             assertEquals(0, pairing.port)
             assertBytesEqual(SESSION_ID, pairing.copySessionId())
             assertBytesEqual(ROOM_ID, checkNotNull(pairing.copyRoomId()))
-            assertBytesEqual(INVITE_ID, pairing.invitation.inviteId())
+            assertBytesEqual(INVITE_ID, PairingInvite.ADAPTER.decode(pairing.invitation.toQrBytes()).invite_id.toByteArray())
         } finally {
             pairing.close()
         }
@@ -89,7 +84,7 @@ class InternetBootstrapTest {
         assertBytesCleared(checkNotNull(pairing.copyRoomId()))
         assertTrue(
             "closing the bootstrap closes its bearer-token invitation",
-            runCatching { pairing.invitation.tokenHash() }.exceptionOrNull() is IllegalStateException,
+            runCatching { pairing.invitation.toQrBytes() }.exceptionOrNull() is IllegalStateException,
         )
     }
 

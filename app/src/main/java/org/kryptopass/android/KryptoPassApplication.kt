@@ -10,7 +10,7 @@ class KryptoPassApplication : Application() {
         super.onCreate()
         org.kryptopass.android.approval.ApprovalCenter.install(this)
         org.kryptopass.android.vault.KeyPassphrases.purgeLegacyApprovalStore(this)
-        if (BuildConfig.DEBUG) SharedCore.checkInDebug()
+        SharedCore.start(debug = BuildConfig.DEBUG)
     }
 
     val securityGraph: AndroidSecurityGraph by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

@@ -7,7 +7,7 @@ import java.util.Collections
 import okio.ByteString
 import org.bouncycastle.math.ec.rfc8032.Ed25519
 import org.bouncycastle.math.ec.rfc7748.X25519
-import org.kryptopass.core.protocol.PairingCrypto
+import org.kryptopass.core.protocol.DeviceIdDigest
 
 const val SYNC_MAX_PARENTS = 16
 const val SYNC_MAX_RECIPIENTS = 32
@@ -118,7 +118,7 @@ class SyncPublicIdentity(
             if (!Ed25519.validatePublicKeyFull(publicKey, 0)) {
                 throw SyncException(SyncError.INVALID_SIGNATURE)
             }
-            PairingCrypto.deviceId(publicKey)
+            DeviceIdDigest.of(publicKey)
         } catch (error: SyncException) {
             throw error
         } catch (_: Exception) {

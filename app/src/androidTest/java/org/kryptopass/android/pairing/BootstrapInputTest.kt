@@ -8,7 +8,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.kryptopass.core.protocol.PairingInvitation
+import okio.ByteString.Companion.toByteString
+import org.kryptopass.protocol.v1.PairingInvite
 
 /** Parser-only regression coverage; these tests do not open or mutate a profile. */
 @RunWith(AndroidJUnit4::class)
@@ -29,14 +30,14 @@ class BootstrapInputTest {
             assertEquals(HOST, pairing.host)
             assertEquals(PORT, pairing.port)
             assertBytesEqual(SESSION_ID, pairing.copySessionId())
-            assertBytesEqual(INVITE_ID, pairing.invitation.inviteId())
+            assertBytesEqual(INVITE_ID, PairingInvite.ADAPTER.decode(pairing.invitation.toQrBytes()).invite_id.toByteArray())
         } finally {
             pairing.close()
         }
         assertBytesCleared(pairing.copySessionId())
         assertTrue(
             "closing the bootstrap closes its bearer-token invitation",
-            runCatching { pairing.invitation.tokenHash() }.exceptionOrNull() is IllegalStateException,
+            runCatching { pairing.invitation.toQrBytes() }.exceptionOrNull() is IllegalStateException,
         )
     }
 
@@ -118,20 +119,13 @@ class BootstrapInputTest {
     }
 
     private fun lanPairCode(expiryMs: ULong): String {
-        val inviteId = INVITE_ID.decodeHex()
-        val token = INVITE_TOKEN.decodeHex()
-        val invitation = try {
-            PairingInvitation.create(inviteId, token, expiryMs)
-        } finally {
-            inviteId.fill(0)
-            token.fill(0)
-        }
-
-        val qrBytes = try {
-            invitation.toQrBytes()
-        } finally {
-            invitation.close()
-        }
+        // The QR carries a PairingInvite exactly as the shared core encodes it.
+        val qrBytes = PairingInvite(
+            invite_id = INVITE_ID.decodeHex().toByteString(),
+            single_use_token = INVITE_TOKEN.decodeHex().toByteString(),
+            expires_at_unix_ms = (expiryMs).toLong(),
+            protocol_version = 1,
+        ).encode()
         val encodedInvitation = try {
             encodeOuterBase64(qrBytes)
         } finally {

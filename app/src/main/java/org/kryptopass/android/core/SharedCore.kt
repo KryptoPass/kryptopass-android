@@ -10,16 +10,22 @@ import org.kryptopass.core.ffi.initLogging
 import org.kryptopass.core.ffi.selfTest
 
 /**
- * The shared Rust core (kp-ffi). Nothing in the app uses it yet: debug builds
- * load it once at start and check that calls and async calls reach it.
+ * The shared Rust core (kp-ffi). Pairing and the session run there; its logs
+ * (never secrets, keys or frames) go to Logcat under `KryptoPassCore`.
  */
 internal object SharedCore {
     private const val TAG = "KryptoPassCore"
 
-    fun checkInDebug() {
+    /** Sends the core's logs to Logcat; debug builds also log at debug level. */
+    fun start(debug: Boolean) {
+        runCatching { initLogging(verbose = debug) }
+            .onFailure { error -> Log.e(TAG, "Shared core logging failed: ${error.javaClass.simpleName}") }
+        if (debug) checkInDebug()
+    }
+
+    private fun checkInDebug() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             val outcome = runCatching {
-                initLogging(verbose = true)
                 selfTest()
                 coreVersion()
             }

@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import java.util.Collections
 import org.kryptopass.android.BuildConfig
 import org.kryptopass.android.security.ProfileId
-import org.kryptopass.core.protocol.PairingCrypto
+import org.kryptopass.peers.DeviceIds
 import org.kryptopass.peers.PublicIdentity
 import org.kryptopass.peers.TrustRepository
 
@@ -706,7 +706,7 @@ class TrustRepository(
         if (deviceId.size != DEVICE_ID_BYTES || signingKey.size != DEVICE_ID_BYTES || staticKey.size != DEVICE_ID_BYTES) {
             throw TrustStoreException()
         }
-        val calculated = PairingCrypto.deviceId(signingKey)
+        val calculated = DeviceIds.forSigningKey(signingKey)
         try {
             if (!MessageDigest.isEqual(deviceId, calculated)) throw TrustStoreException()
         } finally {

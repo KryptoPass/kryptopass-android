@@ -7,7 +7,7 @@ import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import org.kryptopass.core.protocol.PairingInvitation
+import org.kryptopass.peers.PairingInvitation
 import org.kryptopass.core.protocol.ProtocolLimits
 
 enum class PairingCarrier {

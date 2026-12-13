@@ -42,7 +42,7 @@ import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import org.kryptopass.android.ui.DeviceNetworkPrivacyState
 import org.kryptopass.android.ui.DeviceNetworkBlockReason
 import org.kryptopass.core.protocol.Channel
-import org.kryptopass.core.protocol.DecodedMessage
+import org.kryptopass.peers.DecodedMessage
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.devicecore.AuthorizedDeviceIdentity
 import org.kryptopass.devicecore.DeviceConnectionState

@@ -105,14 +105,17 @@ compilación actual. El conjunto completo está en
 ## Cómo se construye
 
 KryptoPass Android está escrito en **Kotlin + Jetpack Compose**. La lógica de
-seguridad vive fuera de la UI, en módulos Kotlin reutilizables y probados por
-separado. No hay un núcleo Rust embebido; el SDK WebRTC es la única dependencia
-nativa autorizada.
+seguridad vive fuera de la UI. Se está trasladando al núcleo Rust que comparte
+con Desktop (`kryptopass-core`, a través de `kp-ffi` y UniFFI). El
+emparejamiento (Noise XX, SAS, identidad del dispositivo y códec de sesión) ya
+corre allí; el resto sigue en módulos Kotlin hasta su paso del plan. Las
+dependencias nativas son esa librería y el SDK WebRTC.
 
 ```text
 app/            → aplicación Android, UI Compose y laboratorio debug
+core-ffi/       → núcleo Rust compartido (kp-ffi): .so y bindings de Kotlin
 core-protocol/  → contrato Protobuf compartido con Desktop
-peers/    → Noise/SAS y transporte de laboratorio
+peers/          → emparejamiento y sesión sobre el núcleo Rust; señalización LAN
 device-core/    → directorio y sesión de dispositivos
 openpgp-core/   → API OpenPGP local
 keyring-core/   → operaciones tipadas sobre el llavero

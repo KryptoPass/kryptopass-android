@@ -23,17 +23,8 @@ wire {
 
 dependencies {
     implementation(libs.wire.runtime)
-    implementation(libs.bouncycastle)
-
-    testImplementation(kotlin("test"))
-    testImplementation(libs.junit)
-    testImplementation(libs.gson)
-    testImplementation(libs.torann)
 }
 
-tasks.test {
-    useJUnit()
-}
 
 val verifyProtocolSchema = tasks.register("verifyProtocolSchema") {
     val schemaFile = layout.projectDirectory.file("src/main/proto/protocol.proto")

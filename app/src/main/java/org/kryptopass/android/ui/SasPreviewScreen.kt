@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.kryptopass.core.protocol.MatrixSasCatalog
+import org.kryptopass.peers.SasCatalog
 
 private enum class SasPreviewSequence(val label: String, val indices: List<Int>) {
     VARIED("Variada", listOf(0, 14, 27, 31, 46, 54, 63)),
@@ -30,7 +30,7 @@ fun SasPreviewScreen() {
     var animateReveal by rememberSaveable { mutableStateOf(true) }
     val sequence = SasPreviewSequence.entries[selectedSequence]
     val choices = remember(selectedSequence, rotation) {
-        sequence.indices.map { MatrixSasCatalog.at((it + rotation) % MatrixSasCatalog.entries.size) }
+        sequence.indices.map { SasCatalog.at((it + rotation) % SasCatalog.entries.size) }
     }
 
     PageBody {
@@ -59,7 +59,7 @@ fun SasPreviewScreen() {
                     }
                 }
                 KryptoButton("Cambiar emojis", Icons.Outlined.Refresh, onClick = {
-                        rotation = (rotation + 7) % MatrixSasCatalog.entries.size
+                        rotation = (rotation + 7) % SasCatalog.entries.size
                         lastDecision = null
                     })
             }

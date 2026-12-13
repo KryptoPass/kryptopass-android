@@ -43,7 +43,7 @@ import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import org.kryptopass.android.ui.DeviceNetworkPrivacyState
 import org.kryptopass.android.ui.DeviceNetworkBlockReason
 import org.kryptopass.core.protocol.Channel
-import org.kryptopass.core.protocol.DecodedMessage
+import org.kryptopass.peers.DecodedMessage
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.devicecore.AuthorizedDeviceIdentity
 import org.kryptopass.devicecore.DeviceConnectionState
@@ -3043,7 +3043,13 @@ class PairingController(
     }
 
     internal fun postStatus(status: PairingUiStatus) {
-        android.util.Log.i("KryptoPassPairing", "Device state: ${status.name}")
+        if (status == PairingUiStatus.CONNECTION_ERROR || status == PairingUiStatus.FAILED) {
+            // Several paths end in the same state; the caller's site tells them apart.
+            val site = Throwable().stackTrace.getOrNull(1)
+            android.util.Log.i("KryptoPassPairing", "Device state: ${status.name} at=${site?.methodName}:${site?.lineNumber}")
+        } else {
+            android.util.Log.i("KryptoPassPairing", "Device state: ${status.name}")
+        }
         val revision = statusRevision.incrementAndGet()
         mainHandler.post {
             if (!closed.get() && statusRevision.get() == revision) ui.onStatus(status)

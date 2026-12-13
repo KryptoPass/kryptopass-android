@@ -1,20 +1,30 @@
 package org.kryptopass.peers
 
 import com.squareup.wire.Message
-import com.stonygrey.torann.Transport
 import java.util.concurrent.CompletionStage
-import java.util.concurrent.atomic.AtomicBoolean
-import okio.ByteString
+import org.kryptopass.core.ffi.FfiCancellation
+import org.kryptopass.core.ffi.FfiDeviceIdentity
+import org.kryptopass.core.ffi.FfiInvitation
+import org.kryptopass.core.ffi.FfiPairingException
+import org.kryptopass.core.ffi.FfiPairingMode
+import org.kryptopass.core.ffi.FfiPairingRole
+import org.kryptopass.core.ffi.FfiPublicIdentity
+import org.kryptopass.core.ffi.FfiSession
+import org.kryptopass.core.ffi.deviceIdForSigningKey
+import org.kryptopass.core.ffi.isValidPublicIdentity
+import org.kryptopass.core.ffi.runPairing
+import org.kryptopass.core.ffi.sasCatalog
 import org.kryptopass.core.protocol.Channel
-import org.kryptopass.core.protocol.DecodedMessage
-import org.kryptopass.core.protocol.PairingInvitation
-import org.kryptopass.core.protocol.PairingMode
-import org.kryptopass.core.protocol.PairingRole
-import org.kryptopass.core.protocol.ProtocolException
 import org.kryptopass.core.protocol.ProtocolLimits
-import org.kryptopass.core.protocol.SessionCodec
 import org.kryptopass.core.protocol.SasEmoji
 import org.kryptopass.protocol.v1.MessageType
+
+/*
+ * Pairing, reconnect and the authenticated session. Noise XX, the SAS, the identity proofs, the
+ * session codec and the device identity run in the shared Rust core (kp-pairing, through
+ * kp-ffi), the same engine Desktop uses. This file keeps the app's blocking API and bridges the
+ * carrier, the trust repository and the SAS screen to it.
+ */
 
 /** Volatile selected-path metadata, never an authorization decision. */
 enum class ConnectionRoute { LOCAL, DIRECT, TURN }
@@ -52,15 +62,10 @@ class TransportFrame(channel: Channel, data: ByteArray) : AutoCloseable {
     val channel: Channel = channel
     private val bytes = data.copyOf()
 
-    /** Returns a copy of the complete protobuf envelope or Noise ciphertext. */
+    /** Returns a copy of the complete Noise ciphertext. */
     @get:Synchronized
     val data: ByteArray
         get() = bytes.copyOf()
-
-    internal val byteSize: Int
-        get() = synchronized(this) { bytes.size }
-
-    internal fun copyData(): ByteArray = synchronized(this) { bytes.copyOf() }
 
     @Synchronized
     override fun close() {
@@ -85,75 +90,48 @@ class PairingTransportException(
     override fun toString(): String = "PairingTransportException(${error.name})"
 }
 
-/** A locally held identity for this debug pairing module. */
-class DeviceIdentity private constructor(private val seedMaterial: ByteArray) : AutoCloseable {
+/** Pairing or reconnect: whether a SAS and a trust commit happen. */
+enum class PairingMode { PAIRING, RECONNECT }
+
+/** This device's pairing identity. Its private keys stay in the shared core. */
+class DeviceIdentity private constructor(private val core: FfiDeviceIdentity) : AutoCloseable {
+    @Volatile
     private var closed = false
 
-    /** Public identity derived from the held signing and Noise static seeds. */
-    @Synchronized
-    fun publicIdentity(): PublicIdentity {
-        ensureOpen()
-        return IdentityCrypto.publicIdentity(seedMaterial)
-    }
+    /** Public identity derived from the held signing and Noise keys. */
+    fun publicIdentity(): PublicIdentity = core { PublicIdentity.from(it.publicIdentity()) }
 
-    /** Signs a caller-provided statement with this device's Ed25519 seed. */
-    @Synchronized
-    fun sign(message: ByteArray): ByteArray {
-        ensureOpen()
-        val signingSeed = seedMaterial.copyOfRange(ED_SEED_OFFSET, SEED_MATERIAL_SIZE)
-        return try {
-            IdentityCrypto.sign(signingSeed, message)
-        } finally {
-            signingSeed.fill(0)
-        }
-    }
+    /** Signs a caller-provided statement with this device's Ed25519 key. */
+    fun sign(message: ByteArray): ByteArray = core { it.sign(message) }
 
-    /** Exports the interoperable KPID record. Callers must store it only inside encrypted storage. */
-    @Synchronized
-    fun exportRecord(): ByteArray {
-        ensureOpen()
-        return IdentityCrypto.encodeRecord(seedMaterial)
-    }
+    /** Exports the KPID record (Desktop format). Callers must store it only inside encrypted storage. */
+    fun exportRecord(): ByteArray = core { it.exportRecord() }
 
-    @Synchronized
-    internal fun staticSeedForNoise(): ByteArray {
-        ensureOpen()
-        return seedMaterial.copyOfRange(0, SEED_SIZE)
-    }
-
-    @Synchronized
-    internal fun ensureOpen() {
+    internal fun <T> core(use: (FfiDeviceIdentity) -> T): T {
         if (closed) throw PairingException(PairingErrorCode.CLOSED)
+        return use(core)
     }
 
-    /** Wipes this instance's owned seed bytes. Library and JVM copies may outlive this call. */
+    /** Releases the core's copy of the keys once no call is using them. */
     @Synchronized
     override fun close() {
         if (!closed) {
-            seedMaterial.fill(0)
             closed = true
+            core.close()
         }
     }
 
     override fun toString(): String = "DeviceIdentity([redacted])"
 
     companion object {
-        private const val SEED_SIZE = 32
-        private const val SEED_MATERIAL_SIZE = 64
-        private const val ED_SEED_OFFSET = 32
-
-        /** Generates a new in-memory identity. No private key is persisted. */
+        /** Generates a new identity. Nothing is persisted. */
         @JvmStatic
-        fun generate(): DeviceIdentity = IdentityCrypto.generate()
+        fun generate(): DeviceIdentity = translated { DeviceIdentity(FfiDeviceIdentity.generate()) }
 
-        /** Decodes the Desktop-compatible KPID record without persisting it. */
+        /** Decodes a KPID record without persisting it. */
         @JvmStatic
-        fun decodeRecord(record: ByteArray): DeviceIdentity = IdentityCrypto.decodeRecord(record)
-
-        internal fun takeOwnership(seedMaterial: ByteArray): DeviceIdentity {
-            require(seedMaterial.size == SEED_MATERIAL_SIZE)
-            return DeviceIdentity(seedMaterial)
-        }
+        fun decodeRecord(record: ByteArray): DeviceIdentity =
+            translated { DeviceIdentity(FfiDeviceIdentity.decodeRecord(record)) }
     }
 }
 
@@ -163,29 +141,31 @@ class PublicIdentity(
     signingPublicKey: ByteArray,
     staticPublicKey: ByteArray,
 ) {
-    private val deviceIdBytes: ByteArray = checkedCopy(deviceId, 32, "device_id")
-    private val signingKeyBytes: ByteArray = checkedCopy(signingPublicKey, 32, "signing_public_key")
-    private val staticKeyBytes: ByteArray = checkedCopy(staticPublicKey, 32, "static_public_key")
+    private val deviceIdBytes: ByteArray = checkedCopy(deviceId, "device_id")
+    private val signingKeyBytes: ByteArray = checkedCopy(signingPublicKey, "signing_public_key")
+    private val staticKeyBytes: ByteArray = checkedCopy(staticPublicKey, "static_public_key")
 
     init {
-        require(!this.deviceIdBytes.all { it == 0.toByte() }) { "Invalid public identity" }
-        require(!this.signingKeyBytes.all { it == 0.toByte() }) { "Invalid public identity" }
-        require(!this.staticKeyBytes.all { it == 0.toByte() }) { "Invalid public identity" }
+        require(!deviceIdBytes.all { it == 0.toByte() }) { "Invalid public identity" }
+        require(!signingKeyBytes.all { it == 0.toByte() }) { "Invalid public identity" }
+        require(!staticKeyBytes.all { it == 0.toByte() }) { "Invalid public identity" }
     }
 
     fun deviceId(): ByteArray = deviceIdBytes.copyOf()
     fun signingPublicKey(): ByteArray = signingKeyBytes.copyOf()
     fun staticPublicKey(): ByteArray = staticKeyBytes.copyOf()
 
-    /** Revalidates the signing and Noise keys before they are used as a trust binding. */
-    fun validate() = IdentityCrypto.validatePublicIdentity(this)
+    /** Revalidates the signing and Noise keys and the id before they are used as a trust binding. */
+    fun validate() {
+        if (!isValidPublicIdentity(toCore())) throw PairingException(PairingErrorCode.IDENTITY_MISMATCH)
+    }
 
-    internal fun equalsKeys(other: PublicIdentity): Boolean =
+    internal fun toCore() = FfiPublicIdentity(deviceIdBytes.copyOf(), signingKeyBytes.copyOf(), staticKeyBytes.copyOf())
+
+    override fun equals(other: Any?): Boolean = other is PublicIdentity &&
         deviceIdBytes.contentEquals(other.deviceIdBytes) &&
-            signingKeyBytes.contentEquals(other.signingKeyBytes) &&
-            staticKeyBytes.contentEquals(other.staticKeyBytes)
-
-    override fun equals(other: Any?): Boolean = other is PublicIdentity && equalsKeys(other)
+        signingKeyBytes.contentEquals(other.signingKeyBytes) &&
+        staticKeyBytes.contentEquals(other.staticKeyBytes)
 
     override fun hashCode(): Int =
         31 * (31 * deviceIdBytes.contentHashCode() + signingKeyBytes.contentHashCode()) +
@@ -194,20 +174,31 @@ class PublicIdentity(
     override fun toString(): String = "PublicIdentity(deviceId=[redacted], keys=[redacted])"
 
     companion object {
-        private fun checkedCopy(value: ByteArray, size: Int, field: String): ByteArray {
-            require(value.size == size) { "Invalid $field length" }
+        private fun checkedCopy(value: ByteArray, field: String): ByteArray {
+            require(value.size == 32) { "Invalid $field length" }
             return value.copyOf()
         }
 
-        internal fun create(signingPublicKey: ByteArray, staticPublicKey: ByteArray): PublicIdentity {
-            val deviceId = IdentityCrypto.deviceId(signingPublicKey)
-            return try {
-                PublicIdentity(deviceId, signingPublicKey, staticPublicKey)
-            } finally {
-                deviceId.fill(0)
-            }
-        }
+        internal fun from(core: FfiPublicIdentity) =
+            PublicIdentity(core.deviceId, core.signingPublicKey, core.staticPublicKey)
     }
+}
+
+/** Device ids as the protocol derives them. */
+object DeviceIds {
+    /** The id that belongs to an Ed25519 signing public key (32 bytes). */
+    @JvmStatic
+    fun forSigningKey(signingPublicKey: ByteArray): ByteArray =
+        translated { deviceIdForSigningKey(signingPublicKey) }
+}
+
+/** The 64 SAS symbols (Matrix v1.16 catalog), as the shared core numbers them. */
+object SasCatalog {
+    val entries: List<SasEmoji> by lazy {
+        java.util.Collections.unmodifiableList(sasCatalog().map { SasEmoji(it.index.toInt(), it.emoji, it.name) })
+    }
+
+    fun at(index: Int): SasEmoji = entries[index]
 }
 
 /** Caller-owned, profile-bound trust persistence boundary. */
@@ -229,44 +220,19 @@ enum class LocalDecision {
     CANCEL,
 }
 
-/** May complete asynchronously while the engine continues reading authenticated peer aborts. */
+/** May complete asynchronously while the engine keeps reading authenticated peer aborts. */
 fun interface LocalApproval {
     fun requestApproval(sas: List<SasEmoji>): CompletionStage<LocalDecision>
 }
 
-/** Cancellation for a single running session. */
+/** Cancellation for a single running attempt. */
 class PairingCancellation {
-    @Volatile
-    private var cancelled = false
-    @Volatile
-    private var transport: PairingTransport? = null
+    internal val core = FfiCancellation()
 
-    fun cancel() {
-        cancelled = true
-        try {
-            transport?.cancel()
-        } catch (_: Exception) {
-            // The operation still observes the cancellation flag.
-        }
-    }
+    fun cancel() = core.cancel()
 
     val isCancelled: Boolean
-        get() = cancelled
-
-    internal fun attach(value: PairingTransport) {
-        transport = value
-        if (cancelled) {
-            try {
-                value.cancel()
-            } catch (_: Exception) {
-                // The operation still sees the cancellation flag.
-            }
-        }
-    }
-
-    internal fun detach(value: PairingTransport) {
-        if (transport === value) transport = null
-    }
+        get() = core.isCancelled()
 }
 
 /** Safe state notification; it contains no peer-controlled text or key material. */
@@ -316,40 +282,40 @@ class PairingException(
     override fun toString(): String = "PairingException(${code.name})"
 }
 
+/** One authenticated message, already checked by the shared core. */
+class DecodedMessage internal constructor(
+    val messageId: Long,
+    val messageType: MessageType,
+    val channel: Channel,
+    /** Generated Wire message. Avoid logging it; its `toString()` is not redacted. */
+    val payload: Message<*, *>,
+) {
+    override fun toString(): String =
+        "DecodedMessage(messageId=$messageId, messageType=$messageType, channel=$channel, payload=[redacted])"
+}
+
 /** Authenticated, open Noise session. It owns the carrier until closed. */
 class EstablishedSession internal constructor(
-    val peer: PublicIdentity,
-    val mode: PairingMode,
-    sas: List<SasEmoji>?,
-    private val transport: PairingTransport,
-    private val noise: Transport,
-    private val codec: SessionCodec,
-    localDeviceId: ByteArray,
+    private val core: FfiSession,
 ) : AutoCloseable {
-    private val sasItems = sas?.toList()
-    private val localDeviceIdBytes = localDeviceId.copyOf()
-    private val cryptoLock = Any()
-    private val sendLock = Any()
-    private val closed = AtomicBoolean(false)
+    val peer: PublicIdentity = PublicIdentity.from(core.peer())
+    val mode: PairingMode = if (core.mode() == FfiPairingMode.PAIRING) PairingMode.PAIRING else PairingMode.RECONNECT
+    private val sasItems: List<SasEmoji>? = core.sas()?.map { SasEmoji(it.index.toInt(), it.emoji, it.name) }
 
     /** SAS shown during pairing; null for reconnect. */
     val sas: List<SasEmoji>?
         get() = sasItems?.toList()
 
     val isClosed: Boolean
-        get() = closed.get()
+        get() = core.isClosed()
 
     /** No key material or protocol counters are exposed through diagnostics. */
-    fun connectionInfo(): ConnectionInfo? = if (closed.get()) null else transport.connectionInfo()
+    fun connectionInfo(): ConnectionInfo? = core.connectionInfo()?.let(CoreValues::connectionInfo)
 
+    /** Returns a copy of the authenticated local device id. */
+    fun localDeviceId(): ByteArray = translated { core.localDeviceId() }
 
-    /** Returns a defensive copy of the authenticated local device id. */
-    fun localDeviceId(): ByteArray = synchronized(cryptoLock) {
-        ensureOpen()
-        localDeviceIdBytes.copyOf()
-    }
-
-    /** Encodes and sends one authenticated control message using the pairing session counters. */
+    /** Encrypts and sends one control or data message. Any failure closes the session. */
     fun sendMessage(
         type: MessageType,
         payload: Message<*, *>,
@@ -358,153 +324,83 @@ class EstablishedSession internal constructor(
         if (timeoutMillis !in 1..PairingClient.MAX_TIMEOUT_MILLIS) {
             throw PairingException(PairingErrorCode.INVALID_INPUT)
         }
+        val bytes = payload.encode()
         try {
-            synchronized(sendLock) {
-                val ciphertext = synchronized(cryptoLock) {
-                    ensureOpen()
-                    val plaintext = try {
-                        codec.encode(type, payload)
-                    } catch (_: ProtocolException) {
-                        throw PairingException(PairingErrorCode.PROTOCOL)
-                    }
-                    try {
-                        if (plaintext.size > PairingClient.MAX_NOISE_PLAINTEXT_SIZE) {
-                            throw PairingException(PairingErrorCode.PROTOCOL)
-                        }
-                        noise.writeMessage(plaintext)
-                    } catch (error: PairingException) {
-                        throw error
-                    } catch (_: Exception) {
-                        throw PairingException(PairingErrorCode.CRYPTO)
-                    } finally {
-                        plaintext.fill(0)
-                    }
-                }
-                try {
-                    if (ciphertext.isEmpty() || ciphertext.size > PairingClient.MAX_NOISE_CIPHERTEXT_SIZE) {
-                        throw PairingException(PairingErrorCode.PROTOCOL)
-                    }
-                    ensureOpen()
-                    transport.send(SessionCodec.channelForType(type), ciphertext, timeoutMillis)
-                } catch (error: PairingException) {
-                    throw error
-                } catch (error: PairingTransportException) {
-                    throw error
-                } catch (_: Exception) {
-                    throw PairingException(PairingErrorCode.TRANSPORT)
-                } finally {
-                    ciphertext.fill(0)
-                }
-            }
-        } catch (error: Exception) {
-            finishClose(cancelCarrier = true)
-            throw error
+            translated { core.sendMessage(type.value, bytes, timeoutMillis.toULong()) }
+        } finally {
+            bytes.fill(0)
         }
     }
 
-    /** Receives one authenticated protocol message, or null when the bounded wait expires. */
+    /** Receives one authenticated message, or null when the bounded wait expires. */
     fun receiveMessage(timeoutMillis: Long): DecodedMessage? {
         if (timeoutMillis !in 0..PairingClient.MAX_TIMEOUT_MILLIS) {
             throw PairingException(PairingErrorCode.INVALID_INPUT)
         }
-        return try {
-            ensureOpen()
-            val frame = try {
-                transport.receive(timeoutMillis)
-            } catch (error: PairingTransportException) {
+        val decoded = translated { core.receiveMessage(timeoutMillis.toULong()) } ?: return null
+        try {
+            val type = MessageType.fromValue(decoded.messageType)
+                ?: throw PairingException(PairingErrorCode.PROTOCOL)
+            val payload = try {
+                WirePayloads.decode(type, decoded.payload)
+            } catch (error: PairingException) {
                 throw error
             } catch (_: Exception) {
-                throw PairingException(PairingErrorCode.TRANSPORT)
-            } ?: return null
-            try {
-                if (frame.byteSize !in 16..PairingClient.MAX_NOISE_CIPHERTEXT_SIZE) {
-                    throw PairingException(PairingErrorCode.PROTOCOL)
-                }
-                val ciphertext = frame.copyData()
-                try {
-                    synchronized(cryptoLock) {
-                        ensureOpen()
-                        val plaintext = try {
-                            noise.readMessage(ciphertext)
-                        } catch (_: Exception) {
-                            throw PairingException(PairingErrorCode.CRYPTO)
-                        }
-                        try {
-                            if (plaintext.size > PairingClient.MAX_NOISE_PLAINTEXT_SIZE) {
-                                throw PairingException(PairingErrorCode.PROTOCOL)
-                            }
-                            try {
-                                codec.decode(plaintext, frame.channel)
-                            } catch (_: ProtocolException) {
-                                throw PairingException(PairingErrorCode.PROTOCOL)
-                            }
-                        } finally {
-                            plaintext.fill(0)
-                        }
-                    }
-                } finally {
-                    ciphertext.fill(0)
-                }
-            } finally {
-                frame.close()
+                throw PairingException(PairingErrorCode.PROTOCOL)
             }
-        } catch (error: Exception) {
-            finishClose(cancelCarrier = true)
+            return DecodedMessage(decoded.messageId.toLong(), type, CoreValues.channel(decoded.channel), payload)
+        } catch (error: PairingException) {
+            core.cancel()
             throw error
+        } finally {
+            decoded.payload.fill(0)
         }
     }
 
+    /** Closes the session, letting the carrier flush a queued close frame first. */
     override fun close() {
-        finishClose(cancelCarrier = false)
-    }
-
-    private fun finishClose(cancelCarrier: Boolean) {
-        if (!closed.compareAndSet(false, true)) return
-        if (cancelCarrier) {
-            try {
-                // Poisoned sessions cancel the carrier before local cryptographic cleanup.
-                transport.cancel()
-            } catch (_: Exception) {
-                // Continue best-effort cleanup.
-            }
-        }
-        synchronized(cryptoLock) {
-            localDeviceIdBytes.fill(0)
-            try {
-                noise.close()
-            } catch (_: Exception) {
-                // Closing cannot change a completed trust decision.
-            }
-        }
         try {
-            // Normal close lets the carrier flush a queued authenticated close frame before teardown.
-            transport.close()
-        } catch (_: Exception) {
-            // Continue best-effort cleanup.
+            core.shutdown()
+        } finally {
+            core.close()
         }
     }
 
-    private fun ensureOpen() {
-        if (closed.get()) throw PairingException(PairingErrorCode.CLOSED)
-    }
-
-    override fun toString(): String = "EstablishedSession(mode=$mode, peer=$peer, closed=$closed)"
+    override fun toString(): String = "EstablishedSession(mode=$mode, peer=$peer, closed=$isClosed)"
 
     companion object {
         const val DEFAULT_SESSION_IO_TIMEOUT_MILLIS: Long = 3_000
     }
 }
 
+/** An invitation read from a QR code or a pasted bootstrap. */
+class PairingInvitation private constructor(internal val core: FfiInvitation) : AutoCloseable {
+    /** Unix milliseconds after which nobody can answer it. */
+    val expiresAtUnixMs: ULong = core.expiresAtMs().coerceAtLeast(0).toULong()
+
+    /** The bytes for the QR code. They carry the bearer token: show them, never log them. */
+    fun toQrBytes(): ByteArray = translated { core.toQrBytes() }
+
+    override fun close() = core.close()
+
+    override fun toString(): String = "PairingInvitation([redacted])"
+
+    companion object {
+        @JvmStatic
+        fun fromQrBytes(bytes: ByteArray): PairingInvitation =
+            translated { PairingInvitation(FfiInvitation.fromQrBytes(bytes)) }
+
+        internal fun issue(lifetimeMillis: Long, nowMillis: Long): PairingInvitation =
+            translated { PairingInvitation(FfiInvitation.issue(lifetimeMillis.toULong(), nowMillis)) }
+    }
+}
+
 /**
- * An invitation this device issued, for one pairing attempt. Its token lives only in this process's
- * memory, so spending it here is what makes it single-use: after a restart nobody can answer it.
+ * An invitation this device issued, for one pairing attempt. The shared core keeps its token
+ * digest only in this process's memory and spends it on the first answer, so it is single-use
+ * and nobody can answer it after a restart.
  */
 class HostedInvitation private constructor(val invitation: PairingInvitation) : AutoCloseable {
-    private val spent = AtomicBoolean(false)
-
-    /** True the first time only; every later attempt must be refused. */
-    internal fun consume(): Boolean = spent.compareAndSet(false, true)
-
     override fun close() = invitation.close()
 
     override fun toString(): String = "HostedInvitation([redacted])"
@@ -513,17 +409,7 @@ class HostedInvitation private constructor(val invitation: PairingInvitation) : 
         /** A fresh invitation valid for [lifetimeMillis], at most ten minutes. */
         fun issue(lifetimeMillis: Long, nowMillis: Long = System.currentTimeMillis()): HostedInvitation {
             require(lifetimeMillis in 1..MAX_LIFETIME_MILLIS) { "invitation_lifetime" }
-            val random = java.security.SecureRandom()
-            val inviteId = ByteArray(16).also(random::nextBytes)
-            val token = ByteArray(32).also(random::nextBytes)
-            try {
-                return HostedInvitation(
-                    PairingInvitation.create(inviteId, token, (nowMillis + lifetimeMillis).toULong()),
-                )
-            } finally {
-                inviteId.fill(0)
-                token.fill(0)
-            }
+            return HostedInvitation(PairingInvitation.issue(lifetimeMillis, nowMillis))
         }
 
         private const val MAX_LIFETIME_MILLIS = 10 * 60 * 1000L
@@ -542,20 +428,9 @@ class PairingClient(private val identity: DeviceIdentity) {
         cancellation: PairingCancellation,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
         listener: PairingListener? = null,
-    ): EstablishedSession = PairingRunner.run(
-        identity = identity,
-        mode = PairingMode.PAIRING,
-        invitation = hosted.invitation,
-        expectedPeer = null,
-        sessionId = sessionId,
-        transport = transport,
-        trust = trust,
-        approval = approval,
-        cancellation = cancellation,
-        timeoutMillis = timeoutMillis,
-        listener = listener,
-        role = PairingRole.RESPONDER,
-        hosted = hosted,
+    ): EstablishedSession = run(
+        PairingMode.PAIRING, FfiPairingRole.RESPONDER, hosted.invitation, null, sessionId,
+        transport, trust, approval, cancellation, timeoutMillis, listener,
     )
 
     /** Accepts an exact, already trusted peer reconnecting to this device. */
@@ -567,21 +442,10 @@ class PairingClient(private val identity: DeviceIdentity) {
         cancellation: PairingCancellation,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
         listener: PairingListener? = null,
-    ): EstablishedSession = PairingRunner.run(
-        identity = identity,
-        mode = PairingMode.RECONNECT,
-        invitation = null,
-        expectedPeer = expectedPeer,
-        sessionId = sessionId,
-        transport = transport,
-        trust = trust,
-        approval = null,
-        cancellation = cancellation,
-        timeoutMillis = timeoutMillis,
-        listener = listener,
-        role = PairingRole.RESPONDER,
+    ): EstablishedSession = run(
+        PairingMode.RECONNECT, FfiPairingRole.RESPONDER, null, expectedPeer, sessionId,
+        transport, trust, null, cancellation, timeoutMillis, listener,
     )
-
 
     /** Pairs using an out-of-band invitation. This endpoint is Noise XX initiator. */
     fun pair(
@@ -593,17 +457,9 @@ class PairingClient(private val identity: DeviceIdentity) {
         cancellation: PairingCancellation,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
         listener: PairingListener? = null,
-    ): EstablishedSession = runSession(
-        PairingMode.PAIRING,
-        invitation,
-        null,
-        sessionId,
-        transport,
-        trust,
-        approval,
-        cancellation,
-        timeoutMillis,
-        listener,
+    ): EstablishedSession = run(
+        PairingMode.PAIRING, FfiPairingRole.INITIATOR, invitation, null, sessionId,
+        transport, trust, approval, cancellation, timeoutMillis, listener,
     )
 
     /** Reauthenticates an exact, already trusted peer without SAS or trust repair. */
@@ -615,21 +471,14 @@ class PairingClient(private val identity: DeviceIdentity) {
         cancellation: PairingCancellation,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
         listener: PairingListener? = null,
-    ): EstablishedSession = runSession(
-        PairingMode.RECONNECT,
-        null,
-        expectedPeer,
-        sessionId,
-        transport,
-        trust,
-        null,
-        cancellation,
-        timeoutMillis,
-        listener,
+    ): EstablishedSession = run(
+        PairingMode.RECONNECT, FfiPairingRole.INITIATOR, null, expectedPeer, sessionId,
+        transport, trust, null, cancellation, timeoutMillis, listener,
     )
 
-    private fun runSession(
+    private fun run(
         mode: PairingMode,
+        role: FfiPairingRole,
         invitation: PairingInvitation?,
         expectedPeer: PublicIdentity?,
         sessionId: ByteArray,
@@ -639,28 +488,43 @@ class PairingClient(private val identity: DeviceIdentity) {
         cancellation: PairingCancellation,
         timeoutMillis: Long,
         listener: PairingListener?,
-    ): EstablishedSession = PairingRunner.run(
-        identity = identity,
-        mode = mode,
-        invitation = invitation,
-        expectedPeer = expectedPeer,
-        sessionId = sessionId,
-        transport = transport,
-        trust = trust,
-        approval = approval,
-        cancellation = cancellation,
-        timeoutMillis = timeoutMillis,
-        listener = listener,
-    )
+    ): EstablishedSession {
+        if (timeoutMillis !in 1..MAX_TIMEOUT_MILLIS || sessionId.size != SESSION_ID_SIZE) {
+            throw PairingException(PairingErrorCode.INVALID_INPUT)
+        }
+        val carrier = TransportBridge(transport)
+        val session = identity.core { core ->
+            translated {
+                runPairing(
+                    identity = core,
+                    mode = if (mode == PairingMode.PAIRING) FfiPairingMode.PAIRING else FfiPairingMode.RECONNECT,
+                    role = role,
+                    invitation = invitation?.core,
+                    expectedPeer = expectedPeer?.toCore(),
+                    sessionId = sessionId.copyOf(),
+                    nowMs = System.currentTimeMillis(),
+                    transport = carrier,
+                    trust = TrustBridge(trust),
+                    approval = approval?.let { ApprovalBridge(it, timeoutMillis) },
+                    cancellation = cancellation.core,
+                    timeoutMs = timeoutMillis.toULong(),
+                    listener = listener?.let(::ListenerBridge),
+                )
+            }
+        }
+        return EstablishedSession(session)
+    }
 
     companion object {
         const val DEFAULT_TIMEOUT_MILLIS: Long = 120_000
         const val MAX_TIMEOUT_MILLIS: Long = 86_400_000
-        const val MAX_NOISE_HANDSHAKE_MESSAGE_SIZE: Int = 1_024
-        const val MAX_NOISE_CIPHERTEXT_SIZE: Int = 65_535
-        const val MAX_NOISE_PLAINTEXT_SIZE: Int = 65_519
+        private const val SESSION_ID_SIZE = 16
     }
 }
 
-private const val SEED_SIZE = 32
-private const val SEED_MATERIAL_SIZE = 64
+/** Runs a core call and turns the core's failures into the app's exceptions. */
+internal inline fun <T> translated(call: () -> T): T = try {
+    call()
+} catch (error: FfiPairingException) {
+    throw CoreValues.exception(error)
+}

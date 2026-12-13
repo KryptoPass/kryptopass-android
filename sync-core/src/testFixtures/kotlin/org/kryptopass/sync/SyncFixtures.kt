@@ -5,7 +5,7 @@ import okio.ByteString
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.bouncycastle.math.ec.rfc7748.X25519
-import org.kryptopass.core.protocol.PairingCrypto
+import org.kryptopass.core.protocol.DeviceIdDigest
 
 fun ByteArray.bytes(): ByteString = ByteString.of(*this)
 
@@ -20,7 +20,7 @@ class TestIdentity(staticSeed: Int, signingSeed: Int) : SyncIdentity {
         X25519.scalarMultBase(ByteArray(32) { staticSeed.toByte() }, 0, staticPublic, 0)
         val signingPublic = signing.generatePublicKey().encoded
         SyncPublicIdentity(
-            deviceId = PairingCrypto.deviceId(signingPublic).bytes(),
+            deviceId = DeviceIdDigest.of(signingPublic).bytes(),
             signingPublicKey = signingPublic.bytes(),
             staticPublicKey = staticPublic.bytes(),
         )
