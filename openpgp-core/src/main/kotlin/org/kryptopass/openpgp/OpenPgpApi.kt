@@ -151,6 +151,7 @@ class OpenPgpEngine {
     }
 
     private fun keyGrip(key: org.bouncycastle.openpgp.PGPPublicKey): String {
+        Curve25519Keygrip.of(key)?.let { return it }
         val bcpg = key.publicKeyPacket.key
         // libgcrypt hashes the RSA modulus as a signed MPI: a 0x00 is prepended when its top bit
         // is set. Bouncy Castle hashes the unsigned bytes, which gives another keygrip than
