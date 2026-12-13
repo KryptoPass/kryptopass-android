@@ -61,7 +61,7 @@ class KryptoAutofillService : AutofillService() {
             setTextViewText(R.id.autofill_subtitle, form.webDomain ?: getString(R.string.autofill_unlock_subtitle))
         }
         val builder = FillResponse.Builder()
-        val inline = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inlinePresentation(request, form) else null
+        val inline = inlinePresentation(request, form)
         if (inline != null) {
             Log.i(TAG, "Fill request id=${request.id} inline=offered")
             builder.setAuthentication(form.allIds.toTypedArray(), sender, presentation, inline)
@@ -74,11 +74,13 @@ class KryptoAutofillService : AutofillService() {
     }
 
     /**
-     * The chip shown in the keyboard's suggestion strip (Android 11+) when the keyboard asked for
-     * inline suggestions; null when it did not or cannot show one. Tapping it runs the same
+     * The chip shown in the keyboard's suggestion strip when the keyboard asked for inline
+     * suggestions; null when it did not or cannot show one. Tapping it runs the same
      * authentication step as the dropdown, so nothing is filled without unlocking.
      */
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+    // getSlice() is how androidx.autofill documents building an InlinePresentation; lint marks
+    // it LIBRARY_GROUP by mistake, and the library offers no other way to get the Slice.
+    @android.annotation.SuppressLint("RestrictedApi")
     private fun inlinePresentation(request: FillRequest, form: AutofillForm): InlinePresentation? {
         val inlineRequest = request.inlineSuggestionsRequest ?: return null
         if (inlineRequest.maxSuggestionCount < 1) return null
