@@ -826,6 +826,10 @@ class PairingController(
         val idHex = idBytes.toLowerHex()
         try {
             if (!isValidRecoveryEndpoint(endpoint)) return false
+            if (!manual && DialDebug.waitOnly(appContext)) {
+                android.util.Log.i("KryptoPassRecovery", "phase=durable_reconnect skipped=true reason=wait_only_debug")
+                return false
+            }
             val state = networkPrivacy.currentState()
             if (endpoint.isInternetMode && !state.internetAllowed ||
                 !endpoint.isInternetMode && (!state.lanAllowed || state.settings.relayOnly)) return false

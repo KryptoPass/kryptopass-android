@@ -82,6 +82,14 @@ internal fun DeviceDiagnosticsContent(
             KryptoCard {
                 ToggleRow("Usar solo retransmisión", network.settings.relayOnly,
                     "Prueba explícita de TURN. Bloquea la conexión si no hay retransmisor.", onChecked = onRelayOnly)
+                val context = androidx.compose.ui.platform.LocalContext.current
+                var waitOnly by remember {
+                    mutableStateOf(org.kryptopass.android.pairing.DialDebug.waitOnly(context))
+                }
+                ToggleRow("Solo esperar (no llamar)", waitOnly,
+                    "No reconecta por su cuenta; espera a que el otro equipo llame.") { enabled ->
+                    if (org.kryptopass.android.pairing.DialDebug.setWaitOnly(context, enabled)) waitOnly = enabled
+                }
                 Text("Ruta: ${networkRouteLabel(network.route)}", style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary)
             }

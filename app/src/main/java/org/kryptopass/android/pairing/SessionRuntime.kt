@@ -1326,6 +1326,12 @@ internal class SessionRuntime(
     }
 
     private fun recover(triggerReason: DeviceDisconnectReason): RecoveryResult {
+        if (DialDebug.waitOnly(owner.appContext)) {
+            android.util.Log.i("KryptoPassRecovery", "phase=session_recovery skipped=true reason=wait_only_debug")
+            return RecoveryResult(
+                termination = Termination(DeviceConnectionStatus.FAILURE, DeviceDisconnectReason.TRANSPORT_ERROR),
+            )
+        }
         if (recoveryEndpoint.get() == null) return RecoveryResult(
             termination = Termination(DeviceConnectionStatus.FAILURE, DeviceDisconnectReason.TRANSPORT_ERROR),
         )
