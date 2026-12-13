@@ -2,10 +2,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <application android:usesCleartextTraffic="true" tools:replace="android:usesCleartextTraffic">
-        <activity
-            android:name=".pairing.PairingDiagnosticsActivity"
-            android:exported="false"
-            android:label="Diagnóstico de vinculación" />
-    </application>
+    <application android:usesCleartextTraffic="true" tools:replace="android:usesCleartextTraffic" />
 </manifest>

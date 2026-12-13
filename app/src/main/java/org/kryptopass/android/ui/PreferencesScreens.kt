@@ -149,13 +149,7 @@ fun PreferencesScreen(
                 // Section 5: Estados de prueba
                 if (BuildConfig.DEBUG) {
                     SectionTitle("Diagnóstico · versión de desarrollo")
-                    ActionRow("Verificación de emojis", Icons.Outlined.EmojiEmotions, "Simular la vista de los siete emojis") {
-                        actions.open(UiRoute(Page.SAS_PREVIEW))
-                    }
-                    ActionRow("Diagnóstico de vinculación", Icons.Outlined.Science, "Prueba de Noise y siete emojis con Desktop") {
-                        androidContext.startActivity(Intent().setClassName(androidContext, "org.kryptopass.android.pairing.PairingDiagnosticsActivity"))
-                    }
-                    ActionRow("Pruebas de dispositivos", Icons.Outlined.BugReport, "Claves sintéticas, transporte y mantenimiento") {
+                    ActionRow("Diagnóstico de dispositivos", Icons.Outlined.BugReport, "Conexión, emojis, clave sintética y mantenimiento") {
                         actions.open(UiRoute(Page.DEVICE_DIAGNOSTICS))
                     }
                     ActionRow("Pantalla de error", Icons.Outlined.ErrorOutline, "Demostración de fallo de conexión") { actions.open(UiRoute(Page.ERROR)) }

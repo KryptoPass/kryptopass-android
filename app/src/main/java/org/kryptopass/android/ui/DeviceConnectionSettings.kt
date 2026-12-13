@@ -58,48 +58,45 @@ internal fun DeviceDiagnosticsContent(
     available: Boolean,
     busy: Boolean,
     onRelayOnly: (Boolean) -> Unit,
+    onSasPreview: () -> Unit,
     onReset: () -> Unit,
 ) {
     val colors = LocalKryptoColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var waitOnly by remember { mutableStateOf(org.kryptopass.android.pairing.DialDebug.waitOnly(context)) }
     PageBody {
-        InlineMessage("Herramientas de desarrollo. Las pruebas sintéticas usan datos separados de tu bóveda.")
-        SectionTitle("Recepción de clave sintética")
+        SectionTitle("Conexión")
         KryptoCard {
-            Text(when {
-                !available -> "Vinculación no disponible."
-                availability == null -> "Comprobando el almacén de pruebas…"
-                availability.ready -> "Almacén de pruebas preparado."
-                else -> availability.reason ?: "Recepción sintética no disponible."
-            }, color = colors.textSecondary)
-        }
-        SectionTitle("Sincronización sintética")
-        if (devices.isEmpty()) {
-            Text("Vincula un equipo para iniciar una prueba de sincronización.", color = colors.textSecondary)
-        } else {
-        }
-        SectionTitle("Transporte de prueba")
-        if (network != null) {
-            KryptoCard {
+            Text("Ruta: ${network?.let { networkRouteLabel(it.route) } ?: "No disponible"}",
+                style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            ToggleRow("Solo esperar (no llamar)", waitOnly,
+                "No reconecta por su cuenta; espera a que el otro equipo llame.") { enabled ->
+                if (org.kryptopass.android.pairing.DialDebug.setWaitOnly(context, enabled)) waitOnly = enabled
+            }
+            if (network != null) {
                 ToggleRow("Usar solo retransmisión", network.settings.relayOnly,
-                    "Prueba explícita de TURN. Bloquea la conexión si no hay retransmisor.", onChecked = onRelayOnly)
-                val context = androidx.compose.ui.platform.LocalContext.current
-                var waitOnly by remember {
-                    mutableStateOf(org.kryptopass.android.pairing.DialDebug.waitOnly(context))
-                }
-                ToggleRow("Solo esperar (no llamar)", waitOnly,
-                    "No reconecta por su cuenta; espera a que el otro equipo llame.") { enabled ->
-                    if (org.kryptopass.android.pairing.DialDebug.setWaitOnly(context, enabled)) waitOnly = enabled
-                }
-                Text("Ruta: ${networkRouteLabel(network.route)}", style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary)
+                    "Fuerza TURN. Sin retransmisor no conecta.", onChecked = onRelayOnly)
             }
         }
+        SectionTitle("Vinculación")
+        ActionRow("Verificación de emojis", Icons.Outlined.EmojiEmotions, "Vista de los siete emojis", onClick = onSasPreview)
+        SectionTitle("Clave sintética")
+        Text(when {
+            !available -> "Vinculación no disponible."
+            availability == null -> "Comprobando el almacén de pruebas…"
+            availability.ready -> "Almacén de pruebas preparado."
+            else -> availability.reason ?: "Recepción sintética no disponible."
+        }, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        if (devices.isEmpty()) {
+            Text("Sin equipos vinculados para sincronizar.", style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary)
+        }
         SectionTitle("Mantenimiento")
-        Text("Restablecer la vinculación elimina el perfil y todas las autorizaciones de este teléfono. La bóveda y las claves OpenPGP se conservan.",
-            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         TextButton(onClick = onReset, enabled = available && !busy) {
             Text("Restablecer todas las vinculaciones", color = MaterialTheme.colorScheme.error)
         }
+        Text("Borra el perfil y las autorizaciones; conserva la bóveda y las claves OpenPGP.",
+            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
     }
 }
 

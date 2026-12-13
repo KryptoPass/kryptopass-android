@@ -385,6 +385,7 @@ fun DevicesScreen(
                 available = backend != null,
                 busy = isConnecting,
                 onRelayOnly = { enabled -> updateNetworkPrivacy { it.copy(relayOnly = enabled) } },
+                onSasPreview = { actions.open(UiRoute(Page.SAS_PREVIEW)) },
                 onReset = { confirmReset = true },
             )
             else -> LinkedDevicesContent(
