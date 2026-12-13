@@ -417,6 +417,7 @@ internal class SessionRuntime(
                     ),
                     PairingController.SESSION_IO_TIMEOUT_MS,
                 )
+                announceHostedRoom()
             } finally {
                 localId.fill(0)
             }
@@ -1154,6 +1155,29 @@ internal class SessionRuntime(
      * a phone paired at home can reconnect from outside. Routing only; Noise still authenticates.
      * A bad value is dropped and logged, never fatal: the session itself stays valid.
      */
+    /**
+     * Tells the peer which room this phone holds for it, on any carrier, so it can dial
+     * this phone over the Internet later. Same message Desktop sends; never fatal.
+     */
+    private fun announceHostedRoom() {
+        val room = owner.hostedRoomFor(owner.deviceIdHex(peerId))
+        if (room == null) {
+            android.util.Log.i("KryptoPassRecovery", "phase=route_announce sent=false reason=no_room")
+            return
+        }
+        val roomBytes = runCatching { ByteString.Companion.run { room.roomHex.decodeHex() } }.getOrNull()
+        if (roomBytes == null || roomBytes.size != 32 || !InternetTransportConfig.isValidRelayOrigin(room.relayOrigin)) {
+            android.util.Log.w("KryptoPassRecovery", "phase=route_announce sent=false reason=invalid_room")
+            return
+        }
+        session.sendMessage(
+            MessageType.MESSAGE_TYPE_ROUTE_ANNOUNCEMENT,
+            RouteAnnouncement(relay_origin = room.relayOrigin, room = roomBytes),
+            PairingController.SESSION_IO_TIMEOUT_MS,
+        )
+        android.util.Log.i("KryptoPassRecovery", "phase=route_announce sent=true relay=${room.relayOrigin}")
+    }
+
     private fun persistAnnouncedInternetRoute(route: RouteAnnouncement) {
         synchronized(metadataTransitionLock) {
             if (owner.instrumentedTestMode) return

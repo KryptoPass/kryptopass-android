@@ -2153,6 +2153,24 @@ class PairingController(
         DeviceHosting(appContext, networkPrivacy, HostedRoomStore(appContext, profileId.value), hostingGuests)
     }
 
+    /**
+     * The room this phone holds for [peerIdHex] on the signaling server, created on first use
+     * so the peer can dial this phone from outside the LAN. Routing only; never authorization.
+     */
+    internal fun hostedRoomFor(peerIdHex: String): HostedRoom? {
+        if (instrumentedTestMode) return null
+        hosting.roomFor(peerIdHex)?.let { return it }
+        val room = ByteArray(32).also(SecureRandom()::nextBytes)
+        val created = try {
+            HostedRoom(peerIdHex, DEFAULT_RELAY_ORIGIN, room.toLowerHex())
+        } finally {
+            room.fill(0)
+        }
+        val added = hosting.addRoom(created)
+        android.util.Log.i("KryptoPassRecovery", "phase=hosted_room peer=${peerIdHex.take(8)} created=$added")
+        return created.takeIf { added }
+    }
+
     private val hostingGuests = object : DeviceHosting.Guests {
         override fun acceptsResume(deviceId: ByteArray): Boolean {
             val idHex = deviceId.toLowerHex()

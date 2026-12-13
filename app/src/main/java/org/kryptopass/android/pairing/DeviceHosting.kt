@@ -44,6 +44,8 @@ internal class HostedRoomStore(context: Context, profileName: String) {
         }.getOrNull()
     }
 
+    fun get(peerIdHex: String): HostedRoom? = all().firstOrNull { it.peerIdHex == peerIdHex }
+
     fun remove(peerIdHex: String): Boolean = preferences.edit().remove(peerIdHex).commit()
 
     fun clear(): Boolean = preferences.edit().clear().commit()
@@ -192,10 +194,18 @@ internal class DeviceHosting(
     }
 
     /** A room created by a pairing just now starts being held immediately. */
-    fun addRoom(room: HostedRoom) {
-        rooms.save(room)
+    fun addRoom(room: HostedRoom): Boolean {
+        val saved = rooms.save(room)
+        if (!saved) {
+            Log.w(LOG_TAG, "Hosting room not saved peer=${room.peerIdHex.take(8)}")
+            return false
+        }
         synchronized(lock) { running?.let { startRoom(it, room) } }
+        return true
     }
+
+    /** The room this device holds for [peerIdHex], if any. */
+    fun roomFor(peerIdHex: String): HostedRoom? = rooms.get(peerIdHex)
 
     private fun startRoom(run: Run, room: HostedRoom) = run.thread("room") { roomLoop(run, room) }
 
