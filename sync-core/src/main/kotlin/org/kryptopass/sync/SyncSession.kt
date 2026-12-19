@@ -911,7 +911,7 @@ class SyncSession(
                 val deletion = binding.store.deletion(item.record) ?: throw SyncException(SyncError.STORAGE)
                 val advertised = frozen.headKeys[item.record to null] ?: throw SyncException(SyncError.INVALID_STORE)
                 if (deletion.hash() != advertised.objectHash) throw SyncException(SyncError.STORAGE)
-                deletion.verify(verifiedAuthor(deletion.author))
+                deletion.verifyKnown(binding.trust.lookupHistory(deletion.author))
                 size = OBJECT_OVERHEAD
                 if (!fits(estimated, size, items.isEmpty())) break@selection
                 deletions += deletion
@@ -923,7 +923,7 @@ class SyncSession(
                 if (version.recordId != meta.recordId || version.hash() != meta.hash) {
                     throw SyncException(SyncError.STORAGE)
                 }
-                version.verify(verifiedAuthor(version.author))
+                version.verifyKnown(binding.trust.lookupHistory(version.author))
                 // A blob a parent already names is with the receiver, or travels with that parent
                 // earlier in this round.
                 val needed = ArrayList<Pair<ByteString, ByteString>>()
@@ -965,10 +965,6 @@ class SyncSession(
         if (first) throw SyncException(SyncError.LIMIT_EXCEEDED)
         return false
     }
-
-    /** The identity of a stored object's author, to recheck its signature before serving it. */
-    private fun verifiedAuthor(author: ByteString): SyncPublicIdentity =
-        binding.trust.lookupHistory(author) ?: throw SyncException(SyncError.UNKNOWN_AUTHOR)
 
     private fun wireHead(head: Head) = SyncHead(
         record_kind = head.recordKind.wire,

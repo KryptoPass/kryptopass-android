@@ -83,30 +83,35 @@ class ApplyPlan(
 )
 
 /**
- * Checks a received batch without touching storage: fields, that every author is trusted and signed
- * its object, that no id repeats with different bytes, and that every blob matches a named hash.
+ * Checks a received batch without touching storage: fields, the signature of every object whose author
+ * this device knows (trusted or forgotten), that no id repeats with different bytes, and that every blob
+ * matches a named hash. An unknown author is not a reason to refuse: the batch comes from a trusted
+ * device, and the content is protected by its encryption.
  */
 fun verifyBatch(batch: Batch, trust: TrustSource) {
-    val authors = HashMap<ByteString, SyncPublicIdentity>()
-    fun author(id: ByteString): SyncPublicIdentity = authors.getOrPut(id) {
+    val authors = HashMap<ByteString, SyncPublicIdentity?>()
+    fun author(id: ByteString): SyncPublicIdentity? = if (id in authors) {
+        authors[id]
+    } else {
         val identity = try {
-            trust.lookup(id)
+            trust.lookupHistory(id)
         } catch (error: SyncException) {
             throw error
         } catch (_: Exception) {
             throw SyncException(SyncError.STORAGE)
         }
-        identity ?: throw SyncException(SyncError.UNKNOWN_AUTHOR)
+        authors[id] = identity
+        identity
     }
     val records = HashSet<ByteString>()
     for (deletion in batch.deletions) {
-        deletion.verify(author(deletion.author))
+        deletion.verifyKnown(author(deletion.author))
         if (!records.add(deletion.recordId)) throw SyncException(SyncError.COLLISION)
     }
     val versions = HashSet<ByteString>()
     val named = HashSet<ByteString>()
     for (version in batch.versions) {
-        version.verify(author(version.author))
+        version.verifyKnown(author(version.author))
         if (!versions.add(version.versionId) || version.recordId in records) {
             throw SyncException(SyncError.COLLISION)
         }

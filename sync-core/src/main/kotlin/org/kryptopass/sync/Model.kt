@@ -226,6 +226,15 @@ class Version(
         verifySignature(author, this.author, canonicalBytes(), signature)
     }
 
+    /**
+     * Checks the fields, and the signature when the author's keys are known. The author only orders
+     * history for Sync: the content is protected by its OpenPGP encryption, and the batch arrives over
+     * an authenticated session with a trusted device.
+     */
+    fun verifyKnown(author: SyncPublicIdentity?) {
+        if (author != null) verify(author) else validate()
+    }
+
     internal fun validate() {
         val contentMatchesKind = (recordKind == RecordKind.ITEM) == (contentHash != null)
         if (!validId(recordId) || !validId(versionId) || author.size != SYNC_DIGEST_BYTES ||
@@ -310,6 +319,11 @@ class Deletion(
 
     fun verify(author: SyncPublicIdentity) {
         verifySignature(author, this.author, canonicalBytes(), signature)
+    }
+
+    /** Like [Version.verifyKnown]. */
+    fun verifyKnown(author: SyncPublicIdentity?) {
+        if (author != null) verify(author) else validate()
     }
 
     internal fun validate() {
