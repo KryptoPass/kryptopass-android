@@ -80,27 +80,6 @@ tasks.matching { it.name == "preDebugBuild" }.configureEach {
     dependsOn(prepareSyntheticSyncDebugAssets)
 }
 
-val generatedI18nResources = layout.buildDirectory.dir("generated/i18n/res")
-val generateI18nResources = tasks.register<Exec>("generateI18nResources") {
-    val generator = rootProject.layout.projectDirectory.file("scripts/i18n.py")
-    val catalogDir = rootProject.layout.projectDirectory.dir("po")
-    inputs.file(generator)
-    inputs.dir(catalogDir)
-    outputs.dir(generatedI18nResources)
-    commandLine(
-        "python3",
-        generator.asFile.absolutePath,
-        "generate",
-        "--out",
-        generatedI18nResources.get().asFile.absolutePath,
-    )
-}
-
-android.sourceSets.getByName("main").res.srcDir(generatedI18nResources.get().asFile)
-tasks.matching { it.name.startsWith("pre") && it.name.endsWith("Build") }.configureEach {
-    dependsOn(generateI18nResources)
-}
-
 
 
 dependencies {

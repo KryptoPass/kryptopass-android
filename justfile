@@ -10,14 +10,6 @@ prepare-synthetic-sync-fixture:
 build:
     ./gradlew assembleDebug
 
-# Extrae los textos de strings.xml al catálogo po/es (solo al incorporar textos nuevos).
-i18n-extract:
-    python3 scripts/i18n.py extract
-
-# Comprueba que el catálogo gettext genera los strings.xml sin errores.
-i18n-check:
-    python3 scripts/i18n.py generate --out build/generated/i18n/res --check
-
 # Núcleo Rust compartido (kp-ffi) y sus interfaces de Kotlin; solo arm64-v8a salvo que se pidan otras ABI.
 core-ffi abis="arm64-v8a":
     ./gradlew :core-ffi:assembleDebug -Pkp.ffi.abis={{ quote(abis) }}
