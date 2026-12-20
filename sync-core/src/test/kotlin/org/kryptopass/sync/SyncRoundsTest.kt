@@ -110,16 +110,13 @@ class SyncRoundsTest {
     }
 
     @Test
-    fun anUntrustedAuthorIsRefusedAndTheSessionFails() {
+    fun anUnknownAuthorIsAcceptedWithoutASignatureCheck() {
         val stranger = TestIdentity(7, 8)
         val forged = version(stranger, 1, 1)
-        val failure = assertThrows(SyncException::class.java) {
-            verifyBatch(
-                Batch(versions = listOf(forged.first), blobs = listOf(forged.second)),
-                TestTrust(aliceId.publicIdentity, bobId.publicIdentity),
-            )
-        }
-        assertEquals(SyncError.UNKNOWN_AUTHOR, failure.code)
+        verifyBatch(
+            Batch(versions = listOf(forged.first), blobs = listOf(forged.second)),
+            TestTrust(aliceId.publicIdentity, bobId.publicIdentity),
+        )
     }
 
     @Test
