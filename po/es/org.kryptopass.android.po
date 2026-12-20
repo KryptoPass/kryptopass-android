@@ -1,0 +1,2052 @@
+# KryptoPass Android strings, source language Spanish.
+msgid ""
+msgstr ""
+"Project-Id-Version: KryptoPass Android\n"
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "allow_screenshots"
+msgid "Permitir capturas de pantalla"
+msgstr ""
+
+msgctxt "screenshots_allowed_hint"
+msgid "Las capturas y grabaciones de pantalla están permitidas. Pueden incluir los datos que tengas visibles."
+msgstr ""
+
+msgctxt "screenshots_blocked_hint"
+msgid "Las capturas y grabaciones de pantalla están bloqueadas."
+msgstr ""
+
+msgctxt "vault_search_placeholder"
+msgid "Buscar en tu bóveda"
+msgstr ""
+
+msgctxt "vault_elements_title"
+msgid "Tus elementos"
+msgstr ""
+
+msgctxt "vault_results_title"
+msgid "Resultados"
+msgstr ""
+
+msgctxt "vault_trash_short"
+msgid "Papelera"
+msgstr ""
+
+msgctxt "vault_sort_action"
+msgid "Ordenar elementos: %1$s"
+msgstr ""
+
+msgctxt "vault_folder_path"
+msgid "Carpeta: %1$s"
+msgstr ""
+
+msgctxt "no_related_entry"
+msgid "Sin elemento relacionado"
+msgstr ""
+
+msgctxt "change_relation"
+msgid "Cambiar relación"
+msgstr ""
+
+msgctxt "remove_image"
+msgid "Quitar imagen"
+msgstr ""
+
+msgctxt "example_image"
+msgid "Imagen de ejemplo"
+msgstr ""
+
+msgctxt "yes"
+msgid "Sí"
+msgstr ""
+
+msgctxt "no"
+msgid "No"
+msgstr ""
+
+msgctxt "icon_shield"
+msgid "Escudo"
+msgstr ""
+
+msgctxt "icon_work"
+msgid "Trabajo"
+msgstr ""
+
+msgctxt "icon_home"
+msgid "Casa"
+msgstr ""
+
+msgctxt "icon_star"
+msgid "Estrella"
+msgstr ""
+
+msgctxt "icon_key"
+msgid "Clave"
+msgstr ""
+
+msgctxt "format_bold"
+msgid "Negrita"
+msgstr ""
+
+msgctxt "format_italic"
+msgid "Cursiva"
+msgstr ""
+
+msgctxt "format_heading"
+msgid "Encabezado"
+msgstr ""
+
+msgctxt "format_list"
+msgid "Lista con viñetas"
+msgstr ""
+
+msgctxt "format_code"
+msgid "Código"
+msgstr ""
+
+msgctxt "copy_field"
+msgid "Copiar %1$s"
+msgstr ""
+
+msgctxt "copy_fingerprint"
+msgid "Copiar huella"
+msgstr ""
+
+msgctxt "show_field"
+msgid "Mostrar %1$s"
+msgstr ""
+
+msgctxt "hide_field"
+msgid "Ocultar %1$s"
+msgstr ""
+
+msgctxt "about"
+msgid "Acerca de KryptoPass"
+msgstr ""
+
+msgctxt "about_preview_hint"
+msgid "Prototipo de interfaz Android con datos de ejemplo. No cifra, guarda ni conecta información real."
+msgstr ""
+
+msgctxt "about_tagline"
+msgid "Tu espacio privado para proteger lo que importa."
+msgstr ""
+
+msgctxt "access"
+msgid "Acceso"
+msgstr ""
+
+msgctxt "access_count"
+msgid "%1$d clave con acceso"
+msgid_plural "%1$d claves con acceso"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "acknowledge_preview"
+msgid "He revisado la consecuencia mostrada"
+msgstr ""
+
+msgctxt "activity"
+msgid "Actividad"
+msgstr ""
+
+msgctxt "add_document"
+msgid "Agregar documento"
+msgstr ""
+
+msgctxt "add_email"
+msgid "Agregar correo"
+msgstr ""
+
+msgctxt "add_field"
+msgid "Agregar campo"
+msgstr ""
+
+msgctxt "add_host"
+msgid "Agregar equipo"
+msgstr ""
+
+msgctxt "add_identity"
+msgid "Añadir identidad"
+msgstr ""
+
+msgctxt "add_phone"
+msgid "Agregar teléfono"
+msgstr ""
+
+msgctxt "add_subkey"
+msgid "Añadir subclave"
+msgstr ""
+
+msgctxt "add_website"
+msgid "Agregar sitio web"
+msgstr ""
+
+msgctxt "additional_fields"
+msgid "Datos adicionales"
+msgstr ""
+
+msgctxt "address"
+msgid "Dirección"
+msgstr ""
+
+msgctxt "algorithm"
+msgid "Algoritmo"
+msgstr ""
+
+msgctxt "all_entries"
+msgid "Todos"
+msgstr ""
+
+msgctxt "all_keys"
+msgid "Todas"
+msgstr ""
+
+msgctxt "allow_fill"
+msgid "Permitir relleno"
+msgstr ""
+
+msgctxt "allow_multiple_lines"
+msgid "Permitir varias líneas"
+msgstr ""
+
+msgctxt "another_example"
+msgid "Ver otro ejemplo"
+msgstr ""
+
+msgctxt "app_name"
+msgid "KryptoPass"
+msgstr ""
+
+msgctxt "appearance"
+msgid "Apariencia"
+msgstr ""
+
+msgctxt "authenticate"
+msgid "Autenticar"
+msgstr ""
+
+msgctxt "authorization_preview_hint"
+msgid "Aquí se solicitará autorización cuando la aplicación esté conectada. Esta vista previa no solicita ninguna frase real."
+msgstr ""
+
+msgctxt "automatic_favicon"
+msgid "Icono del sitio web"
+msgstr ""
+
+msgctxt "available_logins"
+msgid "Credenciales disponibles"
+msgstr ""
+
+msgctxt "backup_access"
+msgid "Quién podrá abrir la copia"
+msgstr ""
+
+msgctxt "backup_destination"
+msgid "Dónde guardar la copia"
+msgstr ""
+
+msgctxt "backup_hint"
+msgid "Prepara una copia de la bóveda, con nombres y carpetas. Esta demostración solo muestra sus opciones."
+msgstr ""
+
+msgctxt "backup_keys_hint"
+msgid "Una copia de los datos no incluye tus claves privadas. Debes conservarlas por separado."
+msgstr ""
+
+msgctxt "backup_private"
+msgid "Respaldar clave privada"
+msgstr ""
+
+msgctxt "backup_subtitle"
+msgid "Preparar una copia de seguridad"
+msgstr ""
+
+msgctxt "browser"
+msgid "Navegador"
+msgstr ""
+
+msgctxt "browser_access"
+msgid "Solicitud de relleno"
+msgstr ""
+
+msgctxt "browser_demo_hint"
+msgid "Conexiones de ejemplo. No hay ninguna extensión ni navegador conectado."
+msgstr ""
+
+msgctxt "browser_pairing"
+msgid "Conectar navegador"
+msgstr ""
+
+msgctxt "browser_subtitle"
+msgid "Conexiones y solicitudes de relleno"
+msgstr ""
+
+msgctxt "cancel"
+msgid "Cancelar"
+msgstr ""
+
+msgctxt "card_holder"
+msgid "Titular"
+msgstr ""
+
+msgctxt "card_number"
+msgid "Número de tarjeta"
+msgstr ""
+
+msgctxt "certification_hint"
+msgid "Una certificación registrada no confirma que hayas verificado a su propietario."
+msgstr ""
+
+msgctxt "certification_recorded"
+msgid "Certificación registrada"
+msgstr ""
+
+msgctxt "certifications"
+msgid "Certificaciones"
+msgstr ""
+
+msgctxt "certify_identity"
+msgid "Certificar identidad"
+msgstr ""
+
+msgctxt "change_expiry"
+msgid "Cambiar caducidad"
+msgstr ""
+
+msgctxt "change_icon"
+msgid "Cambiar icono"
+msgstr ""
+
+msgctxt "change_passphrase"
+msgid "Cambiar frase de contraseña"
+msgstr ""
+
+msgctxt "choose_backup"
+msgid "Seleccionar copia"
+msgstr ""
+
+msgctxt "choose_destination"
+msgid "Elegir destino"
+msgstr ""
+
+msgctxt "choose_entry_hint"
+msgid "Elige el tipo que mejor se ajuste a tus datos."
+msgstr ""
+
+msgctxt "choose_entry_type"
+msgid "¿Qué quieres guardar?"
+msgstr ""
+
+msgctxt "choose_export"
+msgid "Seleccionar exportación"
+msgstr ""
+
+msgctxt "choose_file"
+msgid "Elegir archivo de ejemplo"
+msgstr ""
+
+msgctxt "choose_image"
+msgid "Elegir imagen"
+msgstr ""
+
+msgctxt "choose_openpgp_file"
+msgid "Elegir archivo OpenPGP"
+msgstr ""
+
+msgctxt "choose_ssh_file"
+msgid "Elegir archivo de clave SSH"
+msgstr ""
+
+msgctxt "clear_filters"
+msgid "Limpiar filtros"
+msgstr ""
+
+msgctxt "clear_search"
+msgid "Limpiar búsqueda"
+msgstr ""
+
+msgctxt "clipboard_cleanup"
+msgid "Autolimpieza del portapapeles"
+msgstr ""
+
+msgctxt "clipboard_cleanup_hint"
+msgid "Se aplica al copiar contraseñas generadas."
+msgstr ""
+
+msgctxt "clipboard_cleanup_never"
+msgid "Nunca"
+msgstr ""
+
+msgctxt "clipboard_cleanup_seconds"
+msgid "%1$ds"
+msgstr ""
+
+msgctxt "close"
+msgid "Cerrar"
+msgstr ""
+
+msgctxt "color"
+msgid "Color"
+msgstr ""
+
+msgctxt "color_option"
+msgid "Color %1$d"
+msgstr ""
+
+msgctxt "confirm"
+msgid "Confirmar"
+msgstr ""
+
+msgctxt "contact_link_hint"
+msgid "Relaciona una clave de ejemplo con un contacto."
+msgstr ""
+
+msgctxt "contacts"
+msgid "Contactos"
+msgstr ""
+
+msgctxt "contacts_preview_hint"
+msgid "Agenda de ejemplo. No se accede a los contactos del dispositivo."
+msgstr ""
+
+msgctxt "contacts_subtitle"
+msgid "Identidades y claves relacionadas"
+msgstr ""
+
+msgctxt "content"
+msgid "Contenido"
+msgstr ""
+
+msgctxt "copy"
+msgid "Copiar"
+msgstr ""
+
+msgctxt "copy_public"
+msgid "Copiar clave pública"
+msgstr ""
+
+msgctxt "country"
+msgid "País o región"
+msgstr ""
+
+msgctxt "create_backup"
+msgid "Crear copia de seguridad"
+msgstr ""
+
+msgctxt "create_key"
+msgid "Crear clave OpenPGP"
+msgstr ""
+
+msgctxt "create_related"
+msgid "Crear elemento relacionado"
+msgstr ""
+
+msgctxt "current_version"
+msgid "Versión actual"
+msgstr ""
+
+msgctxt "custom_date"
+msgid "Otra fecha"
+msgstr ""
+
+msgctxt "cvv"
+msgid "CVV"
+msgstr ""
+
+msgctxt "dark_theme"
+msgid "Oscuro"
+msgstr ""
+
+msgctxt "days_30"
+msgid "30 días"
+msgstr ""
+
+msgctxt "days_90"
+msgid "90 días"
+msgstr ""
+
+msgctxt "default_recipients"
+msgid "Claves de acceso predeterminadas"
+msgstr ""
+
+msgctxt "delete"
+msgid "Eliminar"
+msgstr ""
+
+msgctxt "delete_folder"
+msgid "Eliminar carpeta"
+msgstr ""
+
+msgctxt "delete_folder_notice"
+msgid "Los elementos y subcarpetas de ejemplo pasarán al nivel superior."
+msgstr ""
+
+msgctxt "delete_key"
+msgid "Quitar de este teléfono"
+msgstr ""
+
+msgctxt "delete_key_hint"
+msgid "Solo quita la clave de este teléfono. No revoca nada."
+msgstr ""
+
+msgctxt "delete_permanently"
+msgid "Eliminar definitivamente"
+msgstr ""
+
+msgctxt "design_reference"
+msgid "Referencia de diseño"
+msgstr ""
+
+msgctxt "digits"
+msgid "Dígitos"
+msgstr ""
+
+msgctxt "disabled"
+msgid "Desactivada"
+msgstr ""
+
+msgctxt "discard"
+msgid "Descartar cambios"
+msgstr ""
+
+msgctxt "discard_message"
+msgid "Los cambios de esta vista previa se perderán."
+msgstr ""
+
+msgctxt "discard_title"
+msgid "¿Descartar los cambios?"
+msgstr ""
+
+msgctxt "document_number"
+msgid "Número de documento"
+msgstr ""
+
+msgctxt "document_type"
+msgid "Tipo de documento"
+msgstr ""
+
+msgctxt "dynamic_colors"
+msgid "Colores del dispositivo"
+msgstr ""
+
+msgctxt "dynamic_colors_hint"
+msgid "Usar la paleta de Android cuando esté disponible."
+msgstr ""
+
+msgctxt "edit"
+msgid "Editar"
+msgstr ""
+
+msgctxt "edit_contact"
+msgid "Editar contacto"
+msgstr ""
+
+msgctxt "edit_entry"
+msgid "Editar elemento"
+msgstr ""
+
+msgctxt "edit_folder"
+msgid "Editar carpeta"
+msgstr ""
+
+msgctxt "editor_hint"
+msgid "Usa únicamente información ficticia."
+msgstr ""
+
+msgctxt "email"
+msgid "Correo"
+msgstr ""
+
+msgctxt "emails"
+msgid "Correos"
+msgstr ""
+
+msgctxt "empty_hint"
+msgid "Aquí aparecerán los elementos que agregues a la vista previa."
+msgstr ""
+
+msgctxt "empty_preview"
+msgid "La vista previa aparecerá aquí."
+msgstr ""
+
+msgctxt "empty_title"
+msgid "Todavía no hay elementos"
+msgstr ""
+
+msgctxt "enable_online"
+msgid "Activar consultas online"
+msgstr ""
+
+msgctxt "encrypt"
+msgid "Cifrar"
+msgstr ""
+
+msgctxt "encryption_subkey"
+msgid "Subclave de cifrado"
+msgstr ""
+
+msgctxt "entries"
+msgid "Elementos"
+msgstr ""
+
+msgctxt "entries_to_import"
+msgid "Elementos por importar"
+msgstr ""
+
+msgctxt "entry_count"
+msgid "%1$d elemento"
+msgid_plural "%1$d elementos"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "entry_detail"
+msgid "Detalle del elemento"
+msgstr ""
+
+msgctxt "entry_information"
+msgid "Información del elemento"
+msgstr ""
+
+msgctxt "error_demo_hint"
+msgid "Estado de error de ejemplo."
+msgstr ""
+
+msgctxt "error_details"
+msgid "Ver detalles"
+msgstr ""
+
+msgctxt "error_details_sample"
+msgid "Detalle de ejemplo: la fuente de datos no está disponible."
+msgstr ""
+
+msgctxt "error_message"
+msgid "No pudimos mostrar la información"
+msgstr ""
+
+msgctxt "error_recovery_hint"
+msgid "Vuelve a intentarlo o regresa a la pantalla anterior."
+msgstr ""
+
+msgctxt "error_title"
+msgid "No se pudo cargar"
+msgstr ""
+
+msgctxt "event_created"
+msgid "Elemento creado"
+msgstr ""
+
+msgctxt "event_password_changed"
+msgid "Contraseña actualizada"
+msgstr ""
+
+msgctxt "event_updated"
+msgid "Elemento actualizado"
+msgstr ""
+
+msgctxt "example_destination"
+msgid "Mis archivos · ejemplo"
+msgstr ""
+
+msgctxt "example_file"
+msgid "Archivo de ejemplo"
+msgstr ""
+
+msgctxt "excluded_characters"
+msgid "Caracteres excluidos"
+msgstr ""
+
+msgctxt "expiry_date"
+msgid "Fecha de vencimiento"
+msgstr ""
+
+msgctxt "expiry_month"
+msgid "Mes de vencimiento"
+msgstr ""
+
+msgctxt "expiry_year"
+msgid "Año de vencimiento"
+msgstr ""
+
+msgctxt "export_activity"
+msgid "Exportar actividad"
+msgstr ""
+
+msgctxt "export_format"
+msgid "Formato de exportación"
+msgstr ""
+
+msgctxt "export_public"
+msgid "Exportar clave pública"
+msgstr ""
+
+msgctxt "extra_notes"
+msgid "Notas adicionales"
+msgstr ""
+
+msgctxt "favicon_demo_hint"
+msgid "Vista previa; no se descargan imágenes."
+msgstr ""
+
+msgctxt "favorite"
+msgid "Favorito"
+msgstr ""
+
+msgctxt "favorites"
+msgid "Favoritos"
+msgstr ""
+
+msgctxt "fetch_key"
+msgid "Obtener o actualizar clave"
+msgstr ""
+
+msgctxt "field_name"
+msgid "Nombre del campo"
+msgstr ""
+
+msgctxt "field_value"
+msgid "Valor"
+msgstr ""
+
+msgctxt "file_picker_demo_hint"
+msgid "Archivos ficticios para recorrer la interfaz. No se abre el almacenamiento del dispositivo."
+msgstr ""
+
+msgctxt "fill_request"
+msgid "Solicitud de usuario y contraseña"
+msgstr ""
+
+msgctxt "fill_request_hint"
+msgid "Elige una credencial para el sitio solicitado. Esta pantalla solo simula la aprobación."
+msgstr ""
+
+msgctxt "fingerprint"
+msgid "Huella completa"
+msgstr ""
+
+msgctxt "fingerprint_copied"
+msgid "Huella copiada"
+msgstr ""
+
+msgctxt "first_name"
+msgid "Nombre"
+msgstr ""
+
+msgctxt "folder"
+msgid "Carpeta"
+msgstr ""
+
+msgctxt "folder_name"
+msgid "Nombre de la carpeta"
+msgstr ""
+
+msgctxt "folder_subtitle"
+msgid "Agrupa tus elementos de la forma que tenga sentido para ti."
+msgstr ""
+
+msgctxt "folders"
+msgid "Carpetas"
+msgstr ""
+
+msgctxt "follow_system"
+msgid "Seguir al sistema"
+msgstr ""
+
+msgctxt "generator_applied"
+msgid "Contraseña aplicada al elemento"
+msgstr ""
+
+msgctxt "generator_calculating"
+msgid "Calculando seguridad…"
+msgstr ""
+
+msgctxt "generator_capitalize"
+msgid "Capitalizar palabras"
+msgstr ""
+
+msgctxt "generator_clipboard_note"
+msgid "El portapapeles se limpia a los %1$d s."
+msgstr ""
+
+msgctxt "generator_clipboard_note_off"
+msgid "Autolimpieza del portapapeles desactivada."
+msgstr ""
+
+msgctxt "generator_copied"
+msgid "Contraseña copiada al portapapeles"
+msgstr ""
+
+msgctxt "generator_entropy"
+msgid "≈ %1$d bits"
+msgstr ""
+
+msgctxt "generator_exclude_confusing"
+msgid "Excluir caracteres confusos (l, 1, I, O, 0)"
+msgstr ""
+
+msgctxt "generator_hide"
+msgid "Ocultar contraseña"
+msgstr ""
+
+msgctxt "generator_length"
+msgid "Longitud de la contraseña"
+msgstr ""
+
+msgctxt "generator_lowercase"
+msgid "Letras minúsculas (a-z)"
+msgstr ""
+
+msgctxt "generator_mode_passphrase"
+msgid "Memorizable"
+msgstr ""
+
+msgctxt "generator_mode_random"
+msgid "Aleatoria"
+msgstr ""
+
+msgctxt "generator_numbers"
+msgid "Números (0-9)"
+msgstr ""
+
+msgctxt "generator_regenerate"
+msgid "Otra contraseña"
+msgstr ""
+
+msgctxt "generator_regenerate_passphrase"
+msgid "Otra frase"
+msgstr ""
+
+msgctxt "generator_separator"
+msgid "Separador"
+msgstr ""
+
+msgctxt "generator_separator_dot"
+msgid "Punto"
+msgstr ""
+
+msgctxt "generator_separator_hyphen"
+msgid "Guion"
+msgstr ""
+
+msgctxt "generator_separator_none"
+msgid "Sin separador"
+msgstr ""
+
+msgctxt "generator_separator_space"
+msgid "Espacio"
+msgstr ""
+
+msgctxt "generator_show"
+msgid "Mostrar contraseña"
+msgstr ""
+
+msgctxt "generator_strength"
+msgid "Seguridad: %1$s"
+msgstr ""
+
+msgctxt "generator_strength_high"
+msgid "Alta"
+msgstr ""
+
+msgctxt "generator_strength_low"
+msgid "Baja"
+msgstr ""
+
+msgctxt "generator_strength_medium"
+msgid "Media"
+msgstr ""
+
+msgctxt "generator_strength_very_high"
+msgid "Muy alta"
+msgstr ""
+
+msgctxt "generator_strength_very_low"
+msgid "Muy baja"
+msgstr ""
+
+msgctxt "generator_subtitle"
+msgid "Opciones de longitud y caracteres"
+msgstr ""
+
+msgctxt "generator_symbols"
+msgid "Símbolos especiales (!@#$…)"
+msgstr ""
+
+msgctxt "generator_title"
+msgid "CONTRASEÑA GENERADA"
+msgstr ""
+
+msgctxt "generator_title_passphrase"
+msgid "FRASE MEMORIZABLE"
+msgstr ""
+
+msgctxt "generator_uppercase"
+msgid "Letras mayúsculas (A-Z)"
+msgstr ""
+
+msgctxt "generator_use_in_entry"
+msgid "Usar en el elemento"
+msgstr ""
+
+msgctxt "generator_word_count"
+msgid "Número de palabras"
+msgstr ""
+
+msgctxt "generator_word_list"
+msgid "Lista de palabras (BIP-39)"
+msgstr ""
+
+msgctxt "generator_word_list_english"
+msgid "English"
+msgstr ""
+
+msgctxt "generator_word_list_spanish"
+msgid "Español"
+msgstr ""
+
+msgctxt "go_back"
+msgid "Volver"
+msgstr ""
+
+msgctxt "hidden_network"
+msgid "Red oculta"
+msgstr ""
+
+msgctxt "hide_in_detail"
+msgid "Ocultar en el detalle"
+msgstr ""
+
+msgctxt "highlight"
+msgid "Resaltado"
+msgstr ""
+
+msgctxt "historical_version_notice"
+msgid "Esta es una versión de ejemplo, solo de lectura."
+msgstr ""
+
+msgctxt "history"
+msgid "Versiones anteriores"
+msgstr ""
+
+msgctxt "history_notice"
+msgid "Versiones de muestra. Puedes consultar sus campos sin cambiar la versión actual."
+msgstr ""
+
+msgctxt "history_subtitle"
+msgid "Consulta cambios anteriores."
+msgstr ""
+
+msgctxt "hosts"
+msgid "Equipos"
+msgstr ""
+
+msgctxt "icon"
+msgid "Icono"
+msgstr ""
+
+msgctxt "icon_and_color"
+msgid "Icono, color e imagen"
+msgstr ""
+
+msgctxt "icon_option"
+msgid "Icono %1$s"
+msgstr ""
+
+msgctxt "identities"
+msgid "Identidades"
+msgstr ""
+
+msgctxt "image"
+msgid "Imagen"
+msgstr ""
+
+msgctxt "image_hint"
+msgid "Selecciona una imagen de ejemplo."
+msgstr ""
+
+msgctxt "import_hint"
+msgid "Revisa una exportación de Proton Pass y elige qué claves tendrán acceso. En esta vista previa no se lee ningún archivo."
+msgstr ""
+
+msgctxt "import_key"
+msgid "Importar clave OpenPGP"
+msgstr ""
+
+msgctxt "import_omissions_hint"
+msgid "Los adjuntos y las passkeys se muestran como datos omitidos en este informe de ejemplo."
+msgstr ""
+
+msgctxt "import_preview"
+msgid "Ver confirmación de importación"
+msgstr ""
+
+msgctxt "import_proton"
+msgid "Importar desde Proton Pass"
+msgstr ""
+
+msgctxt "import_subtitle"
+msgid "Revisar una exportación"
+msgstr ""
+
+msgctxt "import_summary"
+msgid "Tu importación, de un vistazo"
+msgstr ""
+
+msgctxt "included_data"
+msgid "Datos incluidos"
+msgstr ""
+
+msgctxt "issuer"
+msgid "Servicio"
+msgstr ""
+
+msgctxt "kde_attribution"
+msgid "Tema adaptado del código de KDE Connect Android, con atribución a sus autores."
+msgstr ""
+
+msgctxt "key_action_preview_notice"
+msgid "Confirmación de muestra. Ninguna clave real se modificará."
+msgstr ""
+
+msgctxt "key_detail"
+msgid "Detalle de la clave"
+msgstr ""
+
+msgctxt "key_id"
+msgid "ID"
+msgstr ""
+
+msgctxt "key_list_subtitle"
+msgid "Tus claves y las de las personas con las que compartes."
+msgstr ""
+
+msgctxt "key_operation"
+msgid "Gestionar clave"
+msgstr ""
+
+msgctxt "key_search_hint"
+msgid "Busca por nombre, correo o huella."
+msgstr ""
+
+msgctxt "key_server"
+msgid "Servidor de claves"
+msgstr ""
+
+msgctxt "key_servers"
+msgid "Servidores de claves"
+msgstr ""
+
+msgctxt "key_status"
+msgid "Estado"
+msgstr ""
+
+msgctxt "key_type"
+msgid "Tipo de clave"
+msgstr ""
+
+msgctxt "key_uses"
+msgid "Cifrar · firmar · autenticar"
+msgstr ""
+
+msgctxt "keyring_title"
+msgid "Tu llavero"
+msgstr ""
+
+msgctxt "keys_search_hint"
+msgid "Buscar clave o correo"
+msgstr ""
+
+msgctxt "contact_keys_count"
+msgid "%1$d contacto"
+msgid_plural "%1$d contactos"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "keys_count"
+msgid "%1$d clave"
+msgid_plural "%1$d claves"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "own_keys_count"
+msgid "%1$d propia"
+msgid_plural "%1$d propias"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "keys"
+msgid "Claves"
+msgstr ""
+
+msgctxt "kind_card"
+msgid "Tarjeta de pago"
+msgstr ""
+
+msgctxt "kind_custom"
+msgid "Secreto personalizado"
+msgstr ""
+
+msgctxt "kind_identity"
+msgid "Identidad"
+msgstr ""
+
+msgctxt "kind_license"
+msgid "Licencia de software"
+msgstr ""
+
+msgctxt "kind_login"
+msgid "Inicio de sesión"
+msgstr ""
+
+msgctxt "kind_note"
+msgid "Nota segura"
+msgstr ""
+
+msgctxt "kind_ssh"
+msgid "Clave SSH"
+msgstr ""
+
+msgctxt "kind_totp"
+msgid "Autenticador TOTP"
+msgstr ""
+
+msgctxt "kind_wifi"
+msgid "Red Wi-Fi"
+msgstr ""
+
+msgctxt "last_name"
+msgid "Apellidos"
+msgstr ""
+
+msgctxt "length"
+msgid "Longitud"
+msgstr ""
+
+msgctxt "license"
+msgid "Licencia"
+msgstr ""
+
+msgctxt "license_key"
+msgid "Clave de licencia"
+msgstr ""
+
+msgctxt "light_theme"
+msgid "Claro"
+msgstr ""
+
+msgctxt "link"
+msgid "Enlace"
+msgstr ""
+
+msgctxt "link_contact"
+msgid "Vincular contacto"
+msgstr ""
+
+msgctxt "local_certification"
+msgid "Mantener la certificación local"
+msgstr ""
+
+msgctxt "lock_preview"
+msgid "Ver pantalla de bloqueo"
+msgstr ""
+
+msgctxt "locked"
+msgid "Pantalla de bloqueo"
+msgstr ""
+
+msgctxt "locked_hint"
+msgid "Esta es la pantalla de bloqueo de ejemplo."
+msgstr ""
+
+msgctxt "locked_title"
+msgid "Tu bóveda, en pausa"
+msgstr ""
+
+msgctxt "lookup_services"
+msgid "Servicios de consulta"
+msgstr ""
+
+msgctxt "lowercase"
+msgid "Minúsculas"
+msgstr ""
+
+msgctxt "manage"
+msgid "Administrar"
+msgstr ""
+
+msgctxt "manage_folders"
+msgid "Gestionar carpetas"
+msgstr ""
+
+msgctxt "more_formatting"
+msgid "Más opciones de formato"
+msgstr ""
+
+msgctxt "move_down"
+msgid "Mover hacia abajo"
+msgstr ""
+
+msgctxt "move_entry"
+msgid "Elegir elemento o carpeta"
+msgstr ""
+
+msgctxt "move_folder"
+msgid "Mover carpeta"
+msgstr ""
+
+msgctxt "move_to_trash"
+msgid "Mover a la papelera"
+msgstr ""
+
+msgctxt "my_keys"
+msgid "Mis claves"
+msgstr ""
+
+msgctxt "move_up"
+msgid "Mover hacia arriba"
+msgstr ""
+
+msgctxt "new_contact"
+msgid "Nuevo contacto"
+msgstr ""
+
+msgctxt "new_entry"
+msgid "Nuevo elemento"
+msgstr ""
+
+msgctxt "new_folder"
+msgid "Nueva carpeta"
+msgstr ""
+
+msgctxt "new_subfolder"
+msgid "Nueva subcarpeta"
+msgstr ""
+
+msgctxt "new_vault"
+msgid "Bóveda de destino"
+msgstr ""
+
+msgctxt "no_color"
+msgid "Sin color"
+msgstr ""
+
+msgctxt "no_contact_linked"
+msgid "No hay un contacto vinculado."
+msgstr ""
+
+msgctxt "no_expiry"
+msgid "Sin caducidad"
+msgstr ""
+
+msgctxt "no_file_selected"
+msgid "Ningún archivo de ejemplo seleccionado"
+msgstr ""
+
+msgctxt "no_folder"
+msgid "Sin carpeta"
+msgstr ""
+
+msgctxt "no_matches"
+msgid "Sin coincidencias"
+msgstr ""
+
+msgctxt "no_matches_hint"
+msgid "Prueba con otro nombre o cambia los filtros."
+msgstr ""
+
+msgctxt "notes"
+msgid "Notas"
+msgstr ""
+
+msgctxt "numbers"
+msgid "Números"
+msgstr ""
+
+msgctxt "one_year"
+msgid "1 año"
+msgstr ""
+
+msgctxt "online_placeholders_hint"
+msgid "Una dirección por línea. Marcadores: $$FPR$$, $$ID16$$ y $$ID8$$."
+msgstr ""
+
+msgctxt "online_privacy_hint"
+msgid "El servicio recibiría la huella cuando solicitaras una consulta. En esta vista previa no hay conexiones."
+msgstr ""
+
+msgctxt "online_services"
+msgid "Servicios online"
+msgstr ""
+
+msgctxt "online_subtitle"
+msgid "Servicios y servidores de claves"
+msgstr ""
+
+msgctxt "open_navigation"
+msgid "Abrir navegación"
+msgstr ""
+
+msgctxt "open_network"
+msgid "Abierta"
+msgstr ""
+
+msgctxt "open_preview"
+msgid "Volver a la vista previa"
+msgstr ""
+
+msgctxt "organization"
+msgid "Organización"
+msgstr ""
+
+msgctxt "organization_name"
+msgid "Organización"
+msgstr ""
+
+msgctxt "own_keys"
+msgid "Propias"
+msgstr ""
+
+msgctxt "pair_browser"
+msgid "Vincular navegador"
+msgstr ""
+
+msgctxt "paired"
+msgid "Vinculado · ejemplo"
+msgstr ""
+
+msgctxt "paired_browsers"
+msgid "Navegadores vinculados"
+msgstr ""
+
+msgctxt "pairing_code"
+msgid "Código de vinculación"
+msgstr ""
+
+msgctxt "pairing_confirmation"
+msgid "¿Reconoces esta conexión?"
+msgstr ""
+
+msgctxt "pairing_hint"
+msgid "Acepta solo si acabas de iniciar la conexión desde tu navegador. Cada solicitud de relleno requiere su propia aprobación."
+msgstr ""
+
+msgctxt "parent_folder"
+msgid "Carpeta principal"
+msgstr ""
+
+msgctxt "passphrase"
+msgid "Frase de contraseña"
+msgstr ""
+
+msgctxt "password"
+msgid "Contraseña"
+msgstr ""
+
+msgctxt "password_demo_hint"
+msgid "Solo se muestran contraseñas ficticias. No las uses en cuentas reales."
+msgstr ""
+
+msgctxt "password_generator"
+msgid "Generar contraseña"
+msgstr ""
+
+msgctxt "pending_requests"
+msgid "Solicitudes"
+msgstr ""
+
+msgctxt "period"
+msgid "Periodo en segundos"
+msgstr ""
+
+msgctxt "phone"
+msgid "Teléfono"
+msgstr ""
+
+msgctxt "phones"
+msgid "Teléfonos"
+msgstr ""
+
+msgctxt "pin"
+msgid "PIN"
+msgstr ""
+
+msgctxt "preferences_demo_hint"
+msgid "Estas opciones muestran su estado visual; no cambian el comportamiento del dispositivo."
+msgstr ""
+
+msgctxt "preview"
+msgid "Previsualizar"
+msgstr ""
+
+msgctxt "preview_action"
+msgid "Acción simulada. Solo se muestran datos de ejemplo."
+msgstr ""
+
+msgctxt "preview_delete_notice"
+msgid "Esta confirmación modifica solo los elementos ficticios de la vista previa."
+msgstr ""
+
+msgctxt "preview_notice"
+msgid "Vista previa · datos de ejemplo"
+msgstr ""
+
+msgctxt "preview_states"
+msgid "Estados de la interfaz"
+msgstr ""
+
+msgctxt "previous_version"
+msgid "Versión anterior"
+msgstr ""
+
+msgctxt "primary_identity"
+msgid "Usar como identidad principal"
+msgstr ""
+
+msgctxt "primary_key"
+msgid "Clave principal"
+msgstr ""
+
+msgctxt "privacy"
+msgid "Privacidad"
+msgstr ""
+
+msgctxt "private_available"
+msgid "Parte privada disponible"
+msgstr ""
+
+msgctxt "private_keys_filter"
+msgid "Con clave privada"
+msgstr ""
+
+msgctxt "private_backup_hint"
+msgid "El respaldo privado conserva la protección de la clave original. Este recorrido no crea ningún archivo."
+msgstr ""
+
+msgctxt "private_key"
+msgid "Clave privada"
+msgstr ""
+
+msgctxt "private_only"
+msgid "Solo privada"
+msgstr ""
+
+msgctxt "product"
+msgid "Producto o servicio"
+msgstr ""
+
+msgctxt "public_and_private"
+msgid "Pública y privada"
+msgstr ""
+
+msgctxt "public_key"
+msgid "Clave pública"
+msgstr ""
+
+msgctxt "public_key_text"
+msgid "Contenido OpenPGP de ejemplo"
+msgstr ""
+
+msgctxt "public_keys_filter"
+msgid "Solo públicas"
+msgstr ""
+
+msgctxt "public_only"
+msgid "Solo pública"
+msgstr ""
+
+msgctxt "purchase_date"
+msgid "Fecha de compra"
+msgstr ""
+
+msgctxt "qr_code"
+msgid "Código QR"
+msgstr ""
+
+msgctxt "qr_demo_notice"
+msgid "Vista previa del código QR."
+msgstr ""
+
+msgctxt "qr_not_scannable"
+msgid "Este gráfico es una muestra visual y no se puede escanear."
+msgstr ""
+
+msgctxt "quote"
+msgid "Cita"
+msgstr ""
+
+msgctxt "read_qr_image"
+msgid "Leer QR de una imagen"
+msgstr ""
+
+msgctxt "recipients"
+msgid "Quién tiene acceso"
+msgstr ""
+
+msgctxt "recipients_hint"
+msgid "Elige las claves que aparecerán con acceso en esta vista previa."
+msgstr ""
+
+msgctxt "recovery"
+msgid "Recuperación"
+msgstr ""
+
+msgctxt "refresh"
+msgid "Actualizar"
+msgstr ""
+
+msgctxt "reject"
+msgid "Rechazar"
+msgstr ""
+
+msgctxt "reject_pairing"
+msgid "Rechazar conexión"
+msgstr ""
+
+msgctxt "related_entry"
+msgid "Elemento relacionado"
+msgstr ""
+
+msgctxt "related_entry_hint"
+msgid "Vincula otro elemento de la vista previa."
+msgstr ""
+
+msgctxt "remove"
+msgid "Quitar"
+msgstr ""
+
+msgctxt "remove_link"
+msgid "Quitar vínculo"
+msgstr ""
+
+msgctxt "report_demo_notice"
+msgid "Informe de ejemplo. No se ha analizado ningún archivo."
+msgstr ""
+
+msgctxt "requested_site"
+msgid "Sitio solicitado"
+msgstr ""
+
+msgctxt "reset_defaults"
+msgid "Restablecer opciones"
+msgstr ""
+
+msgctxt "restore_and_open"
+msgid "Restaurar y abrir"
+msgstr ""
+
+msgctxt "restore_backup"
+msgid "Restaurar copia de seguridad"
+msgstr ""
+
+msgctxt "restore_entry"
+msgid "Restaurar elemento"
+msgstr ""
+
+msgctxt "restore_hint"
+msgid "La restauración abrirá una bóveda nueva y conservará la anterior. Aquí se muestra ese recorrido con datos ficticios."
+msgstr ""
+
+msgctxt "restore_keys_hint"
+msgid "Para recuperar datos se necesita la clave privada correspondiente. La clave pública no basta."
+msgstr ""
+
+msgctxt "restore_new_vault_hint"
+msgid "Los datos de ejemplo aparecerían en una bóveda nueva, sin mezclarse con la actual."
+msgstr ""
+
+msgctxt "restore_subtitle"
+msgid "Revisar una copia existente"
+msgstr ""
+
+msgctxt "retry"
+msgid "Reintentar"
+msgstr ""
+
+msgctxt "review_file"
+msgid "Revisar archivo"
+msgstr ""
+
+msgctxt "review_import"
+msgid "Revisar importación"
+msgstr ""
+
+msgctxt "review_restore"
+msgid "Revisar restauración"
+msgstr ""
+
+msgctxt "revocation_certificate"
+msgid "Certificado de revocación"
+msgstr ""
+
+msgctxt "revocation_certificate_hint"
+msgid "Un certificado de revocación permite revocar la clave si pierdes acceso a ella. Se muestra únicamente el recorrido visual."
+msgstr ""
+
+msgctxt "revocation_preview_hint"
+msgid "La revocación es permanente. Aquí se presenta la confirmación de ejemplo, sin modificar claves."
+msgstr ""
+
+msgctxt "revoke_identity"
+msgid "Revocar identidad"
+msgstr ""
+
+msgctxt "revoke_key"
+msgid "Revocar clave"
+msgstr ""
+
+msgctxt "revoke_subkey"
+msgid "Revocar subclave"
+msgstr ""
+
+msgctxt "root_folder"
+msgid "Nivel superior"
+msgstr ""
+
+msgctxt "sample_code"
+msgid "Código de ejemplo"
+msgstr ""
+
+msgctxt "save_preview"
+msgid "Guardar en la vista previa"
+msgstr ""
+
+msgctxt "search"
+msgid "Buscar"
+msgstr ""
+
+msgctxt "seconds_15"
+msgid "15 segundos"
+msgstr ""
+
+msgctxt "seconds_30"
+msgid "30 segundos"
+msgstr ""
+
+msgctxt "seconds_60"
+msgid "60 segundos"
+msgstr ""
+
+msgctxt "security"
+msgid "Seguridad"
+msgstr ""
+
+msgctxt "select_key_hint"
+msgid "Selecciona al menos una clave de ejemplo."
+msgstr ""
+
+msgctxt "select_to_see_username"
+msgid "Selecciona para ver el usuario"
+msgstr ""
+
+msgctxt "settings"
+msgid "Ajustes"
+msgstr ""
+
+msgctxt "shortcuts"
+msgid "Atajos de teclado"
+msgstr ""
+
+msgctxt "shortcuts_hint"
+msgid "Atajos para un teclado externo. Aquí puedes revisar su configuración visual."
+msgstr ""
+
+msgctxt "show_qr"
+msgid "Mostrar código QR"
+msgstr ""
+
+msgctxt "sign"
+msgid "Firmar"
+msgstr ""
+
+msgctxt "signing_subkey"
+msgid "Subclave de firma"
+msgstr ""
+
+msgctxt "sort_name"
+msgid "Nombre"
+msgstr ""
+
+msgctxt "sort_recent"
+msgid "Recientes"
+msgstr ""
+
+msgctxt "spoiler"
+msgid "Texto oculto"
+msgstr ""
+
+msgctxt "ssid"
+msgid "Nombre de la red (SSID)"
+msgstr ""
+
+msgctxt "static_code_notice"
+msgid "Vista estática. No es un código de autenticación válido."
+msgstr ""
+
+msgctxt "strikethrough"
+msgid "Tachado"
+msgstr ""
+
+msgctxt "subkeys"
+msgid "Subclaves"
+msgstr ""
+
+msgctxt "sync_progress"
+msgid "Progreso de Sync"
+msgstr ""
+
+msgctxt "summary"
+msgid "Resumen"
+msgstr ""
+
+msgctxt "symbols"
+msgid "Símbolos"
+msgstr ""
+
+msgctxt "table"
+msgid "Tabla"
+msgstr ""
+
+msgctxt "task_list"
+msgid "Lista de tareas"
+msgstr ""
+
+msgctxt "title"
+msgid "Título"
+msgstr ""
+
+msgctxt "title_required"
+msgid "Escribe un título para continuar."
+msgstr ""
+
+msgctxt "toggle_favorite"
+msgid "Cambiar favorito"
+msgstr ""
+
+msgctxt "tools"
+msgid "Herramientas"
+msgstr ""
+
+msgctxt "tools_subtitle"
+msgid "Todo listo para organizarte"
+msgstr ""
+
+msgctxt "totp_seed"
+msgid "Semilla o URI TOTP"
+msgstr ""
+
+msgctxt "trash"
+msgid "Papelera"
+msgstr ""
+
+msgctxt "two_years"
+msgid "2 años"
+msgstr ""
+
+msgctxt "unlink"
+msgid "Desvincular"
+msgstr ""
+
+msgctxt "unlink_browser"
+msgid "Desvincular navegador"
+msgstr ""
+
+msgctxt "unlink_browser_hint"
+msgid "Confirmación de ejemplo para quitar la vinculación."
+msgstr ""
+
+msgctxt "uppercase"
+msgid "Mayúsculas"
+msgstr ""
+
+msgctxt "use_example"
+msgid "Usar ejemplo"
+msgstr ""
+
+msgctxt "use_selection"
+msgid "Usar selección"
+msgstr ""
+
+msgctxt "username"
+msgid "Correo o usuario"
+msgstr ""
+
+msgctxt "valid_key"
+msgid "Vigente"
+msgstr ""
+
+msgctxt "validity_full"
+msgid "Validez plena según el ejemplo"
+msgstr ""
+
+msgctxt "vault"
+msgid "Bóveda"
+msgstr ""
+
+msgctxt "vault_greeting"
+msgid "Todo lo importante, a mano"
+msgstr ""
+
+msgctxt "vault_subtitle"
+msgid "Organiza tus accesos, notas y documentos."
+msgstr ""
+
+msgctxt "version"
+msgid "Versión"
+msgstr ""
+
+msgctxt "version_detail"
+msgid "Versión anterior"
+msgstr ""
+
+msgctxt "warnings"
+msgid "Avisos"
+msgstr ""
+
+msgctxt "websites"
+msgid "Sitios web"
+msgstr ""
+
+msgctxt "your_key"
+msgid "Tu clave"
+msgstr ""
+
+msgctxt "devices"
+msgid "Dispositivos vinculados"
+msgstr ""
+
+msgctxt "devices_subtitle"
+msgid "Equipos autorizados y estado de sincronización segura"
+msgstr ""
+
+msgctxt "devices_trust_hint"
+msgid "Los dispositivos autorizados conservan la confianza independientemente de su estado de conexión de red."
+msgstr ""
+
+msgctxt "trusted_device"
+msgid "Autorizado"
+msgstr ""
+
+msgctxt "device_connected"
+msgid "Conectado"
+msgstr ""
+
+msgctxt "device_connecting"
+msgid "Conectando…"
+msgstr ""
+
+msgctxt "device_disconnected"
+msgid "Desconectado"
+msgstr ""
+
+msgctxt "device_closing"
+msgid "Cerrando…"
+msgstr ""
+
+msgctxt "device_failure"
+msgid "Error de conexión"
+msgstr ""
+
+msgctxt "disconnect_device"
+msgid "Desconectar"
+msgstr ""
+
+msgctxt "reconnect_device"
+msgid "Reconectar"
+msgstr ""
+
+msgctxt "pair_new_device"
+msgid "Vincular nuevo dispositivo"
+msgstr ""
+
+msgctxt "scan_qr_code"
+msgid "Escanear código QR"
+msgstr ""
+
+msgctxt "enter_invite_code"
+msgid "Ingresar código de invitación"
+msgstr ""
+
+msgctxt "sas_preview"
+msgid "Verificación de emojis"
+msgstr ""
+
+msgctxt "device_details"
+msgid "Dispositivo vinculado"
+msgstr ""
+
+msgctxt "device_diagnostics"
+msgid "Diagnóstico de dispositivos"
+msgstr ""
+
+msgctxt "vault_search_hint"
+msgid "Título, usuario, sitio o carpeta"
+msgstr ""
+
+msgctxt "vault_filters"
+msgid "Filtros"
+msgstr ""
+
+msgctxt "vault_filters_count"
+msgid "Filtros · %1$d"
+msgstr ""
+
+msgctxt "vault_filter_title"
+msgid "Filtrar elementos"
+msgstr ""
+
+msgctxt "vault_filter_hint"
+msgid "Los filtros se combinan con la vista y la búsqueda actuales."
+msgstr ""
+
+msgctxt "vault_filter_kind"
+msgid "Tipo de elemento"
+msgstr ""
+
+msgctxt "vault_all_kinds"
+msgid "Todos los tipos"
+msgstr ""
+
+msgctxt "vault_all_folders"
+msgid "Todas las carpetas"
+msgstr ""
+
+msgctxt "vault_all_folders_short"
+msgid "Todas"
+msgstr ""
+
+msgctxt "vault_search_folders"
+msgid "Nombre o ruta de carpeta"
+msgstr ""
+
+msgctxt "vault_no_folders_found"
+msgid "No hay carpetas que coincidan con tu búsqueda."
+msgstr ""
+
+msgctxt "vault_apply_filters"
+msgid "Aplicar filtros"
+msgstr ""
+
+msgctxt "vault_remove_kind_filter"
+msgid "Quitar filtro de tipo"
+msgstr ""
+
+msgctxt "vault_remove_folder_filter"
+msgid "Quitar filtro de carpeta"
+msgstr ""
+
+msgctxt "vault_trash_count"
+msgid "Papelera (%1$d)"
+msgstr ""
+
+msgctxt "vault_sort_by_name"
+msgid "Nombre A–Z"
+msgstr ""
+
+msgctxt "vault_sort_original"
+msgid "Orden original"
+msgstr ""
+
+msgctxt "vault_loading"
+msgid "Cargando elementos…"
+msgstr ""
+
+msgctxt "vault_loading_hint"
+msgid "Estamos leyendo tu bóveda local."
+msgstr ""
+
+msgctxt "vault_no_results"
+msgid "Sin coincidencias"
+msgstr ""
+
+msgctxt "vault_no_results_hint"
+msgid "Prueba otra búsqueda o limpia los filtros para ver más elementos."
+msgstr ""
+
+msgctxt "vault_trash_empty"
+msgid "La papelera está vacía"
+msgstr ""
+
+msgctxt "vault_trash_empty_hint"
+msgid "Aquí podrás restaurar o eliminar los elementos que envíes a la papelera."
+msgstr ""
+
+msgctxt "vault_favorites_empty"
+msgid "Todavía no hay favoritos"
+msgstr ""
+
+msgctxt "vault_favorites_empty_hint"
+msgid "Marca la estrella de un elemento para encontrarlo aquí."
+msgstr ""
+
+msgctxt "vault_empty_title"
+msgid "Tu bóveda empieza aquí"
+msgstr ""
+
+msgctxt "vault_empty_hint"
+msgid "Guarda tu primera contraseña, nota u otro elemento."
+msgstr ""
+
+msgctxt "vault_clear_search_filters"
+msgid "Limpiar búsqueda y filtros"
+msgstr ""
+
+msgctxt "vault_show_all"
+msgid "Ver todos los elementos"
+msgstr ""
+
+msgctxt "vault_conflict"
+msgid "Conflicto: ambas versiones conservadas"
+msgstr ""
+
+msgctxt "vault_unsupported_count"
+msgid "%1$d elemento se muestra en solo lectura porque no se puede editar en este teléfono."
+msgid_plural "%1$d elementos se muestran en solo lectura porque no se pueden editar en este teléfono."
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "hosting_channel_name"
+msgid "Dispositivos vinculados"
+msgstr ""
+
+msgctxt "approval_channel_name"
+msgid "Aprobaciones"
+msgstr ""
+
+msgctxt "approval_channel_description"
+msgid "Peticiones de tus equipos vinculados para confirmar el uso de una clave o enviar su contraseña."
+msgstr ""
+
+msgctxt "hosting_notification_title"
+msgid "KryptoPass acepta tus dispositivos"
+msgstr ""
+
+msgctxt "hosting_notification_text"
+msgid "Tus equipos vinculados pueden conectarse aunque la app esté cerrada."
+msgstr ""
+
+msgctxt "autofill_service_label"
+msgid "KryptoPass"
+msgstr ""
+
+msgctxt "autofill_unlock_title"
+msgid "Rellenar con KryptoPass"
+msgstr ""
+
+msgctxt "autofill_unlock_subtitle"
+msgid "Desbloquea para elegir una credencial"
+msgstr ""
+
+msgctxt "autofill_untitled"
+msgid "Sin título"
+msgstr ""
+
+msgctxt "autofill_nothing_to_fill"
+msgid "Esta credencial no tiene datos para estos campos."
+msgstr ""
+
+msgctxt "autofill_save_unsupported"
+msgid "KryptoPass aún no guarda credenciales desde otras apps."
+msgstr ""
+
