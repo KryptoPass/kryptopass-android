@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Secret-free state of the phone → Desktop vault-key transfer (docs/key-transfer-v3.md),
+ * Secret-free state of the phone → Desktop vault-key transfer (docs/key-transfer.md),
  * shared between the debug session owner and the key screens.
  */
 object KeyTransferToDesktop {

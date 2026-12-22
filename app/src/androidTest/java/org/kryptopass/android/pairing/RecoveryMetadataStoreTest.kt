@@ -61,7 +61,6 @@ class RecoveryMetadataStoreTest {
                     localDeviceIdHex = localId.toLowerHex(),
                     host = "",
                     port = 0,
-                    durableMode = false,
                     enabled = false,
                 )
                 val reopened = RecoveryMetadataStore(context, profileName)
@@ -86,7 +85,6 @@ class RecoveryMetadataStoreTest {
                     localDeviceIdHex = localId.toLowerHex(),
                     host = "",
                     port = 0,
-                    durableMode = false,
                     relayOrigin = "wss://signal.kryptopass.org",
                     roomHex = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
                 )
@@ -190,7 +188,7 @@ class RecoveryMetadataStoreTest {
                         .commit(),
                 )
                 val wrongTypeRecord =
-                    """{"v":1,"remote":"${wrongTypePeer.toLowerHex()}","local":"${localId.toLowerHex()}","host":"192.168.1.44","port":"41234","durable":true,"enabled":true}"""
+                    """{"v":1,"remote":"${wrongTypePeer.toLowerHex()}","local":"${localId.toLowerHex()}","host":"192.168.1.44","port":"41234","enabled":true,"relay":"","room":""}"""
                 assertTrue(
                     "inject a wrong JSON value type only into this isolated test profile",
                     preferences.edit()
@@ -210,7 +208,7 @@ class RecoveryMetadataStoreTest {
                 val missingId = DeviceId(missingPeer)
                 assertFalse(preferences.contains("peer_${missingPeer.toLowerHex()}"))
                 assertNull(reopened.find(missingId, localId))
-                assertTrue("an absent legacy metadata key may be migrated", reopened.allowsAutomaticResume(missingId, localId))
+                assertTrue("a peer with no record may resume automatically", reopened.allowsAutomaticResume(missingId, localId))
 
                 val enabledRoute = routeFor(enabledPeer, localId)
                 assertTrue(reopened.save(enabledRoute))
@@ -284,7 +282,6 @@ class RecoveryMetadataStoreTest {
         localDeviceIdHex = localId.toLowerHex(),
         host = host,
         port = port,
-        durableMode = true,
     )
 
     private fun ByteArray.toLowerHex(): String =

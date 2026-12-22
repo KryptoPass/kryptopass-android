@@ -16,14 +16,6 @@ sealed interface VaultIcon {
 
     /** Image addressed by the SHA-256 of its normalized PNG, stored as a separate asset record. */
     data class Image(val sha256: String, val mediaType: String) : VaultIcon
-
-    /** Reserved favicon snapshot; readers treat it as automatic. */
-    data class Favicon(val host: String, val sha256: String?) : VaultIcon
-
-    /** An icon this version cannot read; the entry stays read-only so it is never lost. */
-    object Unsupported : VaultIcon {
-        override fun toString() = "VaultIcon.Unsupported"
-    }
 }
 
 /** Decrypted, short-lived projection. Never log it or save it in Android instance state. */
@@ -63,8 +55,7 @@ class LocalVaultEntry(
 
     /** Sync conflicts and items no key here opens are read-only. */
     val isEditable: Boolean
-        get() = contentSupported && !hasConflict && !isTombstone && kind != LocalEntryKind.UNSUPPORTED &&
-            icon !is VaultIcon.Unsupported
+        get() = contentSupported && !hasConflict && !isTombstone && kind != LocalEntryKind.UNSUPPORTED
 
     fun withTrash(trashed: Boolean) = LocalVaultEntry(
         id, revision, title, kind, username, password, urls, value, notes, favorite, trashed,

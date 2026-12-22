@@ -129,7 +129,7 @@ object Favicons {
     fun clear(context: Context) {
         synchronized(memory) { memory.evictAll() }
         failures.clear()
-        directory(context).listFiles()?.filter { it.name != ".v3" }?.forEach { it.delete() }
+        directory(context).listFiles()?.forEach { it.delete() }
         revision++
     }
 
@@ -331,23 +331,10 @@ object Favicons {
         return b.copyOfRange(bestOffset, bestOffset + bestSize)
     }
 
-    private val versionChecked = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /** The cache folder; files from older versions (64 px or pre-quality-selection) are deleted once. */
-    private fun directory(context: Context): File {
-        val dir = File(context.noBackupFilesDir, "favicons")
-        if (versionChecked.compareAndSet(false, true)) {
-            val marker = File(dir, ".v3")
-            if (!marker.exists()) {
-                dir.listFiles()?.forEach { it.delete() }
-                if (dir.isDirectory || dir.mkdirs()) runCatching { marker.createNewFile() }
-            }
-        }
-        return dir
-    }
+    private fun directory(context: Context): File = File(context.noBackupFilesDir, "favicons")
 
     private fun file(context: Context, host: String): File {
-        val name = MessageDigest.getInstance("SHA-256").digest(("kp-favicon-v3\u0000" + host).toByteArray())
+        val name = MessageDigest.getInstance("SHA-256").digest(("kp-favicon-v1\u0000" + host).toByteArray())
             .joinToString("") { "%02x".format(it) }
         return File(directory(context), "$name.png")
     }
@@ -362,7 +349,7 @@ object Favicons {
     private fun writeDisk(context: Context, host: String, bitmap: Bitmap) {
         val dir = directory(context)
         if (!dir.isDirectory && !dir.mkdirs()) return
-        dir.listFiles()?.filter { !it.name.startsWith(".") }?.takeIf { it.size >= MAX_FILES }?.let { files ->
+        dir.listFiles()?.takeIf { it.size >= MAX_FILES }?.let { files ->
             files.sortedBy { it.lastModified() }.take(files.size - MAX_FILES + 50).forEach { it.delete() }
         }
         val target = file(context, host)

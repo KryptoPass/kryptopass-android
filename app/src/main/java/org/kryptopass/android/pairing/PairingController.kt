@@ -329,8 +329,8 @@ class PairingController(
             val runtime = synchronized(operationLock) { activeSession }
                 ?: return "Conecta primero con Desktop."
             if (!runtime.keySenderEnabled) {
-                android.util.Log.w("KryptoPassKeySend", "Key send refused: Desktop did not negotiate version 3")
-                return "Este Desktop no acepta claves desde el teléfono. Actualízalo."
+                android.util.Log.w("KryptoPassKeySend", "Key send refused: Desktop did not announce key transfer")
+                return "Este Desktop no acepta claves desde el teléfono."
             }
             if (fingerprint.length != 40) return "Solo se pueden enviar claves OpenPGP v4."
             val challenge = ByteArray(32).also(SecureRandom()::nextBytes)
@@ -810,7 +810,7 @@ class PairingController(
         ) return false
         return startRecoveryReconnect(
             deviceId,
-            RecoveryEndpoint(endpoint.host, endpoint.port, durableMode = true),
+            RecoveryEndpoint(endpoint.host, endpoint.port),
             manual,
             autoEndpointKey,
         )
@@ -1109,7 +1109,7 @@ class PairingController(
                     android.util.Log.i(
                         "KryptoPassRecovery",
                         "phase=durable_attempt_detail route=${if (endpoint?.isInternetMode == true) "internet" else "lan"}" +
-                            " port=${endpoint?.port ?: 0} durable=${endpoint?.durableMode == true}" +
+                            " port=${endpoint?.port ?: 0}" +
                             " failure=${failure ?: "none"}",
                     )
                     recoveryLog(
@@ -1336,9 +1336,7 @@ class PairingController(
                 roomHex = room,
             ).takeIf(::isValidRecoveryEndpoint)
         }
-        return if (durableMode && LanAddress.isAllowed(host) && port in 1..65535) {
-            RecoveryEndpoint(host, port, durableMode = true)
-        } else null
+        return RecoveryEndpoint(host, port).takeIf(::isValidRecoveryEndpoint)
     }
 
     private fun RecoveryRoute.toLanPeerEndpoint(allowDisabled: Boolean): LanPeerEndpoint? =
@@ -1354,11 +1352,11 @@ class PairingController(
 
     internal fun isValidRecoveryEndpoint(endpoint: RecoveryEndpoint): Boolean =
         if (endpoint.isInternetMode) {
-            endpoint.host.isEmpty() && endpoint.port == 0 && !endpoint.durableMode &&
+            endpoint.host.isEmpty() && endpoint.port == 0 &&
                 endpoint.relayOrigin?.let(InternetTransportConfig::isValidRelayOrigin) == true &&
                 endpoint.roomHex?.matches(INTERNET_ROOM_ID) == true && endpoint.roomHex.any { it != '0' }
         } else {
-            endpoint.relayOrigin == null && endpoint.roomHex == null && endpoint.durableMode &&
+            endpoint.relayOrigin == null && endpoint.roomHex == null &&
                 LanAddress.isAllowed(endpoint.host) && endpoint.port in 1..65535
         }
 
@@ -1729,7 +1727,7 @@ class PairingController(
         return status
     }
 
-    /** Legacy explicit setup; first pairing can also prepare a genuinely absent identity. */
+    /** Explicit device identity setup; first pairing can also prepare a genuinely absent identity. */
     fun createProfile() {
         val op = beginBusyOperation() ?: return
         profileAbsent = false
@@ -1788,7 +1786,7 @@ class PairingController(
     }
 
     /** Parses, connects, and runs one pairing or reconnect session on a worker thread. */
-    fun connect(code: String, reconnect: Boolean?, manualHost: String = "", expectedDeviceId: DeviceId? = null) {
+    fun connect(code: String, reconnect: Boolean?, expectedDeviceId: DeviceId? = null) {
         val op = beginBusyOperation() ?: return
         cancelActiveDurableAttempt(disableIntent = false)
         postOperationStatus(op, PairingUiStatus.CONNECTING)
@@ -1830,12 +1828,8 @@ class PairingController(
                 val autoFallback = parsedBootstrap.carrier == PairingCarrier.LAN_WEBRTC &&
                     parsedBootstrap.relayOrigin != null && parsedBootstrap.copyRoomId()?.also { it.fill(0) } != null
                 var internetCarrier = parsedBootstrap.carrier == PairingCarrier.INTERNET_WEBRTC
-                var host = if (internetCarrier) "" else manualHost.trim().ifEmpty { parsedBootstrap.host }
+                var host = if (internetCarrier) "" else parsedBootstrap.host
                 var lanPort = parsedBootstrap.port
-                if (manualHost.isNotBlank() && parsedBootstrap.carrier != PairingCarrier.LAN_WEBRTC) {
-                    finishOperation(op, PairingUiStatus.FAILED)
-                    return@execute
-                }
                 if (parsedBootstrap.carrier == PairingCarrier.LAN_WEBRTC && !LanAddress.isAllowed(host)) {
                     finishOperation(op, PairingUiStatus.FAILED)
                     return@execute
@@ -1913,7 +1907,7 @@ class PairingController(
                     internetCarrier = true
                 }
                 // An offer with several addresses: race them and keep the first that answers.
-                if (!internetCarrier && manualHost.isBlank() && parsedBootstrap.lanEndpoints.size > 1) {
+                if (!internetCarrier && parsedBootstrap.lanEndpoints.size > 1) {
                     val winner = LanEndpointRace.first(
                         parsedBootstrap.lanEndpoints,
                         LAN_RACE_TIMEOUT_MS,
@@ -3166,7 +3160,7 @@ class PairingController(
             ) {
                 return
             }
-            val lanEndpoint = RecoveryEndpoint(value.host, value.port, durableMode = true)
+            val lanEndpoint = RecoveryEndpoint(value.host, value.port)
             while (true) {
                 val current = endpoint.get()
                 val state = networkPrivacy.currentState()

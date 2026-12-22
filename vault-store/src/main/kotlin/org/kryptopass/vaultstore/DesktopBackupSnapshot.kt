@@ -12,12 +12,12 @@ import org.kryptopass.sync.SyncError
 import org.kryptopass.sync.SyncException
 import org.kryptopass.vault.Vault
 
-/** Builds Desktop's schema-2 snapshot from a single consistent Android store view. */
+/** Builds Desktop's snapshot from a single consistent Android store view. */
 object DesktopBackupSnapshot {
-    private val MAGIC = "KryptoPass backup 2\u0000".toByteArray(Charsets.US_ASCII)
+    private val MAGIC = "KryptoPass backup 1\u0000".toByteArray(Charsets.US_ASCII)
     private const val MAX_PLAINTEXT = 64 * 1024 * 1024
     private const val DESKTOP_APPLICATION_ID = 0x4b50_5331
-    private const val DESKTOP_SCHEMA_VERSION = 2
+    private const val DESKTOP_SCHEMA_VERSION = 1
 
     fun create(context: Context, source: AndroidVaultStore, defaultFingerprint: String): ByteArray {
         val directory = context.noBackupFilesDir
@@ -30,7 +30,7 @@ object DesktopBackupSnapshot {
                     snapshot.setForeignKeyConstraintsEnabled(true)
                     snapshot.execSQL("PRAGMA application_id=$DESKTOP_APPLICATION_ID")
                     snapshot.execSQL("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
-                    val schemaText = context.assets.open("kryptopass-desktop-schema-v2.json").bufferedReader().use { it.readText() }
+                    val schemaText = context.assets.open("kryptopass-desktop-schema.json").bufferedReader().use { it.readText() }
                     val statements = JSONArray(schemaText)
                     snapshot.beginTransaction()
                     try {

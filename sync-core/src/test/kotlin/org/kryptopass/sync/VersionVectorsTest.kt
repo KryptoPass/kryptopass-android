@@ -13,7 +13,7 @@ import org.junit.Test
 /** The same objects as Desktop's `version_vectors.rs` must produce the same bytes. */
 class VersionVectorsTest {
     private val vectors: JsonObject = JsonParser.parseString(
-        File(checkNotNull(System.getProperty("kp.sync.fixtureDir")), "versions-v2.json").readText(),
+        File(checkNotNull(System.getProperty("kp.sync.fixtureDir")), "versions-v1.json").readText(),
     ).asJsonObject
     private val author = TestIdentity(0x11, 0x22)
 

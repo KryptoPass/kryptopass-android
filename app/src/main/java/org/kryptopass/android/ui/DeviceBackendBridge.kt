@@ -186,7 +186,7 @@ interface DeviceBackendBridge {
 
     fun createProfile()
     fun inspectInvitation(code: String): DeviceInvitationPreview?
-    fun connect(code: String, manualHost: String = "", expectedDeviceId: DeviceId? = null)
+    fun connect(code: String, expectedDeviceId: DeviceId? = null)
     /** Reconnects only to a persisted authorized identity; false means no attempt was started. */
     fun reconnectDevice(deviceId: DeviceId): Boolean
     /** Why the last [reconnectDevice] could not start, in one line for the user; null if unknown. */

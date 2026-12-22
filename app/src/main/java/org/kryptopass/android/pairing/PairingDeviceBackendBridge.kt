@@ -149,8 +149,8 @@ class PairingDeviceBackendBridge(context: Context) : DeviceBackendBridge {
 
     override fun inspectInvitation(code: String): DeviceInvitationPreview? = owner.inspectInvitation(code)
 
-    override fun connect(code: String, manualHost: String, expectedDeviceId: DeviceId?) {
-        owner.connect(code, null, manualHost, expectedDeviceId)
+    override fun connect(code: String, expectedDeviceId: DeviceId?) {
+        owner.connect(code, null, expectedDeviceId)
     }
 
     override fun forgetDevice(deviceId: DeviceId) = owner.forgetDevice(deviceId)

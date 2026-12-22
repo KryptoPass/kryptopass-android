@@ -534,10 +534,10 @@ class AndroidVaultStore private constructor(
         }
 
         private const val RECOVERY_PREFIX = "kryptopass-vault-recovered-"
-        private const val STORE_DIRECTORY_NAME = "kryptopass-vault-v2"
+        private const val STORE_DIRECTORY_NAME = "kryptopass-vault-v1"
         private const val DATABASE_NAME = "vault.db"
         private const val DATABASE_APPLICATION_ID = 0x4b50_5332
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 1
         private const val SQLITE_PAGE_SIZE = 4096L
         private const val MAX_DATABASE_PAGES = 65_536L
         private const val MAX_DATABASE_FILE_BYTES = SQLITE_PAGE_SIZE * MAX_DATABASE_PAGES

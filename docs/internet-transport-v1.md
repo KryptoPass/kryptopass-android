@@ -7,7 +7,7 @@ la autorización pertenece a Noise, las identidades guardadas y el SAS humano.
 
 ## Localizador y señalización
 
-Un único formato de QR para todas las rutas: `kp2:` seguido de un mensaje
+Un único formato de QR para todas las rutas: `kp1:` seguido de un mensaje
 Protobuf `PairingOffer` (`protocol.proto`) en base64url sin padding, como
 máximo 2048 caracteres. Lo codifica y valida el núcleo (`kp-protocol`); Android
 lo usa a través de `kp-ffi` (`decode_pairing_offer`, `encode_pairing_offer`).

@@ -1,4 +1,4 @@
-# Transferencia de clave v3: teléfono → Desktop
+# Transferencia de clave: teléfono → Desktop
 
 Autorizada por el usuario el 2026-10-25 («si dale»), junto con permitir que el
 teléfono reemplace su clave guardada por una versión editada de la misma clave.
@@ -8,12 +8,12 @@ Sigue sujeta a la revisión de seguridad independiente pedida para el final.
 
 `SessionHello.synthetic_key_transfer_version`:
 
-- `1`: fixture sintética, Desktop → teléfono.
-- `2`: además la identidad de la bóveda (`key_purpose = 1`), Desktop → teléfono.
-- `3`: además la identidad de la bóveda en sentido **teléfono → Desktop**.
+- `0`: sin transferencia.
+- `1`: fixture sintética y identidad de la bóveda (`key_purpose = 1`), en ambos
+  sentidos.
 
-La versión efectiva es el mínimo de ambos lados. El sentido inverso solo se
-permite con versión efectiva ≥ 3 y solo con `key_purpose = 1`.
+Un valor mayor invalida el hello. La transferencia solo se usa si ambos lados
+anuncian `1`, y el sentido teléfono → Desktop solo admite `key_purpose = 1`.
 
 ## Roles y mensajes
 
@@ -85,6 +85,18 @@ Los fragmentos van en orden estricto, 1..32 KiB cada uno, con el mismo
 
 Cualquier fallo envía `SyntheticKeyAbort` con `code = 4`, borra los bytes
 recibidos y no deja temporales persistentes.
+
+## Receptor teléfono
+
+Una sola pantalla: la contraseña de la clave y una huella aceptan la oferta,
+guardan la clave y, salvo que se desmarque, activan Sync con el emisor. Sync se
+marca antes de enviar el recibo, para que al renovarse la sesión ambos lados ya
+lo tengan activo. Con otras claves ya guardadas hacen falta dos huellas: leer el
+llavero y volver a escribirlo.
+
+El desafío se descifra con la clave recién comprobada en memoria. No se relee el
+registro guardado, porque exigiría una segunda huella; solo se comprueba que el
+almacén contiene la clave.
 
 ## Emisor teléfono
 

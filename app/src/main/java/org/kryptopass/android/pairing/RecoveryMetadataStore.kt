@@ -12,7 +12,6 @@ internal data class RecoveryRoute(
     val localDeviceIdHex: String,
     val host: String,
     val port: Int,
-    val durableMode: Boolean,
     val enabled: Boolean = true,
     val relayOrigin: String? = null,
     val roomHex: String? = null,
@@ -86,7 +85,7 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
         }?.copy(enabled = current.enabled)
     }
 
-    /** Missing records preserve migration for previously trusted peers; present invalid records fail closed. */
+    /** A trusted peer with no record may resume; a present but invalid record fails closed. */
     fun allowsAutomaticResume(deviceId: DeviceId, localDeviceId: ByteArray): Boolean = synchronized(STORE_LOCK) {
         if (!isDeviceId(localDeviceId)) return@synchronized false
         val remoteHex = deviceId.copyBytes().useBytes { it.toHex() }
@@ -120,7 +119,7 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
         preferences.edit().remove(key).remove(INTERNET_PREFIX + key.removePrefix(KEY_PREFIX)).commit()
     }
 
-    /** Persists a local human disconnect even when no route was recorded by an older app. */
+    /** Persists a local human disconnect even when no route was recorded. */
     fun disable(deviceId: DeviceId, localDeviceId: ByteArray): Boolean = synchronized(STORE_LOCK) {
         if (!isDeviceId(localDeviceId)) return@synchronized false
         val remoteHex = deviceId.copyBytes().useBytes { it.toHex() }
@@ -133,7 +132,6 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
                 localDeviceIdHex = localHex,
                 host = "",
                 port = 0,
-                durableMode = false,
                 enabled = false,
             ),
         )
@@ -145,12 +143,11 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
     }
 
     private fun encode(route: RecoveryRoute): String = JSONObject()
-        .put("v", CURRENT_VERSION)
+        .put("v", RECORD_VERSION)
         .put("remote", route.remoteDeviceIdHex)
         .put("local", route.localDeviceIdHex)
         .put("host", route.host)
         .put("port", route.port)
-        .put("durable", route.durableMode)
         .put("enabled", route.enabled)
         .put("relay", route.relayOrigin.orEmpty())
         .put("room", route.roomHex.orEmpty())
@@ -166,38 +163,21 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
             val local = json.get("local")
             val host = json.get("host")
             val port = json.get("port")
-            val durable = json.get("durable")
             val enabled = json.get("enabled")
             if (version !is Int || remote !is String || local !is String || host !is String ||
-                port !is Int || durable !is Boolean || enabled !is Boolean
+                port !is Int || enabled !is Boolean
             ) return null
-            val relayOrigin: String?
-            val roomHex: String?
-            when (version) {
-                LEGACY_VERSION -> {
-                    if (keys != LEGACY_RECORD_FIELDS) return null
-                    relayOrigin = null
-                    roomHex = null
-                }
-                CURRENT_VERSION -> {
-                    if (keys != RECORD_FIELDS) return null
-                    val relay = json.get("relay")
-                    val room = json.get("room")
-                    if (relay !is String || room !is String) return null
-                    relayOrigin = relay.takeIf { it.isNotEmpty() }
-                    roomHex = room.takeIf { it.isNotEmpty() }
-                }
-                else -> return null
-            }
+            val relay = json.get("relay")
+            val room = json.get("room")
+            if (version != RECORD_VERSION || keys != RECORD_FIELDS || relay !is String || room !is String) return null
             val route = RecoveryRoute(
                 remoteDeviceIdHex = remote,
                 localDeviceIdHex = local,
                 host = host,
                 port = port,
-                durableMode = durable,
                 enabled = enabled,
-                relayOrigin = relayOrigin,
-                roomHex = roomHex,
+                relayOrigin = relay.takeIf { it.isNotEmpty() },
+                roomHex = room.takeIf { it.isNotEmpty() },
             )
             route.takeIf(::isValid)
         } catch (_: Exception) {
@@ -212,10 +192,10 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
             val room = route.roomHex ?: return false
             return InternetTransportConfig.isValidRelayOrigin(relay) &&
                 LOWER_HEX_ROOM.matches(room) && room.any { it != '0' } &&
-                route.host.isEmpty() && route.port == 0 && !route.durableMode
+                route.host.isEmpty() && route.port == 0
         }
-        return (route.host.isEmpty() && route.port == 0 && !route.durableMode || LanAddress.isAllowed(route.host)) &&
-            route.port in 0..65535 && (!route.durableMode || route.port in 1..65535)
+        return (route.host.isEmpty() && route.port == 0 || LanAddress.isAllowed(route.host)) &&
+            route.port in 0..65535
     }
 
     private fun isDeviceId(bytes: ByteArray): Boolean = bytes.size == DEVICE_ID_BYTES && bytes.any { it != 0.toByte() }
@@ -235,8 +215,7 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
     }
 
     private companion object {
-        const val LEGACY_VERSION = 1
-        const val CURRENT_VERSION = 2
+        const val RECORD_VERSION = 1
         const val DEVICE_ID_BYTES = 32
         const val KEY_PREFIX = "peer_"
         const val INTERNET_PREFIX = "internet_"
@@ -244,8 +223,7 @@ internal class RecoveryMetadataStore(context: Context, profileName: String) {
         const val MAX_PERSISTED_PEERS = 1024
         const val HEX = "0123456789abcdef"
         val LOWER_HEX = Regex("[0-9a-f]{64}")
-        val LEGACY_RECORD_FIELDS = setOf("v", "remote", "local", "host", "port", "durable", "enabled")
-        val RECORD_FIELDS = LEGACY_RECORD_FIELDS + setOf("relay", "room")
+        val RECORD_FIELDS = setOf("v", "remote", "local", "host", "port", "enabled", "relay", "room")
         val LOWER_HEX_ROOM = Regex("[0-9a-f]{64}")
         val STORE_LOCK = Any()
     }

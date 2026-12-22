@@ -26,11 +26,11 @@ class BackupImportException(val safeMessage: String) : Exception("backup_import_
 
 /** Reads a bounded Desktop snapshot into a new, unpublished Android store. */
 object DesktopBackupImport {
-    private val MAGIC = "KryptoPass backup 2\u0000".toByteArray(Charsets.US_ASCII)
+    private val MAGIC = "KryptoPass backup 1\u0000".toByteArray(Charsets.US_ASCII)
     private const val MAX_PLAINTEXT = 64 * 1024 * 1024
     private const val MAX_STATE = 256 * 1024
     private const val CHUNK = 48 * 1024
-    private val REQUIRED_TABLES = setOf("versions", "version_parents", "version_recipients", "version_attachments", "blobs", "deletions", "deletion_recipients", "peer_records", "entry_icon_assets", "item_links")
+    private val REQUIRED_TABLES = setOf("versions", "version_parents", "version_recipients", "version_attachments", "blobs", "sealed_index", "deletions", "deletion_recipients", "peer_records", "entry_icon_assets", "item_links")
 
     @Synchronized
     fun cleanStaging(context: Context) {
@@ -77,8 +77,7 @@ object DesktopBackupImport {
                 db.execSQL("PRAGMA query_only=ON")
                 db.execSQL("PRAGMA trusted_schema=OFF")
                 fun pragma(name: String): Long = db.rawQuery("PRAGMA $name", null).use { if (!it.moveToFirst()) invalid(); it.getLong(0) }
-                // Versions 2 and 3 differ only in Desktop's local index, which is not read here.
-                if (pragma("application_id") != 0x4b505331L || pragma("user_version") !in 2L..3L) invalid()
+                if (pragma("application_id") != 0x4b505331L || pragma("user_version") != 1L) invalid()
                 val found = HashSet<String>()
                 db.rawQuery("SELECT type, name, sql FROM sqlite_master", null).use { c ->
                     while (c.moveToNext()) {

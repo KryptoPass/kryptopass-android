@@ -4,10 +4,6 @@ import com.squareup.wire.Message
 import org.kryptopass.protocol.v1.ApprovalCancel
 import org.kryptopass.protocol.v1.ApprovalRequest
 import org.kryptopass.protocol.v1.ApprovalResponse
-import org.kryptopass.protocol.v1.KeyTransferAbort
-import org.kryptopass.protocol.v1.KeyTransferChunk
-import org.kryptopass.protocol.v1.KeyTransferComplete
-import org.kryptopass.protocol.v1.KeyTransferOffer
 import org.kryptopass.protocol.v1.MessageType
 import org.kryptopass.protocol.v1.NoiseHandshake
 import org.kryptopass.protocol.v1.PairingAbort
@@ -52,10 +48,6 @@ internal object WirePayloads {
         MessageType.MESSAGE_TYPE_SYNC_CHUNK -> SyncChunk.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNC_COMMIT -> SyncCommit.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNC_ACK -> SyncAck.ADAPTER.decode(payload)
-        MessageType.MESSAGE_TYPE_KEY_TRANSFER_OFFER -> KeyTransferOffer.ADAPTER.decode(payload)
-        MessageType.MESSAGE_TYPE_KEY_TRANSFER_CHUNK -> KeyTransferChunk.ADAPTER.decode(payload)
-        MessageType.MESSAGE_TYPE_KEY_TRANSFER_COMPLETE -> KeyTransferComplete.ADAPTER.decode(payload)
-        MessageType.MESSAGE_TYPE_KEY_TRANSFER_ABORT -> KeyTransferAbort.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_OFFER -> SyntheticKeyOffer.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_DECISION -> SyntheticKeyDecision.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK -> SyntheticKeyChunk.ADAPTER.decode(payload)

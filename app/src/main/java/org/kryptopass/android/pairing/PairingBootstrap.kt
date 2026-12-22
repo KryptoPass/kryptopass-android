@@ -18,7 +18,7 @@ data class LanEndpoint(val host: String, val port: Int) {
 
 /**
  * A parsed bootstrap. Its session id and invitation are wiped when closed. [host] and [port]
- * are the first of [lanEndpoints]; a `kp2:` offer may list several, tried at once.
+ * are the first of [lanEndpoints]; a `kp1:` offer may list several, tried at once.
  */
 sealed class PairingBootstrap protected constructor(
     val port: Int,
@@ -100,12 +100,12 @@ sealed interface BootstrapParseResult {
 }
 
 /**
- * Strict parser for the one QR format, `kp2:`: the invitation or reconnect offer of another
+ * Strict parser for the one QR format, `kp1:`: the invitation or reconnect offer of another
  * device, decoded and validated by the shared core. No other format is accepted.
  */
 object PairingBootstrapParser {
     private const val MAX_BOOTSTRAP_CHARS = 4096
-    private const val OFFER_PREFIX = "kp2:"
+    private const val OFFER_PREFIX = "kp1:"
     private const val LOG_TAG = "KryptoPassPairing"
 
     /** The caller should immediately clear the EditText after parsing this token-bearing input. */
@@ -121,7 +121,7 @@ object PairingBootstrapParser {
     }
 
     /**
-     * The one QR format: `kp2:` + a protobuf PairingOffer, decoded and validated by the shared
+     * The one QR format: `kp1:` + a protobuf PairingOffer, decoded and validated by the shared
      * core. Every LAN endpoint is checked again here as a LAN literal; the ones that fail are
      * dropped, and an offer left with no route at all is malformed.
      */

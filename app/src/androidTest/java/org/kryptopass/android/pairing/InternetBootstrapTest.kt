@@ -5,7 +5,6 @@ import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -22,7 +21,7 @@ import org.kryptopass.devicecore.DeviceId
 @RunWith(AndroidJUnit4::class)
 class InternetBootstrapTest {
     @Test
-    fun internetRouteV2PersistsReopensBoundToLocalIdentityAndRetainsDisableIntent() =
+    fun internetRoutePersistsReopensBoundToLocalIdentityAndRetainsDisableIntent() =
         withIsolatedStore { context, profileName, store ->
             val localId = fixtureId(0x11)
             val otherLocalId = fixtureId(0x31)
@@ -53,45 +52,6 @@ class InternetBootstrapTest {
             }
         }
 
-    @Test
-    fun legacyV1LanRouteRemainsReadableAndResumableAfterStoreReopen() =
-        withIsolatedStore { context, profileName, _ ->
-            val localId = fixtureId(0x21)
-            val otherLocalId = fixtureId(0x41)
-            val remoteId = fixtureId(0x61)
-            try {
-                val remoteHex = remoteId.toLowerHex()
-                val localHex = localId.toLowerHex()
-                val rawLegacyRoute =
-                    """{"v":1,"remote":"$remoteHex","local":"$localHex","host":"192.168.1.44","port":41234,"durable":true,"enabled":true}"""
-                assertTrue(
-                    "write a v1 record only into the unique instrumented-test profile",
-                    recoveryPreferences(context, profileName)
-                        .edit()
-                        .putString("peer_$remoteHex", rawLegacyRoute)
-                        .commit(),
-                )
-
-                val expected = RecoveryRoute(
-                    remoteDeviceIdHex = remoteHex,
-                    localDeviceIdHex = localHex,
-                    host = "192.168.1.44",
-                    port = 41_234,
-                    durableMode = true,
-                )
-                val reopened = RecoveryMetadataStore(context, profileName)
-                val remote = DeviceId(remoteId)
-                assertEquals(expected, reopened.find(remote, localId))
-                assertTrue(reopened.allowsAutomaticResume(remote, localId))
-                assertNull("legacy route stays bound to its local identity", reopened.find(remote, otherLocalId))
-                assertEquals(listOf(expected), reopened.listForLocalIdentity(localId))
-            } finally {
-                localId.fill(0)
-                otherLocalId.fill(0)
-                remoteId.fill(0)
-            }
-        }
-
     private fun withIsolatedStore(block: (Context, String, RecoveryMetadataStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val profileName = "instrumented-test-${UUID.randomUUID()}"
@@ -104,15 +64,11 @@ class InternetBootstrapTest {
         }
     }
 
-    private fun recoveryPreferences(context: Context, profileName: String) =
-        context.getSharedPreferences("kp_debug_recovery_${profileName.sha256Hex()}", Context.MODE_PRIVATE)
-
     private fun internetRoute(remoteId: ByteArray, localId: ByteArray): RecoveryRoute = RecoveryRoute(
         remoteDeviceIdHex = remoteId.toLowerHex(),
         localDeviceIdHex = localId.toLowerHex(),
         host = "",
         port = 0,
-        durableMode = false,
         relayOrigin = RELAY,
         roomHex = ROOM_ID,
     )
@@ -127,16 +83,6 @@ class InternetBootstrapTest {
         substring(index * 2, index * 2 + 2).toInt(16).toByte()
     }
 
-    private fun String.sha256Hex(): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(toByteArray(Charsets.UTF_8))
-            .let { digest ->
-                try {
-                    digest.toLowerHex()
-                } finally {
-                    digest.fill(0)
-                }
-            }
 
     private companion object {
         const val NOW_MS = 1_800_000_000_000L

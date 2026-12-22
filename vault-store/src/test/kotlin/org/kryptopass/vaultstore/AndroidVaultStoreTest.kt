@@ -204,7 +204,7 @@ class AndroidVaultStoreTest {
 
     @Test
     fun aDamagedFileIsRefusedAndKept() {
-        val file = File(context.noBackupFilesDir, "kryptopass-vault-v2/vault.db")
+        val file = File(context.noBackupFilesDir, "kryptopass-vault-v1/vault.db")
         withStore { it.apply(batch(version(1, 1)), elsewhere) }
         val garbage = ByteArray(8192) { 0x5a }
         file.writeBytes(garbage)
@@ -216,7 +216,7 @@ class AndroidVaultStoreTest {
     @Test
     fun theFilesAreOnlyForThisApp() {
         withStore { it.objectCount() }
-        val directory = File(context.noBackupFilesDir, "kryptopass-vault-v2")
+        val directory = File(context.noBackupFilesDir, "kryptopass-vault-v1")
         fun mode(file: File) = android.system.Os.lstat(file.path).st_mode and 0x1ff
         assertEquals(0x1c0, mode(directory))
         assertEquals(0x180, mode(File(directory, "vault.db")))
@@ -225,7 +225,7 @@ class AndroidVaultStoreTest {
     @Test
     fun aFileOthersCanReadIsRefused() {
         withStore { it.objectCount() }
-        val directory = File(context.noBackupFilesDir, "kryptopass-vault-v2")
+        val directory = File(context.noBackupFilesDir, "kryptopass-vault-v1")
         android.system.Os.chmod(directory.path, 0x1ff)
         assertThrows(SyncException::class.java) { withStore { it.objectCount() } }
     }

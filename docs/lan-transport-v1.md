@@ -25,7 +25,7 @@ No se transfieren credenciales ni claves OpenPGP en este laboratorio.
 
 ## Invitación y localización
 
-Un único formato de QR para todas las rutas: `kp2:` seguido de un mensaje
+Un único formato de QR para todas las rutas: `kp1:` seguido de un mensaje
 Protobuf `PairingOffer` (`protocol.proto`) en base64url sin padding, como
 máximo 2048 caracteres. Lo codifica y valida el núcleo (`kp-protocol`); Android
 lo usa a través de `kp-ffi` (`decode_pairing_offer`, `encode_pairing_offer`).
@@ -152,6 +152,6 @@ Si mDNS no atraviesa la red del emulador, usar directamente el código de Deskto
 Las comprobaciones efectivamente ejecutadas y las limitaciones pendientes se
 registran en el documento de progreso del repositorio correspondiente.
 
-El endpoint adicional `/kp/lan/v1/resume` se anuncia dentro de SessionHello
+El endpoint adicional `/kp/lan/v1/resume/<device id hex>` se anuncia dentro de SessionHello
 autenticado y asigna una sesión nueva antes de SDP; ver el contrato separado de
 [recuperación LAN](connection-recovery-v1.md). No se anuncia como invitación mDNS.

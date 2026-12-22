@@ -17,7 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-/** These routes still contain reference UI, with no connection to the encrypted repository. */
+/** These routes still show mock UI, with no connection to the encrypted repository. */
 private val pendingPages = setOf(
     Page.IMPORT, Page.IMPORT_REVIEW, Page.RESTORE_REVIEW,
     Page.BROWSER, Page.BROWSER_PAIRING, Page.BROWSER_ACCESS, Page.FILE_PICKER,

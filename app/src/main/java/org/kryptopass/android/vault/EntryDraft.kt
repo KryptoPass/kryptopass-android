@@ -8,52 +8,33 @@ package org.kryptopass.android.vault
 class EntryDraft(
     val kind: LocalEntryKind,
     val title: String = "",
-    val username: String = "",
-    val password: String = "",
-    val urls: List<String> = emptyList(),
     /** Note body (the `value` field of a note). */
     val body: String = "",
     val notes: String = "",
-    /** Secret or otpauth URI as typed; empty means no TOTP. */
-    val totpInput: String = "",
-    /** The decoded content being edited, whose unchanged TOTP is preserved. */
-    val base: EntryContent? = null,
-    /** Kind-specific fields for the non-login/note editors. */
+    /** Fields of every kind but notes, edited through the form of its template. */
     val details: EntryContent? = null,
 ) {
     fun copy(
-        title: String = this.title, username: String = this.username, password: String = this.password,
-        urls: List<String> = this.urls, body: String = this.body, notes: String = this.notes,
-        totpInput: String = this.totpInput, details: EntryContent? = this.details,
-    ) = EntryDraft(kind, title, username, password, urls, body, notes, totpInput, base, details)
+        title: String = this.title, body: String = this.body, notes: String = this.notes,
+        details: EntryContent? = this.details,
+    ) = EntryDraft(kind, title, body, notes, details)
 
     /** True when something differs from [original], so back needs a confirmation. */
-    fun differsFrom(original: EntryDraft) = title != original.title || username != original.username ||
-        password != original.password || urls != original.urls || body != original.body ||
-        notes != original.notes || totpInput != original.totpInput || details != original.details
+    fun differsFrom(original: EntryDraft) = title != original.title || body != original.body ||
+        notes != original.notes || details != original.details
 
     override fun toString() = "EntryDraft(<redacted>)"
 
     companion object {
         const val MAX_TITLE_BYTES = 512
-        const val MAX_USERNAME_BYTES = 16 * 1024
-        const val MAX_PASSWORD_BYTES = 64 * 1024
-        const val MAX_URL_BYTES = 8 * 1024
-        const val MAX_URLS = 100
         const val MAX_NOTES_BYTES = 256 * 1024
         const val MAX_NOTE_VALUE_BYTES = 256 * 1024
         const val MAX_CONTENT_BYTES = 1024 * 1024
 
         /** Draft for [entry]; a new entry (no content) starts empty. */
         fun from(entry: LocalVaultEntry): EntryDraft {
-            val login = entry.content as? EntryContent.Login
-            val totp = entry.content as? EntryContent.Totp
             return EntryDraft(
-                kind = entry.kind, title = entry.title, username = entry.username, password = entry.password,
-                urls = entry.urls, body = entry.value, notes = entry.notes,
-                totpInput = login?.totp?.let { TotpInput.format(it) }
-                    ?: totp?.config?.let { TotpInput.format(it) }.orEmpty(),
-                base = entry.content,
+                kind = entry.kind, title = entry.title, body = entry.value, notes = entry.notes,
                 details = when (entry.kind) {
                     LocalEntryKind.NOTE, LocalEntryKind.UNSUPPORTED -> null
                     else -> entry.content ?: defaultDetails(entry.kind)
@@ -89,7 +70,7 @@ object EntryDraftRules {
                 if (bytes(draft.body) > EntryDraft.MAX_NOTE_VALUE_BYTES) {
                     errors["body"] = "El texto es demasiado largo (máximo 256 KiB)."
                 }
-                val note = EntryContent.Note(draft.body, draft.notes)
+                val note = EntryContent.Note(draft.body)
                 TemplateRules.problems(ItemMapping.document(draft.kind, note, null))["field:body"]?.let { errors["body"] = it }
                 note
             }

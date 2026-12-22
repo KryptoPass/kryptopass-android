@@ -81,7 +81,7 @@ fun LocalVaultEntry.badgeAppearance(images: Map<String, Bitmap>): EntryAppearanc
     when (val current = icon) {
         is VaultIcon.Theme -> EntryAppearance(themeIcon = themeIconFor(current.name))
         is VaultIcon.Image -> EntryAppearance(picture = images[current.sha256]?.asImageBitmap())
-        null, is VaultIcon.Favicon -> {
+        null -> {
             val context = androidx.compose.ui.platform.LocalContext.current
             val host = if (kind == org.kryptopass.android.vault.LocalEntryKind.LOGIN) {
                 org.kryptopass.android.vault.FaviconRules.hostForUrl(urls.firstOrNull())
@@ -95,5 +95,4 @@ fun LocalVaultEntry.badgeAppearance(images: Map<String, Bitmap>): EntryAppearanc
                 themeIcon = VaultIconAssets.automaticThemeName(this)?.let(::themeIconFor),
             )
         }
-        VaultIcon.Unsupported -> EntryAppearance()
     }

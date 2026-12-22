@@ -160,6 +160,14 @@ fun DevicesScreen(
         if (!requireLanAccess || networkPermission == null || ContextCompat.checkSelfPermission(context, networkPermission) == PackageManager.PERMISSION_GRANTED) action()
         else { pendingNetworkAction = action; permissionLauncher.launch(networkPermission) }
     }
+    fun connectWith(code: String) {
+        // The code carries its own addresses and relay.
+        withNetwork(requireLanAccess = false) {
+            pairingAttemptActive = true
+            pairingError = null
+            backend?.connect(code, expectedReconnectDevice)
+        }
+    }
     val qrLauncher = rememberLauncherForActivityResult(InvitationQrActivity.Scan()) { result ->
         val contents = result?.trim()
         if (contents != null) {
@@ -524,18 +532,7 @@ fun DevicesScreen(
             isFromQrScan = false
             pairingError = null
         }
-        val connect: () -> Unit = {
-            val code = manualInviteCode.trim()
-            // A kp2 code carries its own addresses and relay; only a typed code for a
-            // discovered Desktop uses that Desktop's address.
-            val offer = code.startsWith("kp2:")
-            val host = if (offer) "" else selectedDesktop?.host.orEmpty()
-            withNetwork(requireLanAccess = !offer) {
-                pairingAttemptActive = true
-                pairingError = null
-                backend?.connect(code, host, expectedReconnectDevice)
-            }
-        }
+        val connect: () -> Unit = { connectWith(manualInviteCode.trim()) }
         val dismiss: () -> Unit = {
             if (isConnecting && pairingAttemptActive) backend?.cancel()
             showCodeSheet = false

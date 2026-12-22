@@ -66,7 +66,7 @@ object ItemMapping {
 
     fun contentOf(document: ItemDocument): EntryContent {
         return when (document.template) {
-            "note" -> EntryContent.Note(document.text("body"), "")
+            "note" -> EntryContent.Note(document.text("body"))
             else -> templated(document)
         }
     }
@@ -85,82 +85,7 @@ object ItemMapping {
         fun text(field: String, value: String) { doc = doc.withText(field, value) }
         fun list(field: String, values: List<String>) { doc = doc.withList(field, values) }
         when (content) {
-            is EntryContent.Login -> {
-                // An email-only login shows it as its username: only a real change moves it.
-                if (doc.text("username").isNotEmpty() || content.username != doc.text("email")) {
-                    text("username", content.username)
-                }
-                text("password", content.password)
-                list("urls", content.urls)
-                text("totp", content.totp?.let(TotpInput::format).orEmpty())
-                text(NOTES, content.notes)
-            }
-            is EntryContent.Note -> {
-                val body = if (content.notes.isEmpty()) content.value else content.value + "\n\n" + content.notes
-                text("body", body)
-            }
-            is EntryContent.Card -> {
-                text("holder", content.holder)
-                text("number", content.number)
-                val month = content.expiryMonth
-                val year = content.expiryYear
-                text("expiry", if (month != null && year != null) "%04d-%02d".format(year, month) else "")
-                text("cvv", content.cvv)
-                text("pin", content.pin)
-                text(NOTES, content.notes)
-            }
-            is EntryContent.Totp -> {
-                text("uri", TotpInput.format(content.config))
-                text("issuer", content.config.issuer.orEmpty())
-                text("account", content.config.account.orEmpty())
-                text(NOTES, content.notes)
-            }
-            is EntryContent.Identity -> {
-                text("first-name", content.firstName)
-                text("last-name", content.lastName)
-                list("email", content.emails)
-                list("phone", content.phones)
-                text("street", content.address)
-                text(NOTES, content.notes)
-                // The template has no documents: they stay as added fields, as on Desktop.
-                val added = content.documents.flatMap { document ->
-                    listOf(
-                        "Tipo de documento" to document.documentType,
-                        "Número de documento" to document.number,
-                        "País" to document.country,
-                        "Vencimiento" to document.expires,
-                    ).mapNotNull { (label, value) -> value?.takeIf { it.isNotEmpty() }?.let { label to it } }.map { (label, value) ->
-                        CustomField(UUID.randomUUID(), CUSTOM_SECTION, label, value, false, label == "Número de documento")
-                    }
-                }
-                doc = doc.withCustom(doc.custom + added)
-            }
-            is EntryContent.Wifi -> {
-                text("ssid", content.ssid)
-                text("security", if (content.security == "open") "none" else content.security)
-                text("password", content.password)
-                text("hidden", if (content.hidden) "true" else "")
-                text(NOTES, content.notes)
-            }
-            is EntryContent.License -> {
-                text("product", content.product)
-                text("license-key", content.licenseKey)
-                text("licensed-to", content.holder)
-                text("email", content.email)
-                text("version", content.version)
-                text("purchase-date", content.purchased.orEmpty())
-                text("expiry-date", content.expires.orEmpty())
-                text(NOTES, content.notes)
-            }
-            is EntryContent.SshKey -> {
-                text("private-key", content.privateKey)
-                text("passphrase", content.passphrase)
-                text("public-key", content.publicKey)
-                text("fingerprint", content.fingerprint)
-                text("user", content.user)
-                list("hosts", content.hosts)
-                text(NOTES, content.notes)
-            }
+            is EntryContent.Note -> text("body", content.value)
             is EntryContent.Templated -> {
                 val template = TemplateRules.library.template(doc.template)
                 for ((field, texts) in content.values) {
@@ -174,30 +99,6 @@ object ItemMapping {
                 }
                 doc = doc.withCustom(addedFields(doc, content.custom))
                 if (template == null || template.field(NOTES) != null) text(NOTES, content.notes)
-            }
-            is EntryContent.Custom -> {
-                val kept = ArrayList<CustomField>()
-                for (record in content.records) {
-                    val field = record.id.removePrefix("field:")
-                    if (field != record.id) {
-                        // The template says whether a field holds a list; the stored shape only
-                        // when the template does not know the field.
-                        val multiple = TemplateRules.library.template(doc.template)?.field(field)?.multiple
-                            ?: (doc.values[field] is org.kryptopass.vault.FieldValue.Many)
-                        if (multiple) list(field, record.value.split('\n').filter { it.isNotBlank() })
-                        else text(field, record.value)
-                        continue
-                    }
-                    if (record.key.isEmpty() && record.value.isEmpty()) continue
-                    val existing = record.id.removePrefix("custom:").takeIf { it != record.id }
-                        ?.let { id -> doc.custom.firstOrNull { it.id.toString() == id } }
-                    kept += CustomField(
-                        existing?.id ?: UUID.randomUUID(), existing?.section ?: CUSTOM_SECTION,
-                        record.key, record.value, record.multiline, record.concealed,
-                    )
-                }
-                doc = doc.withCustom(kept)
-                text(NOTES, content.notes)
             }
         }
         return doc
@@ -216,16 +117,7 @@ object ItemMapping {
 
     /** The size [content] takes in storage, for the editor's limit. */
     fun encodedSize(content: EntryContent): Int = when (content) {
-        is EntryContent.Login -> document(LocalEntryKind.LOGIN, content, null)
         is EntryContent.Note -> document(LocalEntryKind.NOTE, content, null)
-        is EntryContent.Custom -> document(LocalEntryKind.CUSTOM, content, null)
         is EntryContent.Templated -> document(LocalEntryKind.CUSTOM, content, null)
-        is EntryContent.Card -> document(LocalEntryKind.CARD, content, null)
-        is EntryContent.Totp -> document(LocalEntryKind.TOTP, content, null)
-        is EntryContent.Identity -> document(LocalEntryKind.IDENTITY, content, null)
-        is EntryContent.Wifi -> document(LocalEntryKind.WIFI, content, null)
-        is EntryContent.License -> document(LocalEntryKind.LICENSE, content, null)
-        is EntryContent.SshKey -> document(LocalEntryKind.SSH_KEY, content, null)
     }.encode().size
-
 }

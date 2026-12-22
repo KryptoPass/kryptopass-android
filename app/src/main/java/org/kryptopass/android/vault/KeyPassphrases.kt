@@ -312,16 +312,5 @@ class KeyPassphrases(context: Context) {
         fun grip(keyInfo: String): String? = keyInfo.takeIf { it.matches(Regex("[ns]/[0-9A-Fa-f]{40}")) }
             ?.substring(2)?.uppercase(Locale.ROOT)
 
-        /** The per-computer store this one replaces: its files and Keystore key are deleted. */
-        fun purgeLegacyApprovalStore(context: Context) {
-            val root = java.io.File(context.applicationContext.noBackupFilesDir, "approval-passphrases")
-            if (!root.exists()) return
-            val ok = root.deleteRecursively()
-            runCatching {
-                java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                    .deleteEntry("kryptopass-approval-passphrases-v1")
-            }
-            Log.i(TAG, "Key passphrase: per-computer approval store removed ok=$ok")
-        }
     }
 }

@@ -97,10 +97,9 @@ internal fun RealEntryEditor(
         urls = if (isLogin) (draft.details as? EntryContent.Templated)?.list("urls").orEmpty().map(String::trim).filter(String::isNotEmpty) else emptyList(), icon = icon,
     ).badgeAppearance(previewImages)
     val iconLabel = when (val current = icon) {
-        null, is VaultIcon.Favicon -> "Automático"
+        null -> "Automático"
         is VaultIcon.Theme -> EntryThemeIcons.find { it.name == current.name.removeSuffix("-symbolic") }?.label ?: "Integrado"
         is VaultIcon.Image -> "Imagen"
-        VaultIcon.Unsupported -> "No compatible"
     }
 
     Dialog(

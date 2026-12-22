@@ -239,7 +239,8 @@ class VaultRepository(
         defaultKey: String,
     ) = guarded {
         val vault = vault(keys, certificates)
-        val content = entry.content ?: legacyContent(entry)
+        val content = entry.content
+            ?: throw VaultFailureMessage("Este contenido no se puede guardar en esta versión.")
         if (entry.expectedSyncHeads.isEmpty()) {
             val document = TemplateRules.prepare(ItemMapping.document(entry.kind, content, null))
             vault.create(
@@ -276,12 +277,6 @@ class VaultRepository(
     /** Deletes an item for good on every device it reaches. */
     fun delete(entry: LocalVaultEntry, keys: List<UnlockedOpenPgpKey>) = guarded {
         vault(keys, emptyMap()).remove(UUID.fromString(entry.id), entry.expectedSyncHeads)
-    }
-
-    private fun legacyContent(entry: LocalVaultEntry): EntryContent = when (entry.kind) {
-        LocalEntryKind.LOGIN -> EntryContent.Login(entry.username, entry.password, entry.notes, entry.urls, null)
-        LocalEntryKind.NOTE -> EntryContent.Note(entry.value, entry.notes)
-        else -> throw VaultFailureMessage("Este contenido no se puede guardar en esta versión.")
     }
 
     private fun chosenIcon(icon: VaultIcon?): ItemIcon? = when (icon) {

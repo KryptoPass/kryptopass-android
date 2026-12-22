@@ -12,11 +12,11 @@ reales para producción ni se transfiere una clave privada por red.
   **2.0.4** y los módulos Bouncy Castle **1.86**, sin instalar ni sustituir un
   proveedor JCE global. Desktop conserva GnuPG/GPGME.
 - `OpenPgpKeyRing` conserva una lista ordenada de hasta 8 identidades privadas,
-  únicas por fingerprint (ver «Varias identidades» más abajo). La primera
-  identidad vive, como siempre, en `SealedOpenPgpKeyStore`:
-  `noBackupFilesDir/kryptopass-openpgp-v1/identity.bin`. El bloque OpenPGP debe
-  estar protegido por contraseña y se sella adicionalmente con el proveedor
-  Android Keystore existente: AES-256-GCM, hardware y biometría fuerte por uso.
+  únicas por fingerprint (ver «Varias identidades» más abajo), en un único
+  registro sellado: `noBackupFilesDir/kryptopass-openpgp-keyring-v1/identity.bin`.
+  Cada bloque OpenPGP debe estar protegido por contraseña y se sella
+  adicionalmente con Android Keystore: AES-256-GCM, hardware y biometría fuerte
+  por uso.
 - `VaultCiphertextRepository` guarda UUID, contador local de concurrencia y
   ciphertext OpenPGP en SQLite dentro de `noBackupFilesDir`. No tiene columnas
   para títulos, usuarios, contraseñas ni la contraseña OpenPGP.
@@ -51,14 +51,14 @@ capacidad ausente o una clave invalidada produce un error explícito.
   guardado se rechaza («Este teléfono ya tiene esa clave.») y la novena clave
   también («Límite de claves alcanzado.»). Cada archivo importado sigue
   admitiendo una sola identidad.
-- Migración desde la identidad única: el archivo y el alias Keystore originales
-  no se renombran, reescriben ni borran. Con una sola identidad todo queda como
-  antes. Al añadir la segunda se escribe de forma atómica un anillo sellado nuevo
-  (`kryptopass-openpgp-keyring-v1/identity.bin`, alias propio, AES-256-GCM con
-  biometría por uso) que contiene todas las identidades, la primera copiada del
-  almacén original; desde entonces el anillo es la fuente. Si la escritura se
-  interrumpe, la identidad original sigue intacta y usable. Añadir una clave con
-  otras ya guardadas pide dos biometrías (leer las actuales y sellar el conjunto).
+- Almacén: un solo archivo y un solo alias Keystore desde la primera identidad,
+  con cabecera `KPRG` versión 1 ligada a los datos autenticados. Cada escritura
+  es atómica (archivo temporal renombrado): un corte deja el conjunto anterior o
+  el nuevo, y un temporal sobrante se descarta. Un alias sin archivo solo se
+  admite (y se borra) si el marcador `identity.unsealed-alias` indica una primera
+  escritura o una eliminación interrumpida; en otro caso, igual que un archivo
+  sin alias, el almacén se rechaza sin modificarlo. La primera importación pide
+  una biometría; añadir con otras ya guardadas pide dos (leer y sellar).
 - Una sola biometría y una contraseña desbloquean todas las identidades. Se
   usa la misma contraseña para todas: una clave que no la acepta queda bloqueada
   y sus registros se muestran como no disponibles; el desbloqueo solo falla si
@@ -79,8 +79,8 @@ capacidad ausente o una clave invalidada produce un error explícito.
   hasta que se reciba de nuevo. Pide biometría (dos si quedan otras claves, porque el
   anillo se reescribe atómicamente sin ella). Si era la clave por defecto, la siguiente
   pasa a serlo. Al quitar la última, la app
-  vuelve al estado sin clave. Orden seguro: primero el archivo, después el alias; un
-  marcador `identity.removing` permite limpiar un alias huérfano tras un corte. Quitar o cambiar
+  vuelve al estado sin clave. Orden seguro: primero el archivo, después el alias; el
+  marcador `identity.unsealed-alias` permite limpiar un alias huérfano tras un corte. Quitar o cambiar
   cualquier clave no toca la vinculación Sync ni el ledger si el id es opaco (vinculaciones
   nuevas); solo una vinculación legacy sigue atada a la primera clave guardada.
   Sin ninguna clave la pantalla de bóveda dice «Este teléfono no tiene ninguna clave»
@@ -273,9 +273,7 @@ la seguridad de toda la composición.
   el `totp` completo y el `history` del login (subárbol opaco que Android nunca edita). Un tipo o versión
   desconocidos, un campo ausente o uno extra en un tipo conocido dejan el elemento en solo lectura y nunca
   se guarda truncado.
-- Contrato: `kryptopass-desktop/docs/sin-revisar/sync/formato-de-elementos-v1.md`. Vectores compartidos:
-  `fixtures/content-vectors-v1.json`, verificados por `EntryContentVectorsTest` (decodificar, codificar y
-  comparar árboles JSON).
+- Contrato: `kryptopass-desktop/docs/sin-revisar/sync/formato-de-elementos-v1.md`.
 
 ## Editor de elementos (2026-10-25)
 

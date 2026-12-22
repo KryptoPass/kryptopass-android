@@ -31,7 +31,7 @@ import java.security.MessageDigest
 class SyntheticKeyTransferReceiverTest {
     @Test
     fun localAcceptanceIsRequiredBeforeAChunkCanBeAccepted() = withReceiver { receiver ->
-        assertTrue(receiver.actor.onOffer(receiver.offer(), negotiated = true))
+        assertTrue(receiver.actor.onOffer(receiver.offer()))
         assertEquals(SyntheticKeyTransferPhase.OFFERED, receiver.phase())
         assertNull("no decision is sent before local approval", receiver.actor.pollOutbound(receiver.nowNanos))
 
@@ -50,8 +50,8 @@ class SyntheticKeyTransferReceiverTest {
 
     @Test
     fun repeatedOfferAndWrongTransferIdCannotReplaceThePendingDecision() = withReceiver { receiver ->
-        assertTrue(receiver.actor.onOffer(receiver.offer(), negotiated = true))
-        assertFalse("one offer is allowed per actor", receiver.actor.onOffer(receiver.offer(id = OTHER_ID), negotiated = true))
+        assertTrue(receiver.actor.onOffer(receiver.offer()))
+        assertFalse("one offer is allowed per actor", receiver.actor.onOffer(receiver.offer(id = OTHER_ID)))
         assertFalse("a callback for another transfer ID is ignored", receiver.actor.decide(OTHER_ID.hex(), accept = true))
         assertEquals(SyntheticKeyTransferPhase.OFFERED, receiver.phase())
         assertNull(receiver.actor.pollOutbound(receiver.nowNanos))
@@ -91,14 +91,14 @@ class SyntheticKeyTransferReceiverTest {
     @Test
     fun oversizeOfferIsRejectedBeforeReceiverAllocation() = withReceiver { receiver ->
         val tooLarge = receiver.offer(totalSize = (1024 * 1024 + 1).toLong())
-        assertFalse(receiver.actor.onOffer(tooLarge, negotiated = true))
+        assertFalse(receiver.actor.onOffer(tooLarge))
         assertNull(receiver.actor.currentSnapshot())
         assertNull(receiver.actor.pollOutbound(receiver.nowNanos))
     }
 
     @Test
     fun offerExpiresAtTheFixed120SecondDeadline() = withReceiver { receiver ->
-        assertTrue(receiver.actor.onOffer(receiver.offer(), negotiated = true))
+        assertTrue(receiver.actor.onOffer(receiver.offer()))
         val deadline = receiver.nowNanos + TRANSFER_TIMEOUT_NANOS
         assertNull(receiver.actor.pollOutbound(deadline - 1))
         assertEquals(SyntheticKeyTransferPhase.OFFERED, receiver.phase())
@@ -207,7 +207,7 @@ class SyntheticKeyTransferReceiverTest {
         }
 
         fun offerAndAccept() {
-            assertTrue(actor.onOffer(offer(), negotiated = true))
+            assertTrue(actor.onOffer(offer()))
             assertTrue(actor.decide(idHex, accept = true))
             val response = actor.pollOutbound(nowNanos)
             assertNotNull(response)

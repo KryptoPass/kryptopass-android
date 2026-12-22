@@ -57,7 +57,7 @@ internal object InternetTransportConfig {
         turnCredentials = null
     }
 
-    /** A product bundle, when present, overrides the legacy per-process manual test setting. */
+    /** A product bundle, when present, overrides the per-process manual test setting. */
     fun iceServers(
         productBundle: InternetIceBundle? = null,
         forceRelayOnly: Boolean = productBundle?.relayOnly == true,

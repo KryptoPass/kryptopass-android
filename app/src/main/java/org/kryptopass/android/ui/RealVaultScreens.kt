@@ -104,16 +104,15 @@ private val LocalVaultEntry.subtitle: String
                     if (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) uri.host else null
                 }.getOrNull()
             })
-            LocalEntryKind.CARD -> first((content as? EntryContent.Card)?.holder, field("holder"))
-            LocalEntryKind.TOTP -> first((content as? EntryContent.Totp)?.config?.account, field("account"), (content as? EntryContent.Totp)?.config?.issuer, field("issuer"))
+            LocalEntryKind.CARD -> first(field("holder"))
+            LocalEntryKind.TOTP -> first(field("account"), field("issuer"))
             LocalEntryKind.IDENTITY -> first(
-                (content as? EntryContent.Identity)?.let { listOf(it.firstName, it.lastName).filter(String::isNotBlank).joinToString(" ") },
                 listOf(field("first-name"), field("last-name")).filter(String::isNotBlank).joinToString(" "),
-                (content as? EntryContent.Identity)?.emails?.firstOrNull(), field("email"),
+                field("email"),
             )
-            LocalEntryKind.WIFI -> first((content as? EntryContent.Wifi)?.ssid, field("ssid"))
-            LocalEntryKind.LICENSE -> first((content as? EntryContent.License)?.product, field("product"), (content as? EntryContent.License)?.holder, field("licensed-to"))
-            LocalEntryKind.SSH_KEY -> first((content as? EntryContent.SshKey)?.user, field("user"), (content as? EntryContent.SshKey)?.algorithm)
+            LocalEntryKind.WIFI -> first(field("ssid"))
+            LocalEntryKind.LICENSE -> first(field("product"), field("licensed-to"))
+            LocalEntryKind.SSH_KEY -> first(field("user"))
             else -> ""
         }
         if (detail.isNotBlank() && !detail.equals(title.trim(), ignoreCase = true)) return detail

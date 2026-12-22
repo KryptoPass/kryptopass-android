@@ -18,7 +18,6 @@ internal data class Termination(
 internal data class RecoveryEndpoint(
     val host: String,
     val port: Int,
-    val durableMode: Boolean = false,
     val relayOrigin: String? = null,
     val roomHex: String? = null,
 ) {

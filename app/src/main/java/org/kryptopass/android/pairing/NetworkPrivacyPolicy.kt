@@ -171,7 +171,7 @@ internal class NetworkPrivacySettingsStore(context: Context) {
     }
 
     private companion object {
-        const val PREFERENCES = "kp_network_settings_v2"
+        const val PREFERENCES = "kp_network_settings_v1"
         const val KEY_VPN_ONLY = "vpn_only"
         const val KEY_LAN_WITH_VPN = "lan_with_vpn"
         const val KEY_RELAY_ONLY = "relay_only"

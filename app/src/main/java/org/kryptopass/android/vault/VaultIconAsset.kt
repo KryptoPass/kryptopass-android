@@ -6,18 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.net.Uri
-import android.util.Base64
-import android.util.JsonReader
-import android.util.JsonToken
-import android.util.JsonWriter
 import android.util.Log
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import java.io.ByteArrayOutputStream
-import java.io.StringReader
-import java.io.StringWriter
 import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.util.zip.CRC32
 
@@ -27,47 +18,20 @@ class NormalizedIcon(val png: ByteArray, val sha256: String, val preview: Bitmap
 }
 
 /**
- * Content-addressed icon images shared through the Sync ledger (`org.kryptopass.vault-asset.v1`).
- * Only the producer decodes arbitrary formats and re-encodes; received PNGs are validated
- * strictly and never re-encoded, since that would change their hash. Nothing here touches disk
- * or the network.
+ * Icon images: a picked picture is decoded and re-encoded as a strict PNG, and a PNG is validated
+ * before it is shown. Nothing here touches disk or the network.
  */
 object VaultIconAssets {
     private const val TAG = "KryptoPassIcons"
-    private const val FORMAT = "org.kryptopass.vault-asset.v1"
-    private val ID_DOMAIN = "org.kryptopass.vault-asset-id.v1\u0000".toByteArray(Charsets.US_ASCII)
     private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
     private val ALLOWED_CHUNKS = setOf("IHDR", "IDAT", "IEND", "sRGB", "gAMA", "pHYs")
     private val ANCILLARY_CHUNKS = setOf("sRGB", "gAMA", "pHYs")
     const val MAX_PNG_BYTES = 512 * 1024
-    const val MAX_ASSET_BYTES = 768 * 1024
     const val MAX_DIMENSION = 256
     const val MAX_INPUT_BYTES = 4 * 1024 * 1024
-    const val MAX_LEDGER_ASSETS = 512
-    const val MAX_LEDGER_ASSET_CIPHERTEXT_BYTES = 16L * 1024 * 1024
 
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    /** Ledger record ID of the asset with this hash in this vault, marked as UUID version 8. */
-    fun assetRecordId(vaultId: ByteString, sha256Hex: String): ByteString {
-        require(vaultId.size == 16 && LocalVaultEntryCodec.validSha256(sha256Hex))
-        val sha = ByteArray(32) { sha256Hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-        val digest = MessageDigest.getInstance("SHA-256").run {
-            update(ID_DOMAIN)
-            update(vaultId.toByteArray())
-            update(sha)
-            digest()
-        }
-        val id = digest.copyOf(16)
-        id[6] = ((id[6].toInt() and 0x0f) or 0x80).toByte()
-        id[8] = ((id[8].toInt() and 0x3f) or 0x80).toByte()
-        return id.toByteString()
-    }
-
-    /** Entries are UUID version 4; assets are version 8, recognizable without decrypting. */
-    fun isAssetRecordId(recordId: ByteString): Boolean =
-        recordId.size == 16 && (recordId[6].toInt() and 0xf0) == 0x80
 
     /**
      * Strict normalized PNG: 8-bit RGB or RGBA, not interlaced, 1 to 256 px, correct CRCs, an
@@ -113,71 +77,6 @@ object VaultIconAssets {
             offset = end.toInt()
         }
         fail("missing_end")
-    }
-
-    /** Asset plaintext for a strictly valid PNG. */
-    fun encode(png: ByteArray): ByteArray {
-        val (width, height) = validatePng(png)
-        val text = StringWriter()
-        JsonWriter(text).use { out ->
-            out.beginObject()
-            out.name("format").value(FORMAT)
-            out.name("sha256").value(sha256Hex(png))
-            out.name("mediaType").value(LocalVaultEntryCodec.ICON_MEDIA_TYPE_PNG)
-            out.name("width").value(width.toLong())
-            out.name("height").value(height.toLong())
-            out.name("data").value(Base64.encodeToString(png, Base64.NO_WRAP))
-            out.endObject()
-        }
-        val encoded = text.toString().toByteArray(Charsets.UTF_8)
-        require(encoded.size <= MAX_ASSET_BYTES) { "vault_asset_size" }
-        return encoded
-    }
-
-    /** Validates an asset plaintext against the hash its record ID was derived from. */
-    fun decode(bytes: ByteArray, expectedSha256: String): ByteArray {
-        require(bytes.size in 1..MAX_ASSET_BYTES) { "vault_asset_size" }
-        val text = Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes)).toString()
-        val values = HashMap<String, String>()
-        JsonReader(StringReader(text)).use { input ->
-            input.isLenient = false
-            input.beginObject()
-            while (input.hasNext()) {
-                val name = input.nextName()
-                require(name !in values && values.size < 6) { "vault_asset_keys" }
-                values[name] = when (name) {
-                    "format", "sha256", "mediaType", "data" -> {
-                        require(input.peek() == JsonToken.STRING) { "vault_asset_type" }
-                        input.nextString()
-                    }
-                    "width", "height" -> {
-                        require(input.peek() == JsonToken.NUMBER) { "vault_asset_type" }
-                        input.nextString().also { require(it.matches(Regex("[1-9][0-9]{0,2}"))) }
-                    }
-                    else -> throw IllegalArgumentException("vault_asset_keys")
-                }
-            }
-            input.endObject()
-            require(input.peek() == JsonToken.END_DOCUMENT)
-        }
-        require(values.size == 6) { "vault_asset_keys" }
-        require(values["format"] == FORMAT && values["mediaType"] == LocalVaultEntryCodec.ICON_MEDIA_TYPE_PNG) {
-            "vault_asset_format"
-        }
-        require(values["sha256"] == expectedSha256) { "vault_asset_hash" }
-        val data = values.getValue("data")
-        val png = Base64.decode(data, Base64.NO_WRAP)
-        // Only the canonical padded form is accepted.
-        require(Base64.encodeToString(png, Base64.NO_WRAP) == data) { "vault_asset_base64" }
-        require(sha256Hex(png) == expectedSha256) { "vault_asset_hash" }
-        val (width, height) = validatePng(png)
-        require(values["width"] == width.toString() && values["height"] == height.toString()) {
-            "vault_asset_dimensions"
-        }
-        return png
     }
 
     /**

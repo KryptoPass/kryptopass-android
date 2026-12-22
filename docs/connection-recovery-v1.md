@@ -66,15 +66,13 @@ La sesión contiene 16 bytes aleatorios nuevos, no nulos, por intento. Después
 se usa el intercambio SDP/ICE/DataChannel existente. SessionHello conserva
 session_version=1 y reconnect_port; el esquema Protobuf no cambia.
 
-La variante anterior /kp/lan/v1/resume, sin selector, queda limitada al
-ReconnectHost legacy ligado a la sesión. La ruta durable se identifica por
-mode=resume en descubrimiento; no se supone que un puerto legacy admita la
-ruta nueva. El QR manual anterior continúa como compatibilidad.
+No existe ruta de recuperación sin selector: también la recuperación dentro de
+la sesión y tras reiniciar usa esta URL con el puerto de reconnect_port.
 
 ## Android: intención persistente y ciclo de vida
 
 Android conserva solo metadatos de routing: ID remoto, vínculo con el ID local,
-host/puerto, modalidad y la intención de reconectar. No persiste invitaciones,
+host/puerto y la intención de reconectar. No persiste invitaciones,
 tokens, sesión Noise, contraseñas ni claves en este registro. Los destinos
 nuevos se guardan después del Hello remoto autenticado; candidatos mDNS se
 mantienen en memoria hasta verificar la conexión. El registro es acotado.
@@ -97,8 +95,8 @@ solo usa los anuncios presentes, no retiene un destino que haya desaparecido.
 Un cambio real de red permite intentar de nuevo el mismo destino tras volver
 la Wi-Fi; también se admite cuando el Desktop desaparece y vuelve a anunciarse.
 No se borra por ello la intención humana de desconexión ni un bloqueo causado
-por error criptográfico. Los destinos guardados de modalidad durable permiten
-un intento sin esperar a mDNS; los puertos legacy no se usan con la ruta nueva.
+por error criptográfico. Los destinos guardados permiten
+un intento sin esperar a mDNS.
 
 Cada peer conserva una sola ruta durable. Una ruta Internet autenticada mantiene
 preferencia sobre anuncios LAN: mDNS no reemplaza esa ruta ni inicia una
@@ -145,7 +143,7 @@ verificación explícita, no una actualización automática del trust.
 DeviceBackendBridge agrega reconnectDevice(DeviceId): Boolean y
 resumeConnections(). El primero acepta reconectar al peer autorizado sin código;
 false indica que no se inició un intento y muestra error. La entrada Manual y QR
-sigue disponible para clientes legacy. disconnectDevice(DeviceId) también detiene
+sigue disponible. disconnectDevice(DeviceId) también detiene
 una recuperación de ese peer aunque todavía no haya una sesión activa.
 
 Ver [API para pantallas](device-backend-api.md), [sesión autenticada](device-session-v1.md)

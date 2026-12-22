@@ -223,11 +223,6 @@ class LocalVaultController(context: Context) : AutoCloseable {
         } finally { certificate.fill(0) }
     }
 
-    /** The unlocked session of the primary identity, which the legacy SQLite vault needs. */
-    private fun primaryKey(keys: List<UnlockedOpenPgpKey>, primary: StoredOpenPgpIdentity): UnlockedOpenPgpKey =
-        keys.firstOrNull { it.fingerprint == primary.fingerprint }
-            ?: throw VaultFailure("La clave principal no se abrió con esa contraseña.")
-
     fun stageImport(uri: Uri) = operation { epoch ->
         val bytes = withContext(Dispatchers.IO) {
             val buffer = ByteArray(MAX_KEY_BYTES + 1)

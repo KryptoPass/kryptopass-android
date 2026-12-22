@@ -142,7 +142,7 @@ internal class SessionRuntime(
     @Volatile
     var syntheticKeyTransfer: SyntheticKeyTransfer? = null
         private set
-    /** Phone → Desktop sender of this session; enabled only with extension version 3. */
+    /** Phone → Desktop sender of this session; enabled only when both hellos announced key transfer. */
     val keySender = KeyTransferSender()
     @Volatile
     var keySenderEnabled = false
@@ -186,7 +186,7 @@ internal class SessionRuntime(
         if (endpoint.mode != PairingController.DURABLE_MODE || endpoint.deviceIdHint != idHex ||
             !LanAddress.isAllowed(endpoint.host) || endpoint.port !in 1..65535
         ) return
-        val lanEndpoint = RecoveryEndpoint(endpoint.host, endpoint.port, durableMode = true)
+        val lanEndpoint = RecoveryEndpoint(endpoint.host, endpoint.port)
         while (true) {
             val current = recoveryEndpoint.get()
             val state = owner.networkPrivacy.currentState()
@@ -401,8 +401,8 @@ internal class SessionRuntime(
                         session_version = PairingController.SESSION_VERSION,
                         device_id = ByteString.of(*localId),
                         reconnect_port = 0,
-                        // Version 3 also lets this phone send its own vault identity, so it is
-                        // advertised whenever either direction can work on this device.
+                        // One capability covers both directions, so it is advertised whenever
+                        // either one can work on this device.
                         synthetic_key_transfer_version = if (keyTransfer != null || owner.canSendVaultKey()) {
                             KeyTransferSender.CAPABILITY_VERSION
                         } else 0,
@@ -531,7 +531,6 @@ internal class SessionRuntime(
         var nextTrustCheck = deadlineAfter(System.nanoTime(), PairingController.TRUST_CHECK_INTERVAL_NANOS)
         var connected = false
         var syntheticTransferNegotiated = false
-        var keyTransferVersion = 0
         var lastReceivedNonce: Long? = null
         var pendingNonce: Long? = null
         var nextOutboundNonce = 1L
@@ -892,14 +891,12 @@ internal class SessionRuntime(
                     if (continuousRoundsNegotiated && syncSession?.enableContinuousRounds() == false) {
                         return protocolFailure()
                     }
-                    keyTransferVersion = if (keyTransfer != null || owner.canSendVaultKey()) {
-                        minOf(hello.synthetic_key_transfer_version, KeyTransferSender.CAPABILITY_VERSION)
-                    } else 0
-                    syntheticTransferNegotiated = keyTransferVersion >= 1
-                    keySenderEnabled = keyTransferVersion >= KeyTransferSender.CAPABILITY_VERSION
+                    syntheticTransferNegotiated = (keyTransfer != null || owner.canSendVaultKey()) &&
+                        hello.synthetic_key_transfer_version == KeyTransferSender.CAPABILITY_VERSION
+                    keySenderEnabled = syntheticTransferNegotiated
                     android.util.Log.i(
                         "KryptoPassKeySend",
-                        "Key transfer negotiated version=$keyTransferVersion receiver=${keyTransfer != null} sender=$keySenderEnabled",
+                        "Key transfer negotiated=$syntheticTransferNegotiated receiver=${keyTransfer != null} sender=$keySenderEnabled",
                     )
                     android.util.Log.i("KryptoPassSync", "Negotiated local_version=$localSyncVersion remote_version=${hello.sync_version} continuous=$continuousRoundsNegotiated")
                     org.kryptopass.android.sync.SyncActivity.sessionConnected(
@@ -1061,7 +1058,7 @@ internal class SessionRuntime(
                     if (!connected || !syntheticTransferNegotiated) return protocolFailure()
                     val offer = decoded.payload as? SyntheticKeyOffer ?: return protocolFailure()
                     val transfer = keyTransfer
-                    // One operation per session across both directions (docs/key-transfer-v3.md).
+                    // One operation per session across both directions (docs/key-transfer.md).
                     if (transfer == null || keySender.active) {
                         android.util.Log.w(
                             "KryptoPassKeySend",
@@ -1076,7 +1073,6 @@ internal class SessionRuntime(
                     }
                     if (!transfer.onOffer(
                             offer,
-                            negotiatedVersion = minOf(keyTransferVersion, SyntheticKeyTransfer.CAPABILITY_VERSION),
                             allowHumanAcceptance = owner.canApproveSyntheticKeyTransfer(),
                         )
                     ) return protocolFailure()
@@ -1199,7 +1195,6 @@ internal class SessionRuntime(
                     localDeviceIdHex = with(owner) { localId.toLowerHex() },
                     host = "",
                     port = 0,
-                    durableMode = false,
                     enabled = true,
                     relayOrigin = route.relay_origin,
                     roomHex = roomHex,
@@ -1221,33 +1216,16 @@ internal class SessionRuntime(
             try {
                 val localHex = with(owner) { localId.toLowerHex() }
                 val remoteHex = owner.deviceIdHex(peerId)
-                val candidate = synchronized(owner.operationLock) { owner.durableEndpoints[remoteHex] }
-                    ?.takeIf { it.mode == PairingController.DURABLE_MODE && it.deviceIdHint == remoteHex }
-                    ?.let { RecoveryEndpoint(it.host, it.port, durableMode = true) }
-                val actualHandshakeEndpoint = authenticatedEndpoint.get()
-                val routeHost = actualHandshakeEndpoint?.host ?: originalLanHost
-                val routePort = if (actualHandshakeEndpoint?.durableMode == true) {
-                    actualHandshakeEndpoint.port
-                } else {
-                    reconnectPort.takeIf { it in 1..65535 } ?: 0
-                }
-                val modeMatchesAdvertisedEndpoint = candidate != null &&
-                    candidate.host == routeHost && candidate.port == routePort
-                val endpoint = if (actualHandshakeEndpoint?.isInternetMode == true) {
-                    actualHandshakeEndpoint.takeIf(owner::isValidRecoveryEndpoint)
-                } else if (routeHost != null && routePort in 1..65535) {
-                    RecoveryEndpoint(
-                        routeHost,
-                        routePort,
-                        durableMode = actualHandshakeEndpoint?.durableMode == true || modeMatchesAdvertisedEndpoint,
-                    )
-                } else null
+                val endpoint = RecoveryRoutePolicy.authenticated(
+                    handshake = authenticatedEndpoint.get(),
+                    lanHost = originalLanHost,
+                    announcedPort = reconnectPort,
+                )?.takeIf(owner::isValidRecoveryEndpoint)
                 val record = RecoveryRoute(
                     remoteDeviceIdHex = remoteHex,
                     localDeviceIdHex = localHex,
                     host = endpoint?.host.orEmpty(),
                     port = endpoint?.port ?: 0,
-                    durableMode = endpoint?.durableMode == true,
                     enabled = true,
                     relayOrigin = endpoint?.relayOrigin,
                     roomHex = endpoint?.roomHex,
@@ -1340,7 +1318,7 @@ internal class SessionRuntime(
             recoveryWindowDeadlineNanos = deadlineAfter(nowNanos, PairingController.RECOVERY_WINDOW_NANOS)
             recoveryWindowStarted = true
         }
-        // The legacy callback enum remains stable; the device snapshot carries RECONNECTING.
+        // The status enum only says CONNECTING; the device snapshot carries RECONNECTING.
         owner.postStatus(PairingUiStatus.CONNECTING)
 
         while (request.get() == null && !owner.closed.get()) {
@@ -1480,7 +1458,7 @@ internal class SessionRuntime(
                     localId.fill(0)
                     roomId.fill(0)
                 }
-            } else if (endpoint.durableMode) {
+            } else {
                 val localId = checkNotNull(identity).publicIdentity().deviceId()
                 try {
                     WebRtcTransport.forDurableReconnect(
@@ -1492,8 +1470,6 @@ internal class SessionRuntime(
                 } finally {
                     localId.fill(0)
                 }
-            } else {
-                WebRtcTransport.forReconnect(owner.appContext, endpoint.host, endpoint.port)
             }
             if (!endpoint.isInternetMode) owner.prepareLanPolicy(attemptTransport, endpoint.host)
             transport = attemptTransport

@@ -59,8 +59,8 @@ class ConnectionOwner private constructor(context: Context) : AutoCloseable {
     fun createProfile() = controller.createProfile()
     fun loadProfile() = controller.loadProfile()
     fun inspectInvitation(code: String): DeviceInvitationPreview? = controller.inspectInvitation(code)
-    fun connect(code: String, reconnect: Boolean?, manualHost: String = "", expectedDeviceId: DeviceId? = null) =
-        controller.connect(code, reconnect, manualHost, expectedDeviceId)
+    fun connect(code: String, reconnect: Boolean?, expectedDeviceId: DeviceId? = null) =
+        controller.connect(code, reconnect, expectedDeviceId)
     fun forgetDevice(deviceId: DeviceId) = controller.forgetDevice(deviceId)
     fun resetProfile() = controller.resetProfile()
     fun cancel() = controller.cancel()

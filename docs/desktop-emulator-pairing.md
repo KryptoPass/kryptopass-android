@@ -50,7 +50,7 @@ logs. Cerrar la pantalla Android cancela el proceso y limpia los buffers propios
   (0 control, 1 data), longitud u32 big endian y hasta 65.536 bytes. Después
   de XX se cifra el Envelope completo. LAN usa el adaptador separado WebRTC,
   con señalización en una IP local elegida; el motor criptográfico es el mismo.
-- Bootstrap: un `kp2:` cuya única dirección es `127.0.0.1:<puerto>` y sin
+- Bootstrap: un `kp1:` cuya única dirección es `127.0.0.1:<puerto>` y sin
   servidor; Android lo lee como el puente TCP del emulador. No contiene claves
   privadas. No se transfieren contraseñas ni material GPG.
 

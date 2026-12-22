@@ -184,7 +184,7 @@ por LAN en casa. Android se alinea con Desktop:
   Sin VPN la LAN siempre se usa.
 - Desde 2026-12-13 la decisión la toma `kp-net::decide` (núcleo, vía
   `kp-ffi::decide_routes`); Kotlin solo lee los datos de la red y aplica el
-  resultado. Los ajustes se guardan en `kp_network_settings_v2` sin migración.
+  resultado. Los ajustes se guardan en `kp_network_settings_v1` sin migración.
 - «Usar solo retransmisión» queda en Diagnóstico, solo en builds debug; una
   build release ignora el valor guardado.
 - Ajustes muestra una línea de estado: «Internet por VPN · LAN activa», o el

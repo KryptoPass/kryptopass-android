@@ -354,7 +354,7 @@ class NetworkPrivacyPolicyTest {
         IsolatedPreferencesContext(InstrumentationRegistry.getInstrumentation().targetContext)
 
     private fun clearSettings(context: Context) {
-        context.getSharedPreferences("kp_network_privacy_v1", Context.MODE_PRIVATE)
+        context.getSharedPreferences("kp_network_settings_v1", Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()

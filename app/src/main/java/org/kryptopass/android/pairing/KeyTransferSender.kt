@@ -15,7 +15,7 @@ import org.kryptopass.protocol.v1.SyntheticKeyReceipt
 import java.security.MessageDigest
 
 /**
- * Bounded phone → Desktop sender of the protected vault identity (docs/key-transfer-v3.md),
+ * Bounded phone → Desktop sender of the protected vault identity (docs/key-transfer.md),
  * the Kotlin counterpart of Desktop's `SyntheticTransferSender`. It never holds the key
  * unprotected; the session owner enforces trust and generation. Not thread-confined: every
  * method synchronizes because the UI starts transfers while the session loop polls.
@@ -236,8 +236,8 @@ internal class KeyTransferSender(private val nowNanos: () -> Long = System::nano
     companion object {
         private const val TAG = "KryptoPassKeySend"
         const val PURPOSE_VAULT_IDENTITY = 1
-        /** Extension version that adds the phone → Desktop direction. */
-        const val CAPABILITY_VERSION = 3
+        /** `synthetic_key_transfer_version` in the hello: both directions; 0 means unsupported. */
+        const val CAPABILITY_VERSION = 1
         private const val MAX_KEY_BYTES = 1024 * 1024
         private const val MAX_CHALLENGE_BYTES = 16 * 1024
         private const val CHUNK_BYTES = 32 * 1024

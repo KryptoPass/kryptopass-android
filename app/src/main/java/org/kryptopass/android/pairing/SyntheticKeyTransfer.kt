@@ -118,7 +118,7 @@ internal data class SyntheticFixtureManifest(
  * SessionRuntime; UI callbacks only change local decisions or start the import flow.
  *
  * An offer carries either the synthetic fixture, kept in its isolated store, or the sender's
- * vault identity (extension version 2), which goes to the normal store the vault unlocks with.
+ * vault identity, which goes to the normal store the vault unlocks with.
  */
 internal class SyntheticKeyTransfer(
     context: Context,
@@ -158,25 +158,18 @@ internal class SyntheticKeyTransfer(
     private var persistenceAttempted = false
     private var closed = false
 
-    /** Synthetic-only negotiation, as extension version 1. */
+    /** The session calls this only when both hellos announced key transfer. */
     fun onOffer(
         offer: SyntheticKeyOffer,
-        negotiated: Boolean,
-        allowHumanAcceptance: Boolean = true,
-    ): Boolean = onOffer(offer, if (negotiated) 1 else 0, allowHumanAcceptance)
-
-    fun onOffer(
-        offer: SyntheticKeyOffer,
-        negotiatedVersion: Int,
         allowHumanAcceptance: Boolean = true,
     ): Boolean = synchronized(lock) {
-        if (closed || negotiatedVersion !in 1..CAPABILITY_VERSION || offerSeen || !isCurrent()) {
+        if (closed || offerSeen || !isCurrent()) {
             return@synchronized false
         }
         offerSeen = true
         val offeredVaultIdentity = when (offer.key_purpose) {
             PURPOSE_SYNTHETIC_FIXTURE -> false
-            PURPOSE_VAULT_IDENTITY -> if (negotiatedVersion >= 2) true else return@synchronized false
+            PURPOSE_VAULT_IDENTITY -> true
             else -> return@synchronized false
         }
         val incomingId = offer.transfer_id.toByteArray()
@@ -993,8 +986,6 @@ internal class SyntheticKeyTransfer(
     private class UserCancelledImport : Exception("synthetic_import_cancelled")
 
     companion object {
-        /** 1 receives the synthetic fixture; 2 also receives the sender's vault identity. */
-        const val CAPABILITY_VERSION = 2
         private const val PURPOSE_SYNTHETIC_FIXTURE = 0
         private const val PURPOSE_VAULT_IDENTITY = 1
         private const val FINGERPRINT_BYTES = 20

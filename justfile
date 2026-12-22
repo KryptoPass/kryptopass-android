@@ -102,7 +102,7 @@ test-local-vault device:
         exit 1
     fi
 
-# Ciphertext vault adapters, migration and session recovery in isolated Android stores.
+# Ciphertext vault adapters and session recovery in isolated Android stores.
 test-vault-sync device:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -166,7 +166,7 @@ test-recovery device:
     adb -s {{ quote(device) }} install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
     adb -s {{ quote(device) }} shell am instrument -w -e class org.kryptopass.android.pairing.RecoveryMetadataStoreTest,org.kryptopass.android.pairing.ReconnectTrustRequirementTest org.kryptopass.android.preview.test/androidx.test.runner.AndroidJUnitRunner
 
-# Internet QR parser and migration checks, plus isolated recovery/trust regressions.
+# Internet QR parser checks, plus isolated recovery/trust regressions.
 # Installs in place; never uninstall or clear the normal application profile.
 test-internet device:
     ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest

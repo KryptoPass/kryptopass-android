@@ -153,9 +153,9 @@ class VaultSync(
 
     private fun markerDirectory(createDirectory: Boolean): File {
         val namespace = if (profile.value == PairingIdentityStore.DEVICE_PROFILE_NAME) {
-            "kryptopass-vault-sync-v2"
+            "kryptopass-vault-sync-v1"
         } else {
-            "kryptopass-vault-sync-v2-${profile.value}"
+            "kryptopass-vault-sync-v1-${profile.value}"
         }
         val directory = File(context.noBackupFilesDir, namespace)
         val stat = try { Os.lstat(directory.path) } catch (failure: ErrnoException) {
@@ -184,7 +184,7 @@ class VaultSync(
     }
 
     companion object {
-        private val MARKER_BYTES = "KryptoPass vault sync v3\n".toByteArray(Charsets.US_ASCII)
+        private val MARKER_BYTES = "KryptoPass vault sync v1\n".toByteArray(Charsets.US_ASCII)
         private val MARKER_FILE_NAME = Regex("[0-9a-f]{64}\\.bind(?:\\.(?:new|bak))?")
     }
 }

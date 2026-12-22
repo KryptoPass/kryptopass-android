@@ -220,8 +220,8 @@ class WebRtcTransport private constructor(
             internetExpectedSessionIdBytes == null && port in 1..65535 && LanAddress.isAllowed(host) &&
             (!resumeMode && (sessionIdBytes.size == SESSION_ID_SIZE && sessionIdBytes.any { it != 0.toByte() }) ||
                 (resumeMode && sessionId == null)) &&
-            // Only a resume session may carry the durable local DeviceId.
-            (resumeMode || durableLocalDeviceIdHex == null) &&
+            // A resume session, and only that, carries the durable local DeviceId.
+            resumeMode == (durableLocalId != null) &&
             (durableLocalId == null || DURABLE_DEVICE_ID.matches(durableLocalId) &&
                 durableLocalId != "0".repeat(64))
         // The answering side: the guest already reached us (LAN listener or relay room), so there
@@ -867,12 +867,7 @@ class WebRtcTransport private constructor(
             val origin = checkNotNull(internetRelayOrigin).trimEnd('/')
             return "$origin$INTERNET_SIGNALING_PATH_PREFIX${checkNotNull(internetRoomHex)}/join"
         }
-        if (resumeMode) {
-            val urlHost = if (host.indexOf(':') >= 0) "[$host]" else host
-            val resumePath = durableLocalDeviceIdHex?.let { "$RESUME_SIGNALING_PATH/$it" }
-                ?: RESUME_SIGNALING_PATH
-            return "ws://$urlHost:$port$resumePath"
-        }
+        if (resumeMode) return lanResumeUrl(host, port, checkNotNull(durableLocalDeviceIdHex))
         val sessionHex = synchronized(stateLock) {
             throwIfTerminatedLocked()
             buildString(sessionIdBytes.size * 2) {
@@ -2179,7 +2174,6 @@ class WebRtcTransport private constructor(
         private const val DEVICE_ID_SIZE = 32
         private const val DATA_CHANNEL_LABEL = "kryptopass-v1"
         private const val SIGNALING_PATH_PREFIX = "/kp/lan/v1/"
-        private const val RESUME_SIGNALING_PATH = "/kp/lan/v1/resume"
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val ICE_GATHER_TIMEOUT_MS = 15_000L
         // Bounded waits for the candidate that makes an Internet path possible; they
@@ -2248,10 +2242,6 @@ class WebRtcTransport private constructor(
                 hostNegotiation = negotiation,
             )
         }
-
-        /** Creates a fresh WebRTC connection using the server-allocated resume session id. */
-        fun forReconnect(context: Context, host: String, port: Int): WebRtcTransport =
-            WebRtcTransport(context, host, port, null, true, null)
 
         /** Creates a durable resume request scoped to this already-authenticated local DeviceId. */
         fun forDurableReconnect(

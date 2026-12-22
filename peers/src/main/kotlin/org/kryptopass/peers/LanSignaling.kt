@@ -212,7 +212,7 @@ class LanSignalingConnection internal constructor(
     }
 }
 
-/** The `kp2:` text a guest scans or types to answer this phone's invitation, as Desktop writes it. */
+/** The `kp1:` text a guest scans or types to answer this phone's invitation, as Desktop writes it. */
 object PairingBootstrapText {
     /**
      * Encodes the offer through the shared core. [lanHost] must be a numeric LAN literal (no DNS

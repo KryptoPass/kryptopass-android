@@ -26,8 +26,5 @@ sealed interface SecurityResult<out T> {
     data class Failure(val code: SecurityError) : SecurityResult<Nothing>
 }
 
-internal fun <T> SecurityResult<T>.valueOrNull(): T? =
-    (this as? SecurityResult.Success<T>)?.value
-
 internal fun <T> failure(code: SecurityError): SecurityResult<T> =
     SecurityResult.Failure(code)
