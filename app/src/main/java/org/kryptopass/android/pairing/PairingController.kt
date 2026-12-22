@@ -1423,6 +1423,7 @@ class PairingController(
     fun importSyntheticKeyTransfer(
         transferId: String,
         passphrase: CharArray,
+        sync: Boolean,
         authenticate: AuthenticateVault,
     ) {
         val transfer = currentSyntheticTransfer()?.second
@@ -1430,7 +1431,7 @@ class PairingController(
             passphrase.fill('\u0000')
             return
         }
-        transfer.import(transferId, passphrase, authenticate)
+        transfer.import(transferId, passphrase, sync, authenticate)
     }
 
     fun cancelSyntheticKeyTransfer(transferId: String) {
@@ -1561,6 +1562,27 @@ class PairingController(
         }
         if (runtime != null) runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
         else mainHandler.post { reconnectDevice(deviceId) }
+    }
+
+    /**
+     * Sync was turned on while receiving a key. A session reads its Sync binding when it starts, so
+     * this one must end. The sender renews it on its own when it syncs too; this waits for that and
+     * acts only if the same session is still alive.
+     */
+    internal fun renewSessionForSync(runtime: SessionRuntime) {
+        synchronized(operationLock) {
+            if (activeSession !== runtime) return
+            syncBindings.remove(runtime.deviceId)
+            syncProgressByPeer.remove(runtime.deviceId)
+        }
+        mainHandler.postDelayed({
+            if (!closed.get()) worker.execute {
+                if (synchronized(operationLock) { activeSession === runtime }) {
+                    android.util.Log.i("KryptoPassSync", "Sync enabled with the received key; renegotiating session")
+                    runtime.requestDisconnect(SessionCloseReason.SUPERSEDED)
+                }
+            }
+        }, SYNC_RENEWAL_DELAY_MS)
     }
 
     /** Stops syncing with [deviceId]; this device's vault stays. */
@@ -3246,6 +3268,7 @@ class PairingController(
     }
 
     companion object {
+        private const val SYNC_RENEWAL_DELAY_MS = 3_000L
         private const val INVITATION_LIFETIME_MILLIS = 5 * 60 * 1000L
         private const val DEFAULT_RELAY_ORIGIN = "wss://signal.kryptopass.org"
         internal const val SESSION_TIMEOUT_MS = 120_000L

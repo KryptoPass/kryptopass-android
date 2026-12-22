@@ -71,7 +71,9 @@ enum class SyntheticKeyTransferPhase {
     COMPLETE,
     REJECTED,
     FAILED,
-    UNCERTAIN,
+    UNCERTAIN;
+
+    val finished: Boolean get() = this == COMPLETE || this == REJECTED || this == FAILED || this == UNCERTAIN
 }
 
 /** Public presentation state only. Secret-key and challenge bytes never enter this type. */
@@ -84,6 +86,10 @@ data class SyntheticKeyTransferSnapshot(
     val message: String? = null,
     /** True when the offer is the sender's vault identity, not the synthetic fixture. */
     val vaultIdentity: Boolean = false,
+    /** Hex id of the sending device, to show the name the person knows it by. */
+    val senderDeviceId: String = "",
+    /** Sync was turned on together with this key. */
+    val syncEnabled: Boolean = false,
 ) {
     override fun toString(): String =
         "SyntheticKeyTransferSnapshot(transferId=<redacted>, phase=$phase, fingerprint=<redacted>, totalSize=$totalSize)"
@@ -171,6 +177,8 @@ interface DeviceBackendBridge {
     fun importSyntheticKeyTransfer(
         transferId: String,
         passphrase: CharArray,
+        /** Also turns Sync on with the sender once the key is stored. */
+        sync: Boolean,
         authenticate: AuthenticateVault,
     ) {
         passphrase.fill('\u0000')

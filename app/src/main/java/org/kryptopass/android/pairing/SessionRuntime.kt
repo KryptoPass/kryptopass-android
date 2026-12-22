@@ -364,6 +364,8 @@ internal class SessionRuntime(
                         publish = { _, snapshot ->
                             created?.let { transfer -> owner.publishSyntheticTransfer(this, transfer, snapshot) }
                         },
+                        enableSync = { owner.vaultSync.enable(peerId) },
+                        onSyncReady = { owner.renewSessionForSync(this) },
                     )
                     syntheticKeyTransfer = created
                     owner.clearSyntheticTransferFor(this)

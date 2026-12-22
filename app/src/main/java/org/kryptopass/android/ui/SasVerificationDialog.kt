@@ -120,7 +120,7 @@ fun SasVerificationDialog(
                                 color = colors.textSecondary,
                             )
                             Text(
-                                selected.name,
+                                sasName(selected),
                                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
@@ -180,6 +180,7 @@ private fun SasReelRibbon(
                             drawPath(path, colors.accent.copy(alpha = 0.25f), style = Stroke(1.5.dp.toPx()))
                         }
                         choices.forEachIndexed { index, item ->
+                            val itemName = sasName(item)
                             val interactionSource = remember { MutableInteractionSource() }
                             var keyboardFocused by remember { mutableStateOf(false) }
                             Column(
@@ -202,7 +203,7 @@ private fun SasReelRibbon(
                                             role = Role.RadioButton,
                                             onClick = { onSelect(index) },
                                         ).semantics {
-                                            contentDescription = "Emoji ${index + 1} de ${choices.size}: ${item.name}"
+                                            contentDescription = "Emoji ${index + 1} de ${choices.size}: $itemName"
                                             traversalIndex = index.toFloat()
                                         }.clipToBounds(),
                                 ) {

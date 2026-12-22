@@ -91,8 +91,8 @@ class ConnectionOwner private constructor(context: Context) : AutoCloseable {
         controller.setSyntheticKeyTransferForeground(foreground)
     fun decideSyntheticKeyTransfer(transferId: String, accept: Boolean): Boolean =
         controller.decideSyntheticKeyTransfer(transferId, accept)
-    fun importSyntheticKeyTransfer(transferId: String, passphrase: CharArray, authenticate: AuthenticateVault) =
-        controller.importSyntheticKeyTransfer(transferId, passphrase, authenticate)
+    fun importSyntheticKeyTransfer(transferId: String, passphrase: CharArray, sync: Boolean, authenticate: AuthenticateVault) =
+        controller.importSyntheticKeyTransfer(transferId, passphrase, sync, authenticate)
     fun cancelSyntheticKeyTransfer(transferId: String) = controller.cancelSyntheticKeyTransfer(transferId)
     fun cancelSyntheticKeyTransferForBackground() = controller.cancelSyntheticKeyTransferForBackground()
     fun sessionHandle(): SessionHandle? = controller.sessionHandle()

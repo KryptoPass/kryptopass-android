@@ -132,12 +132,17 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         }
     }
     DisposableEffect(deviceBackend) {
-        val subscription = deviceBackend?.observeSyntheticKeyTransfer { syntheticTransfer = it }
+        val subscription = deviceBackend?.observeSyntheticKeyTransfer {
+            // The session is renewed right after a transfer; its result stays until the next offer.
+            if (it != null || syntheticTransfer?.phase?.finished != true) syntheticTransfer = it
+        }
         onDispose { subscription?.close() }
     }
     val stack = remember { mutableStateListOf(initialRoute) }
     val route = stack.last()
     // The key store is reread once per received identity, not on every navigation.
+    // Each offer opens its screen once; leaving it rejects the offer.
+    var openedTransferId by remember { mutableStateOf<String?>(null) }
     var refreshedTransferId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(syntheticTransfer?.transferId, syntheticTransfer?.phase, route.page, route.reference) {
         val transfer = syntheticTransfer
@@ -152,9 +157,12 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             refreshedTransferId = transfer.transferId
             vaultController.refresh()
         }
-        if (transfer?.phase == SyntheticKeyTransferPhase.IMPORT_READY &&
+        val wantsScreen = transfer?.phase == SyntheticKeyTransferPhase.IMPORT_READY ||
+            (transfer?.vaultIdentity == true && transfer.phase == SyntheticKeyTransferPhase.OFFERED)
+        if (transfer != null && wantsScreen && openedTransferId != transfer.transferId &&
             (route.page != Page.SYNTHETIC_KEY_IMPORT || route.reference != transfer.transferId)
         ) {
+            openedTransferId = transfer.transferId
             stack.add(UiRoute(Page.SYNTHETIC_KEY_IMPORT, reference = transfer.transferId, token = state.nextRouteId++))
         }
     }
@@ -486,7 +494,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
         UnlockGateHost(unlockGate, vaultController)
         }
         val offeredTransfer = syntheticTransfer?.takeIf {
-            it.phase == SyntheticKeyTransferPhase.OFFERED && pendingOfferDecisionId != it.transferId
+            !it.vaultIdentity && it.phase == SyntheticKeyTransferPhase.OFFERED && pendingOfferDecisionId != it.transferId
         }
         if (offeredTransfer != null) {
             AlertDialog(
@@ -495,19 +503,13 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                         pendingOfferDecisionId = offeredTransfer.transferId
                     }
                 },
-                title = { Text(if (offeredTransfer.vaultIdentity) "Desktop quiere enviarte tu clave" else "Solicitud de clave de prueba") },
+                title = { Text("Solicitud de clave de prueba") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (offeredTransfer.vaultIdentity) {
-                            Text("${offeredTransfer.senderLabel} ofrece una clave privada OpenPGP. Acepta solo si elegiste esta clave e iniciaste el envío en Desktop.")
-                            Text("Fingerprint: ${offeredTransfer.fingerprint}")
-                            Text("Debe ser exactamente el mismo que muestra Desktop.", fontWeight = FontWeight.SemiBold)
-                        } else {
-                            Text("${offeredTransfer.senderLabel} ofrece una clave OpenPGP sintética para guardarla en el almacén aislado de pruebas.")
-                            Text("Fingerprint: ${offeredTransfer.fingerprint}")
-                            Text("Tamaño: ${offeredTransfer.totalSize} bytes")
-                            Text("Es material de prueba. Nunca lo uses con secretos reales.", fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("${offeredTransfer.senderLabel} ofrece una clave OpenPGP sintética para guardarla en el almacén aislado de pruebas.")
+                        Text("Fingerprint: ${offeredTransfer.fingerprint}")
+                        Text("Tamaño: ${offeredTransfer.totalSize} bytes")
+                        Text("Es material de prueba. Nunca lo uses con secretos reales.", fontWeight = FontWeight.SemiBold)
                     }
                 },
                 confirmButton = {
@@ -525,10 +527,7 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
                                 ))
                             }
                             scope.launch {
-                                snackbar.showSnackbar(
-                                    if (offeredTransfer.vaultIdentity) "Oferta aceptada; esperando tu clave."
-                                    else "Oferta aceptada; esperando la clave sintética.",
-                                )
+                                snackbar.showSnackbar("Oferta aceptada; esperando la clave sintética.")
                             }
                         }
                     }) { Text("Aceptar oferta") }

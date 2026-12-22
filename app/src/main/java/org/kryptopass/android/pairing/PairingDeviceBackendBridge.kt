@@ -114,8 +114,9 @@ class PairingDeviceBackendBridge(context: Context) : DeviceBackendBridge {
     override fun importSyntheticKeyTransfer(
         transferId: String,
         passphrase: CharArray,
+        sync: Boolean,
         authenticate: AuthenticateVault,
-    ) = owner.importSyntheticKeyTransfer(transferId, passphrase, authenticate)
+    ) = owner.importSyntheticKeyTransfer(transferId, passphrase, sync, authenticate)
 
     override fun cancelSyntheticKeyTransfer(transferId: String) = owner.cancelSyntheticKeyTransfer(transferId)
 

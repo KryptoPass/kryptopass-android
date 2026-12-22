@@ -526,4 +526,94 @@
     <string name="autofill_untitled">Sin título</string>
     <string name="autofill_nothing_to_fill">Esta credencial no tiene datos para estos campos.</string>
     <string name="autofill_save_unsupported">KryptoPass aún no guarda credenciales desde otras apps.</string>
+    <string name="key_receive_title">%1$s te envía tu clave</string>
+    <string name="key_receive_hint">Acéptala solo si la has enviado tú.</string>
+    <string name="key_receive_passphrase">Contraseña de la clave</string>
+    <string name="key_receive_passphrase_missing">Escribe la contraseña de la clave.</string>
+    <string name="key_receive_sync">Sincronizar la bóveda</string>
+    <string name="key_receive_details">Detalles</string>
+    <string name="key_receive_accept_sync">Guardar y sincronizar</string>
+    <string name="key_receive_accept">Guardar clave</string>
+    <string name="key_receive_working">Guardando…</string>
+    <string name="key_receive_reject">Rechazar</string>
+    <string name="key_receive_cancel">Cancelar</string>
+    <string name="key_receive_done_title">Listo</string>
+    <string name="key_receive_done_key">Tu clave está en este teléfono.</string>
+    <string name="key_receive_done_sync">Sync activado con %1$s.</string>
+    <string name="key_receive_done_sync_failed">No se pudo activar Sync. Actívalo en Dispositivos → %1$s.</string>
+    <string name="key_receive_done_uncertain">%1$s no confirmó la recepción.</string>
+    <string name="key_receive_failed">La transferencia se cerró sin guardar la clave.</string>
+    <string name="key_receive_inactive">Esta transferencia ya no está activa.</string>
+    <string name="key_receive_close">Cerrar</string>
+    <string name="key_receive_biometric_title">Guardar tu clave</string>
+    <string name="key_receive_biometric_subtitle">Confirma con tu huella</string>
+    <string name="pair_scan">Escanear QR</string>
+    <string name="pair_other_ways">Otras formas de vincular</string>
+    <!-- Emojis de comparación, en el orden del catálogo SAS de Matrix. -->
+    <string-array name="sas_names">
+        <item>Perro</item>
+        <item>Gato</item>
+        <item>León</item>
+        <item>Caballo</item>
+        <item>Unicornio</item>
+        <item>Cerdo</item>
+        <item>Elefante</item>
+        <item>Conejo</item>
+        <item>Panda</item>
+        <item>Gallo</item>
+        <item>Pingüino</item>
+        <item>Tortuga</item>
+        <item>Pez</item>
+        <item>Pulpo</item>
+        <item>Mariposa</item>
+        <item>Flor</item>
+        <item>Árbol</item>
+        <item>Cactus</item>
+        <item>Seta</item>
+        <item>Globo terráqueo</item>
+        <item>Luna</item>
+        <item>Nube</item>
+        <item>Fuego</item>
+        <item>Plátano</item>
+        <item>Manzana</item>
+        <item>Fresa</item>
+        <item>Maíz</item>
+        <item>Pizza</item>
+        <item>Tarta</item>
+        <item>Corazón</item>
+        <item>Sonrisa</item>
+        <item>Robot</item>
+        <item>Sombrero</item>
+        <item>Gafas</item>
+        <item>Llave inglesa</item>
+        <item>Papá Noel</item>
+        <item>Pulgar arriba</item>
+        <item>Paraguas</item>
+        <item>Reloj de arena</item>
+        <item>Reloj</item>
+        <item>Regalo</item>
+        <item>Bombilla</item>
+        <item>Libro</item>
+        <item>Lápiz</item>
+        <item>Clip</item>
+        <item>Tijeras</item>
+        <item>Candado</item>
+        <item>Llave</item>
+        <item>Martillo</item>
+        <item>Teléfono</item>
+        <item>Bandera</item>
+        <item>Tren</item>
+        <item>Bicicleta</item>
+        <item>Avión</item>
+        <item>Cohete</item>
+        <item>Trofeo</item>
+        <item>Balón</item>
+        <item>Guitarra</item>
+        <item>Trompeta</item>
+        <item>Campana</item>
+        <item>Ancla</item>
+        <item>Auriculares</item>
+        <item>Carpeta</item>
+        <item>Chincheta</item>
+    </string-array>
 </resources>

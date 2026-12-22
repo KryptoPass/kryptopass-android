@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import org.kryptopass.android.R
 import org.kryptopass.devicecore.DeviceConnectionStatus
 
 @Composable
@@ -24,6 +26,7 @@ internal fun LinkedDevicesContent(
     available: Boolean,
     issue: String?,
     pairing: Boolean,
+    onScan: () -> Unit,
     onPair: () -> Unit,
     onOpen: (PreviewDevice) -> Unit,
     onCancelPairing: () -> Unit,
@@ -48,12 +51,15 @@ internal fun LinkedDevicesContent(
             loading -> KryptoCard {
                 DeviceStateHeader("Cargando dispositivos", Icons.Outlined.Devices, DeviceTone.NEUTRAL, busy = true)
             }
-            devices.isEmpty() -> EmptyState(
+            devices.isEmpty() -> {
+                EmptyState(
                 title = "Aún no hay dispositivos vinculados",
-                message = "Conecta este teléfono con tu computadora usando un código QR o una invitación.",
+                message = "En tu computadora abre Dispositivos y escanea el código QR.",
                 icon = Icons.Outlined.Phonelink,
-                action = EmptyStateAction("Vincular dispositivo", Icons.Outlined.Link, primary = true, onClick = onPair),
-            )
+                action = EmptyStateAction(stringResource(R.string.pair_scan), Icons.Outlined.QrCodeScanner, primary = true, onClick = onScan),
+                )
+                KryptoButton(stringResource(R.string.pair_other_ways), Icons.Outlined.Link, kind = ButtonKind.Secondary, onClick = onPair)
+            }
             else -> {
                 val active = devices.filter { it.connectionStatus in activeConnectionStates }
                 val inactive = devices.filterNot { it.connectionStatus in activeConnectionStates }

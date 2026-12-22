@@ -51,6 +51,13 @@ fun SyntheticKeyImportScreen(
     backend: DeviceBackendBridge?,
     onDone: () -> Unit,
 ) {
+    // Kept for this route: the session, and with it the snapshot, may end before the person reads the result.
+    var vaultIdentity by remember(transferId) { mutableStateOf(false) }
+    if (snapshot?.transferId == transferId && snapshot.vaultIdentity) vaultIdentity = true
+    if (vaultIdentity) {
+        VaultKeyReceiveScreen(transferId, snapshot?.takeIf { it.transferId == transferId }, backend, onDone)
+        return
+    }
     val context = LocalContext.current
     val activity = remember(context) { context.fragmentActivity() }
     val passphrase = remember(transferId) { TextFieldState() }
@@ -58,7 +65,6 @@ fun SyntheticKeyImportScreen(
     val current = snapshot?.takeIf { it.transferId == transferId }
     val phase = current?.phase
     val busy = phase == SyntheticKeyTransferPhase.IMPORTING
-    val vaultIdentity = current?.vaultIdentity == true
     val owner = LocalLifecycleOwner.current
 
     LaunchedEffect(passphrase.text) { localError = null }
@@ -93,7 +99,8 @@ fun SyntheticKeyImportScreen(
         backend.importSyntheticKeyTransfer(
             transferId,
             characters,
-            { crypto -> authenticateSyntheticKey(activity, crypto) },
+            false,
+            { crypto -> authenticateSyntheticKey(activity, crypto, "Proteger clave sintética", "Confirma el acceso al almacén de pruebas") },
         )
     }
 
@@ -104,18 +111,10 @@ fun SyntheticKeyImportScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (vaultIdentity) {
-            Text(
-                "Tu clave OpenPGP desde Desktop. Comprueba que el fingerprint es el mismo que muestra Desktop.",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        } else {
-            InlineMessage(
-                "Solo clave sintética de prueba. Nunca uses esta transferencia con secretos reales.",
-                kind = MessageKind.Warning,
-            )
-        }
+        InlineMessage(
+            "Solo clave sintética de prueba. Nunca uses esta transferencia con secretos reales.",
+            kind = MessageKind.Warning,
+        )
 
         Text("Desktop: ${current?.senderLabel.orEmpty()}", style = MaterialTheme.typography.titleMedium)
         Text("Fingerprint OpenPGP", style = MaterialTheme.typography.labelLarge)
@@ -125,17 +124,13 @@ fun SyntheticKeyImportScreen(
         when (phase) {
             SyntheticKeyTransferPhase.IMPORT_READY, SyntheticKeyTransferPhase.IMPORTING -> {
                 Text(
-                    if (vaultIdentity) {
-                        "La clave se recibió completa. Escribe su contraseña de GnuPG para comprobarla y guardarla protegida con tu biometría."
-                    } else {
-                        "La clave de prueba se recibió completa. Escribe su contraseña local para guardarla en el almacén biométrico aislado."
-                    },
+                    "La clave de prueba se recibió completa. Escribe su contraseña local para guardarla en el almacén biométrico aislado.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 SecurePassphraseField(
                     state = passphrase,
                     modifier = Modifier.fillMaxWidth(),
-                    label = if (vaultIdentity) "Contraseña de la clave" else "Contraseña sintética",
+                    label = "Contraseña sintética",
                     enabled = !busy,
                     error = localError,
                     onSubmit = ::submit,
@@ -151,8 +146,7 @@ fun SyntheticKeyImportScreen(
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    if (vaultIdentity) "La clave quedó guardada y protegida en este teléfono."
-                    else "La identidad se guardó en el almacén aislado de pruebas.",
+                    "La identidad se guardó en el almacén aislado de pruebas.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 KryptoButton("Listo", Icons.Outlined.Check, kind = ButtonKind.Primary, onClick = onDone)
@@ -167,14 +161,13 @@ fun SyntheticKeyImportScreen(
             }
             SyntheticKeyTransferPhase.RECEIVING -> {
                 Text(
-                    if (vaultIdentity) "Recibiendo tu clave de Desktop…" else "Recibiendo la clave sintética de Desktop…",
+                    "Recibiendo la clave sintética de Desktop…",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
             SyntheticKeyTransferPhase.OFFERED -> {
                 Text(
-                    if (vaultIdentity) "Oferta aceptada. Esperando el envío de tu clave…"
-                    else "Oferta aceptada. Esperando el envío de la clave sintética…",
+                    "Oferta aceptada. Esperando el envío de la clave sintética…",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
@@ -199,9 +192,11 @@ fun SyntheticKeyImportScreen(
     }
 }
 
-private suspend fun authenticateSyntheticKey(
+internal suspend fun authenticateSyntheticKey(
     activity: FragmentActivity?,
     crypto: BiometricPrompt.CryptoObject,
+    title: String,
+    subtitle: String,
 ): Cipher? {
     if (activity == null) {
         android.util.Log.w("KryptoPassKeyTransfer", "Biometric unavailable: no FragmentActivity")
@@ -232,8 +227,8 @@ private suspend fun authenticateSyntheticKey(
             prompt.cancelAuthentication()
         }
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Proteger clave sintética")
-            .setSubtitle("Confirma el acceso al almacén de pruebas")
+            .setTitle(title)
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText("Cancelar")
             .build()

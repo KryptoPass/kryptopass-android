@@ -15,9 +15,7 @@ import org.kryptopass.android.vault.AuthenticateVault
 import org.kryptopass.android.vault.storage.OpenPgpKeyStoreProfile
 import org.kryptopass.android.vault.storage.AddIdentityOutcome
 import org.kryptopass.android.vault.storage.OpenPgpKeyRing
-import org.kryptopass.android.vault.storage.PendingOpenPgpKeysRead
 import org.kryptopass.android.vault.storage.ProtectedKeyBlock
-import org.kryptopass.android.vault.storage.wipeAll
 import org.kryptopass.android.security.SecurityError
 import org.kryptopass.android.security.SecurityResult
 import org.kryptopass.devicecore.DeviceId
@@ -129,8 +127,13 @@ internal class SyntheticKeyTransfer(
     private val isCurrent: () -> Boolean,
     private val publish: (Long, SyntheticKeyTransferSnapshot?) -> Unit,
     private val nowNanos: () -> Long = System::nanoTime,
+    /** Records that the vault syncs with the sender; runs before the receipt, off the main thread. */
+    private val enableSync: () -> Unit = {},
+    /** The receipt of a key accepted with Sync left: the session may be renewed. */
+    private val onSyncReady: () -> Unit = {},
 ) : AutoCloseable {
     private val appContext = context.applicationContext
+    private val peerIdHex = peer.copyBytes().joinToString("") { "%02X".format(it) }
     private val peerLabel = peer.copyBytes().take(6).joinToString("") { "%02X".format(it) }
     private val lock = Any()
     private val outbound = ConcurrentLinkedQueue<SyntheticActorFrame>()
@@ -157,6 +160,8 @@ internal class SyntheticKeyTransfer(
     private var persisted = false
     private var persistenceAttempted = false
     private var closed = false
+    private var syncRequested = false
+    private var syncEnabled = false
 
     /** The session calls this only when both hellos announced key transfer. */
     fun onOffer(
@@ -417,6 +422,7 @@ internal class SyntheticKeyTransfer(
     fun import(
         idHex: String,
         passphrase: CharArray,
+        sync: Boolean = false,
         authenticate: AuthenticateVault,
     ) {
         if (passphrase.isEmpty() || passphrase.size > MAX_PASSPHRASE_CHARS) {
@@ -432,6 +438,7 @@ internal class SyntheticKeyTransfer(
                 return
             }
             val currentEpoch = ++importEpoch
+            syncRequested = sync && vaultIdentity
             val keyBytes = assembly?.copyOf() ?: run {
                 passphrase.fill('\u0000')
                 return
@@ -524,6 +531,7 @@ internal class SyntheticKeyTransfer(
         state = snapshot(SyntheticKeyTransferPhase.COMPLETE, "La clave quedó protegida y se envió el comprobante a Desktop.")
         clearSecretMaterialLocked()
         publish(generation, state)
+        if (syncEnabled) onSyncReady()
         true
     }
 
@@ -575,10 +583,8 @@ internal class SyntheticKeyTransfer(
         passphrase: CharArray,
         authenticate: AuthenticateVault,
     ) {
-        var pendingRead: PendingOpenPgpKeysRead? = null
         var publicCertificate: ByteArray? = null
         var unlocked: UnlockedOpenPgpKey? = null
-        var savedKeyBytes: ByteArray? = null
         var challengePlaintext: ByteArray? = null
         // Diagnostic step name only; never key material, passphrases or fingerprints.
         var stage = "inspect"
@@ -647,35 +653,26 @@ internal class SyntheticKeyTransfer(
                     throw CancellationException("synthetic_transfer_invalidated")
                 }
             }
-            step("reread")
+            step("verify_stored")
             withContext(Dispatchers.IO) {
                 if (!store.holds(expectedFingerprint).required()) {
                     throw TransferFailure("No se encontró la clave recién guardada.")
-                }
-                pendingRead = store.prepareUnlockAll().required()
-            }
-            step("authenticate_read")
-            ensureImportCurrent(operationEpoch)
-            val secondCipher = authenticate(checkNotNull(pendingRead).cryptoObject)
-                ?: throw UserCancelledImport()
-            ensureImportCurrent(operationEpoch)
-            savedKeyBytes = withContext(Dispatchers.IO) {
-                ensureImportCurrent(operationEpoch)
-                val blocks = checkNotNull(pendingRead).finish(secondCipher).required()
-                try {
-                    blocks.firstOrNull { it.fingerprint == expectedFingerprint }?.bytes?.copyOf()
-                        ?: throw TransferFailure("La clave guardada no coincide con la oferta.")
-                } finally {
-                    blocks.wipeAll()
                 }
             }
             step("challenge")
             withContext(Dispatchers.Default) {
                 ensureImportCurrent(operationEpoch)
-                unlocked?.close()
-                unlocked = engine.unlockPrivateKey(checkNotNull(savedKeyBytes), passphrase, expectedFingerprint)
                 challengePlaintext = engine.decrypt(challengeCiphertext, checkNotNull(unlocked))
                 if (challengePlaintext?.size != CHALLENGE_BYTES) throw TransferFailure("El desafío cifrado no se pudo verificar.")
+            }
+            if (synchronized(lock) { syncRequested }) {
+                step("enable_sync")
+                // The key is stored either way; without this mark the person turns Sync on later.
+                val enabled = withContext(Dispatchers.IO) { runCatching { enableSync() } }
+                enabled.exceptionOrNull()?.let {
+                    android.util.Log.w("KryptoPassKeyTransfer", "Sync not enabled with the key error=${it.javaClass.simpleName}")
+                }
+                synchronized(lock) { syncEnabled = enabled.isSuccess }
             }
             val challengeDigest = MessageDigest.getInstance("SHA-256").digest(checkNotNull(challengePlaintext))
             try {
@@ -735,10 +732,8 @@ internal class SyntheticKeyTransfer(
             protectedKey.fill(0)
             challengeCiphertext.fill(0)
             publicCertificate?.fill(0)
-            savedKeyBytes?.fill(0)
             challengePlaintext?.fill(0)
             unlocked?.close()
-            pendingRead?.close()
             synchronized(lock) {
                 if (importJob?.isActive == true) importJob = null
             }
@@ -881,6 +876,8 @@ internal class SyntheticKeyTransfer(
             fingerprint = fingerprint.orEmpty(),
             totalSize = totalSize,
             senderLabel = peerLabel,
+            senderDeviceId = peerIdHex,
+            syncEnabled = syncEnabled,
             message = message,
             vaultIdentity = vaultIdentity,
         )

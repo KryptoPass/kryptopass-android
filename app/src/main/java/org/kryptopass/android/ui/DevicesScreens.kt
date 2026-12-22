@@ -53,7 +53,7 @@ import org.kryptopass.devicecore.DeviceSnapshot
 
 private const val PREFS_DEVICE_ALIASES = "kp_device_aliases"
 
-private fun getSavedAlias(context: Context, idHex: String): String? = runCatching {
+internal fun getSavedAlias(context: Context, idHex: String): String? = runCatching {
     context.getSharedPreferences(PREFS_DEVICE_ALIASES, Context.MODE_PRIVATE)
         .getString(idHex, null)?.takeIf { it.isNotBlank() }
 }.getOrNull()
@@ -184,6 +184,8 @@ fun DevicesScreen(
                 pairingError = "El QR no contiene una invitación válida o ya ha caducado."
             }
             showCodeSheet = true
+            // Scanning is the decision to pair; the emojis still have to match on both sides.
+            if (preview != null) connectWith(contents)
         }
     }
     LaunchedEffect(manualInviteCode) {
@@ -402,6 +404,7 @@ fun DevicesScreen(
                 available = backend != null,
                 issue = profileIssue,
                 pairing = isConnecting && pairingAttemptActive,
+                onScan = { scanQr() },
                 onPair = { showPairingOptions = true },
                 onOpen = { actions.open(UiRoute(Page.DEVICE_DETAIL, reference = it.id)) },
                 onCancelPairing = { backend?.cancel() },
