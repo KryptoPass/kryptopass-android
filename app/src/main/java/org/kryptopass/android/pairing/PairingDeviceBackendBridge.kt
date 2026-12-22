@@ -11,7 +11,6 @@ import org.kryptopass.android.ui.DeviceBackendStatus
 import org.kryptopass.android.ui.DeviceBackendBridge
 import org.kryptopass.android.ui.DeviceInvitationPreview
 import org.kryptopass.android.ui.DeviceSasDecision
-import org.kryptopass.android.ui.DiscoveredDesktop
 import org.kryptopass.android.ui.DeviceNetworkPrivacySettings
 import org.kryptopass.android.ui.DeviceNetworkPrivacyState
 import org.kryptopass.android.ui.SyntheticKeyTransferSnapshot
@@ -23,7 +22,7 @@ import org.kryptopass.devicecore.DeviceSnapshot
 import org.kryptopass.peers.LocalDecision
 
 /**
- * Adapter connecting the debug backend facade (ConnectionOwner and LanDiscovery)
+ * Adapter connecting the debug backend facade (ConnectionOwner)
  * to the main UI contract (DeviceBackendBridge).
  */
 class PairingDeviceBackendBridge(context: Context) : DeviceBackendBridge {
@@ -182,42 +181,5 @@ class PairingDeviceBackendBridge(context: Context) : DeviceBackendBridge {
 
     override fun refreshProfileState() {
         owner.refreshProfileState()
-    }
-
-    override fun startDiscovery(
-        onEndpointsChanged: (List<DiscoveredDesktop>) -> Unit,
-        onError: () -> Unit,
-    ): AutoCloseable {
-        if (!owner.isLanAllowedByPolicy()) {
-            onError()
-            return AutoCloseable { }
-        }
-        val networkGeneration = owner.networkPrivacyState().generation
-        val active = AtomicBoolean(true)
-        val discovery = LanDiscovery(appContext, object : LanDiscovery.Listener {
-            override fun onEndpointsChanged(endpoints: List<LanPeerEndpoint>) {
-                if (active.get() && owner.networkPrivacyState().generation == networkGeneration &&
-                    owner.isLanAllowedByPolicy()
-                ) {
-                    onEndpointsChanged(endpoints.map { DiscoveredDesktop(it.serviceName, it.host, it.port) })
-                }
-            }
-
-            override fun onError() {
-                if (active.get()) onError()
-            }
-        })
-        val policyLease = owner.observeNetworkPrivacy { state ->
-            if (state.generation != networkGeneration && active.compareAndSet(true, false)) {
-                discovery.close()
-                onEndpointsChanged(emptyList())
-                onError()
-            }
-        }
-        discovery.start()
-        return AutoCloseable {
-            if (active.compareAndSet(true, false)) discovery.close()
-            policyLease.close()
-        }
     }
 }

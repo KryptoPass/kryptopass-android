@@ -129,9 +129,12 @@ El SDK nativo, Internet y permisos LAN se incluyen solo en debug. El WebSocket
 local usa cleartext permitido solo en esa variante; su seguridad no se usa como
 autorización de identidad. La producción conserva su configuración anterior.
 Para targetSdk 37, Android 17 requiere `ACCESS_LOCAL_NETWORK` en tiempo de
-ejecución; Android 16 utiliza `NEARBY_WIFI_DEVICES` para su modo de protección
-opcional, según la [documentación de Android](https://developer.android.com/privacy-and-security/local-network-permission).
-Denegar el permiso impide iniciar el transporte y mantiene el perfil intacto.
+ejecución; Android 16 y anteriores dejan la red local abierta y no se pide nada,
+según la [documentación de Android](https://developer.android.com/privacy-and-security/local-network-permission).
+Se pide al vincular, reconectar, buscar o mostrar el código, y una sola vez al
+abrir la app si ya hay equipos vinculados. Denegarlo deja solo la ruta por
+Internet y mantiene el perfil intacto; se cambia en los ajustes de conexión del
+dispositivo.
 
 ## Ejecución
 

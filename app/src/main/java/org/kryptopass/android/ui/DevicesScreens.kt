@@ -3,11 +3,7 @@
 package org.kryptopass.android.ui
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -113,25 +109,15 @@ fun DevicesScreen(
     var hostInvitation by remember { mutableStateOf<HostInvitation?>(null) }
     var hostInvitationState by remember { mutableStateOf<HostInvitationState?>(null) }
     DisposableEffect(Unit) { onDispose { hostInvitation?.cancel() } }
-    var showPairingOptions by remember { mutableStateOf(false) }
-    var showScanSheet by remember { mutableStateOf(false) }
-    var isScanning by remember { mutableStateOf(false) }
-    
-    var scanRefreshTrigger by remember { mutableIntStateOf(0) }
-    var discoveredEndpoints by remember { mutableStateOf<List<DiscoveredDesktop>>(emptyList()) }
-    var scanError by remember { mutableStateOf<String?>(null) }
-
     var showCodeSheet by remember { mutableStateOf(false) }
     var manualInviteCode by remember { mutableStateOf("") }
     var isFromQrScan by remember { mutableStateOf(false) }
-    var selectedDesktop by remember { mutableStateOf<DiscoveredDesktop?>(null) }
     var invitationPreview by remember { mutableStateOf<DeviceInvitationPreview?>(null) }
     var pairingError by remember { mutableStateOf<String?>(null) }
     var pairingAttemptActive by remember { mutableStateOf(false) }
 
     var aliasUpdateTick by remember { mutableIntStateOf(0) }
     var expectedReconnectDevice by remember { mutableStateOf<DeviceId?>(null) }
-    var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     fun showNotice(message: String) {
         scope.launch {
@@ -140,36 +126,67 @@ fun DevicesScreen(
         }
     }
 
-    val networkPermission = when {
-        Build.VERSION.SDK_INT >= 37 -> "android.permission.ACCESS_LOCAL_NETWORK"
-        Build.VERSION.SDK_INT == 36 -> "android.permission.NEARBY_WIFI_DEVICES"
-        else -> null
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val action = pendingNetworkAction
-        pendingNetworkAction = null
-        if (granted) action?.invoke() else {
-            isConnecting = false
+    val localNetwork = rememberLocalNetworkAccess()
+    val localNetworkMissing = s(R.string.local_network_missing)
+    val scanPrompt = s(R.string.pair_scan_prompt)
+    val localNetworkSettings = s(R.string.local_network_settings)
+    /** Runs [action] once the local network is settled; [hasOtherRoute] lets it run without it. */
+    fun withNetwork(origin: String, hasOtherRoute: Boolean = false, action: () -> Unit) {
+        if (backend == null) { showNotice("La vinculación no está disponible en esta versión."); return }
+        localNetwork.request(origin, optional = hasOtherRoute) { granted ->
+            if (granted || hasOtherRoute) { action(); return@request }
             pairingAttemptActive = false
-            pairingError = "Permite el acceso a la red local para conectar."
-            if (!showCodeSheet) showNotice("Permite el acceso a la red local para buscar dispositivos.")
+            pairingError = localNetworkMissing
+            if (!showCodeSheet) scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(localNetworkMissing, if (localNetwork.blocked) localNetworkSettings else null)
+                if (result == SnackbarResult.ActionPerformed) localNetwork.openSettings()
+            }
         }
     }
-    fun withNetwork(requireLanAccess: Boolean = true, action: () -> Unit) {
-        if (backend == null) { showNotice("La vinculación no está disponible en esta versión."); return }
-        if (!requireLanAccess || networkPermission == null || ContextCompat.checkSelfPermission(context, networkPermission) == PackageManager.PERMISSION_GRANTED) action()
-        else { pendingNetworkAction = action; permissionLauncher.launch(networkPermission) }
-    }
     fun connectWith(code: String) {
-        // The code carries its own addresses and relay.
-        withNetwork(requireLanAccess = false) {
+        // The code carries its own addresses, and its relay when it has one.
+        withNetwork("pairing", hasOtherRoute = backend?.inspectInvitation(code)?.relayOrigin != null) {
             pairingAttemptActive = true
             pairingError = null
             backend?.connect(code, expectedReconnectDevice)
         }
     }
+    fun startHostInvitation() {
+        hostInvitation?.cancel()
+        hostInvitationState = HostInvitationState.Preparing
+        var handle: HostInvitation? = null
+        handle = backend?.inviteDevice { state ->
+            // States of an invitation the user already closed or replaced are ignored.
+            if (hostInvitation !== handle) return@inviteDevice
+            hostInvitationState = state
+            if (state.terminal) hostInvitation = null
+            when (state) {
+                HostInvitationState.Paired -> { hostInvitationState = null; showNotice("Dispositivo vinculado.") }
+                HostInvitationState.Cancelled -> hostInvitationState = null
+                else -> Unit
+            }
+        }
+        hostInvitation = handle
+        if (handle == null) hostInvitationState = null
+    }
+    fun openManualPairing() {
+        expectedReconnectDevice = null
+        manualInviteCode = ""
+        invitationPreview = null
+        isFromQrScan = false
+        pairingError = null
+        pairingAttemptActive = false
+        showCodeSheet = true
+    }
     val qrLauncher = rememberLauncherForActivityResult(InvitationQrActivity.Scan()) { result ->
-        val contents = result?.trim()
+        when (result) {
+            InvitationQrActivity.ScanResult.EnterCode -> openManualPairing()
+            InvitationQrActivity.ScanResult.ShowMine ->
+                withNetwork("host_invitation", hasOtherRoute = true) { startHostInvitation() }
+            else -> Unit
+        }
+        val contents = (result as? InvitationQrActivity.ScanResult.Code)?.text?.trim()
         if (contents != null) {
             val preview = if (contents.length in 1..4096) backend?.inspectInvitation(contents) else null
             if (preview != null) {
@@ -194,18 +211,8 @@ fun DevicesScreen(
             backend?.inspectInvitation(manualInviteCode.trim()) else null
         invitationPreview = preview
     }
-    fun openManualPairing() {
-        expectedReconnectDevice = null
-        selectedDesktop = null
-        manualInviteCode = ""
-        invitationPreview = null
-        isFromQrScan = false
-        pairingError = null
-        pairingAttemptActive = false
-        showCodeSheet = true
-    }
     fun scanQr() {
-        qrLauncher.launch("Escanea el QR de Dispositivos en Desktop")
+        qrLauncher.launch(scanPrompt)
     }
 
     // Conectar ciclo de vida con el backend
@@ -230,7 +237,6 @@ fun DevicesScreen(
                         manualInviteCode = ""
                         expectedReconnectDevice = null
                         isFromQrScan = false
-                        selectedDesktop = null
                         invitationPreview = null
                         pairingError = null
                         pairingAttemptActive = false
@@ -324,25 +330,11 @@ fun DevicesScreen(
     }
 
     val displayDevices = liveDevices.orEmpty()
-    LaunchedEffect(showScanSheet, scanRefreshTrigger) {
-        if (showScanSheet) { delay(12_000); isScanning = false }
-    }
-
-    fun openDiscovery() {
-        withNetwork {
-            selectedDesktop = null
-            expectedReconnectDevice = null
-            discoveredEndpoints = emptyList()
-            scanError = null
-            isScanning = true
-            showScanSheet = true
-        }
-    }
     fun reconnectDevice(device: PreviewDevice) {
         val id = device.rawDeviceId
         if (id == null) {
             showNotice("No se pudo identificar este dispositivo.")
-        } else withNetwork(requireLanAccess = backend?.reconnectRequiresLanPermission(id) ?: true) {
+        } else withNetwork("reconnect", hasOtherRoute = backend?.reconnectRequiresLanPermission(id) == false) {
             pairingAttemptActive = true
             pairingError = null
             if (backend?.reconnectDevice(id) != true) {
@@ -405,7 +397,6 @@ fun DevicesScreen(
                 issue = profileIssue,
                 pairing = isConnecting && pairingAttemptActive,
                 onScan = { scanQr() },
-                onPair = { showPairingOptions = true },
                 onOpen = { actions.open(UiRoute(Page.DEVICE_DETAIL, reference = it.id)) },
                 onCancelPairing = { backend?.cancel() },
                 onRefresh = { backend?.refreshProfileState() },
@@ -420,32 +411,14 @@ fun DevicesScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = if (showLinkAction) 88.dp else 16.dp))
         if (showLinkAction) {
             KryptoFab(
-                onClick = { showPairingOptions = true },
+                onClick = { scanQr() },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                icon = Icons.Outlined.Link,
-                contentDescription = "Vincular dispositivo",
+                icon = Icons.Outlined.QrCodeScanner,
+                contentDescription = s(R.string.pair_device),
             )
         }
     }
 
-    fun startHostInvitation() {
-        hostInvitation?.cancel()
-        hostInvitationState = HostInvitationState.Preparing
-        var handle: HostInvitation? = null
-        handle = backend?.inviteDevice { state ->
-            // States of an invitation the user already closed or replaced are ignored.
-            if (hostInvitation !== handle) return@inviteDevice
-            hostInvitationState = state
-            if (state.terminal) hostInvitation = null
-            when (state) {
-                HostInvitationState.Paired -> { hostInvitationState = null; showNotice("Dispositivo vinculado.") }
-                HostInvitationState.Cancelled -> hostInvitationState = null
-                else -> Unit
-            }
-        }
-        hostInvitation = handle
-        if (handle == null) hostInvitationState = null
-    }
     fun closeHostInvitation() {
         hostInvitation?.cancel()
         hostInvitation = null
@@ -454,78 +427,6 @@ fun DevicesScreen(
     // While emojis are compared, the SAS dialog owns the screen; the sheet returns for the result.
     hostInvitationState?.takeIf { it != HostInvitationState.Verifying }?.let { state ->
         HostInvitationSheet(state, onRetry = ::startHostInvitation, onDismiss = ::closeHostInvitation)
-    }
-
-    if (showPairingOptions) {
-        PairingSheetFrame("Vincular dispositivo", { showPairingOptions = false }) {
-            Text("Elige cómo quieres conectar este teléfono con otro equipo.", color = extended.textSecondary)
-            ActionRow("Escanear código QR", Icons.Outlined.QrCodeScanner, "Lee el código de tu computadora") {
-                showPairingOptions = false
-                scanQr()
-            }
-            ActionRow("Buscar en la red local", Icons.Outlined.WifiFind, "Encuentra equipos en tu Wi-Fi") {
-                showPairingOptions = false
-                openDiscovery()
-            }
-            ActionRow("Mostrar mi código", Icons.Outlined.QrCode2, "Otro dispositivo lo escanea para vincularse con este") {
-                showPairingOptions = false
-                withNetwork { startHostInvitation() }
-            }
-            ActionRow("Ingresar un código", Icons.Outlined.ContentPaste, "Pega el código de invitación") {
-                showPairingOptions = false
-                openManualPairing()
-            }
-        }
-    }
-
-    // Modal BottomSheet: Búsqueda de Desktop en la red local
-    if (showScanSheet) {
-        DisposableEffect(showScanSheet, scanRefreshTrigger) {
-            isScanning = true
-            scanError = null
-            val discovery = backend?.startDiscovery(
-                onEndpointsChanged = { endpoints ->
-                    discoveredEndpoints = endpoints
-                },
-                onError = {
-                    scanError = "No se pudo buscar en esta red."
-                    isScanning = false
-                }
-            )
-            onDispose {
-                discovery?.close()
-            }
-        }
-
-        DiscoveredDesktopsBottomSheet(
-            endpoints = discoveredEndpoints,
-            isScanning = isScanning,
-            error = scanError,
-            onRefresh = {
-                discoveredEndpoints = emptyList()
-                scanError = null
-                isScanning = true
-                scanRefreshTrigger++
-            },
-            onSelectEndpoint = { ep ->
-                expectedReconnectDevice = null
-                selectedDesktop = ep
-                manualInviteCode = ""
-                invitationPreview = null
-                isFromQrScan = false
-                pairingError = null
-                showScanSheet = false
-                showCodeSheet = true
-            },
-            onManualInputClick = {
-                showScanSheet = false
-                openManualPairing()
-            },
-            onDismissRequest = {
-                showScanSheet = false
-                isScanning = false
-            },
-        )
     }
 
     if (showCodeSheet) {
@@ -540,22 +441,15 @@ fun DevicesScreen(
             if (isConnecting && pairingAttemptActive) backend?.cancel()
             showCodeSheet = false
             manualInviteCode = ""
-            selectedDesktop = null
             expectedReconnectDevice = null
             isFromQrScan = false
             invitationPreview = null
             pairingAttemptActive = false
             pairingError = null
         }
-        val desktop = selectedDesktop
-        if (desktop != null && invitationPreview?.relayOrigin == null) {
-            DiscoveredDevicePairingSheet(desktop, invitationPreview?.reconnect == true, manualInviteCode, isFromQrScan, isConnecting,
-                message, changeCode, { scanQr() }, connect, dismiss)
-        } else {
-            ManualDevicePairingSheet(invitationPreview?.host.orEmpty(), invitationPreview?.relayOrigin,
-                expectedReconnectDevice != null || invitationPreview?.reconnect == true,
-                manualInviteCode, isFromQrScan, isConnecting, message, changeCode, { scanQr() }, connect, dismiss)
-        }
+        ManualDevicePairingSheet(invitationPreview?.host.orEmpty(), invitationPreview?.relayOrigin,
+            expectedReconnectDevice != null || invitationPreview?.reconnect == true,
+            manualInviteCode, isFromQrScan, isConnecting, message, changeCode, { scanQr() }, connect, dismiss)
     }
 
     pendingSasChoices?.let { choices ->
@@ -577,7 +471,7 @@ fun DevicesScreen(
             confirmButton = { TextButton(onClick = {
                 sasDecisionCallback?.invoke(DeviceSasDecision.CANCEL)
                 pendingSasChoices = null; sasDecisionCallback = null
-                showCodeSheet = false; showScanSheet = false
+                showCodeSheet = false
                 manualInviteCode = ""; expectedReconnectDevice = null
                 if (forget == null) backend?.resetProfile() else forget.rawDeviceId?.let { backend?.forgetDevice(it) }
                 aliasUpdateTick++
@@ -676,204 +570,6 @@ fun DevicesScreen(
     }
 }
 
-@Composable
-private fun DiscoveredDesktopsBottomSheet(
-    endpoints: List<DiscoveredDesktop>,
-    isScanning: Boolean,
-    error: String?,
-    onRefresh: () -> Unit,
-    onSelectEndpoint: (DiscoveredDesktop) -> Unit,
-    onManualInputClick: () -> Unit,
-    onDismissRequest: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val extended = LocalKryptoColors.current
-    val isDark = extended.isDark
-
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = extended.cardBackground,
-        dragHandle = {
-            Surface(
-                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp).size(width = 36.dp, height = 4.dp),
-                shape = RoundedCornerShape(2.dp),
-                color = extended.cardBorder,
-            ) {}
-        },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Desktop en red local",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = extended.textPrimary,
-                    )
-                    Text(
-                        text = "Dispositivos disponibles en tu Wi-Fi",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extended.textSecondary,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Actualizar", tint = extended.textSecondary)
-                    }
-                    IconButton(onClick = onDismissRequest) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Cerrar", tint = extended.textSecondary)
-                    }
-                }
-            }
-
-            // Lista de endpoints encontrados
-            if (endpoints.isNotEmpty()) {
-                Text(
-                    text = "Equipos disponibles (${endpoints.size}):",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = extended.textPrimary,
-                )
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    endpoints.forEach { ep ->
-                        Surface(
-                            onClick = { onSelectEndpoint(ep) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = extended.cardBackground,
-                            border = BorderStroke(1.dp, extended.cardBorder),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isDark) Color(0xFF26262B) else Color(0xFFF1F5F9),
-                                    border = BorderStroke(1.dp, extended.cardBorder),
-                                    modifier = Modifier.size(46.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Outlined.Computer,
-                                            contentDescription = null,
-                                            tint = extended.accent,
-                                            modifier = Modifier.size(24.dp),
-                                        )
-                                    }
-                                }
-
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = ep.serviceName.ifBlank { "KryptoPass Desktop" },
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = extended.textPrimary,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (isDark) Color(0xFF14532D).copy(alpha = 0.35f) else Color(0xFFDCFCE7),
-                                        ) {
-                                            Text(
-                                                text = "Disponible",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                        Text(
-                                            text = "${ep.host}:${ep.port}",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            color = extended.textSecondary,
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = extended.accent,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.AutoMirrored.Outlined.ArrowForward,
-                                            contentDescription = "Conectar",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Estado cuando aún no encuentra
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = extended.cardBackground,
-                    border = BorderStroke(1.dp, extended.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Outlined.Devices,
-                            contentDescription = null,
-                            tint = extended.textSecondary,
-                            modifier = Modifier.size(40.dp),
-                        )
-                        Text(
-                            text = "Esperando señal de Desktop…",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = extended.textPrimary,
-                        )
-                        Text(
-                            text = "Verifica que tu teléfono y la computadora estén conectados a la misma red Wi-Fi.",
-                            fontSize = 12.sp,
-                            color = extended.textSecondary,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
-                    }
-                }
-            }
-
-            // Opción alternativa: ingresar código
-            KryptoButton("Manual y QR", Icons.Outlined.Key, onClick = onManualInputClick)
-        }
-    }
-}
-
 private val pairingFailureCodes = setOf("profile_error", "trust_error", "failed", "invalid_code",
     "wrong_device", "needs_pairing", "expired", "rejected", "timed_out", "connection_error", "turn_unavailable")
 
@@ -897,29 +593,18 @@ private fun pairingStatusMessage(status: DeviceBackendStatus?): String? = when (
 }
 
 @Composable
-private fun DiscoveredDevicePairingSheet(
-    desktop: DiscoveredDesktop, reconnect: Boolean, code: String, fromQr: Boolean, busy: Boolean,
-    message: String?, onCodeChange: (String) -> Unit, onScanQr: () -> Unit,
-    onPair: () -> Unit, onDismiss: () -> Unit,
-) {
-    PairingSheetFrame("Vincular con Desktop", onDismiss) {
-        PairingDestination(desktop.serviceName.ifBlank { "Desktop" }, desktop.host)
-        InvitationInput(code, fromQr, busy, onCodeChange, onScanQr)
-        PairingSubmit(code, busy, message, if (reconnect) "Reconectar" else "Emparejar", onPair)
-    }
-}
-
-@Composable
 private fun ManualDevicePairingSheet(
     host: String, relayOrigin: String?, reconnect: Boolean, code: String, fromQr: Boolean, busy: Boolean,
     message: String?, onCodeChange: (String) -> Unit, onScanQr: () -> Unit,
     onPair: () -> Unit, onDismiss: () -> Unit,
 ) {
-    PairingSheetFrame(if (reconnect) "Reconectar con Desktop" else "Manual y QR", onDismiss) {
-        InvitationInput(code, fromQr, busy, onCodeChange, onScanQr)
-        // An auto code tries the LAN address first and falls back to the relay.
-        if (host.isNotBlank()) PairingDestination(if (relayOrigin.isNullOrBlank()) "Desktop" else "Red local", host)
-        if (!relayOrigin.isNullOrBlank()) PairingDestination(
+    PairingSheetFrame(s(if (reconnect) R.string.pair_reconnect else R.string.pair_device), onDismiss) {
+        InvitationInput(code, fromQr, busy, onCodeChange)
+        // A failed code is usually an old QR: scanning again is the way out.
+        if (!busy && message != null) KryptoButton(s(R.string.pair_scan), Icons.Outlined.QrCodeScanner, onClick = onScanQr)
+        // A pasted code comes from anywhere, so show where it leads. LAN goes first, then the relay.
+        if (!fromQr && host.isNotBlank()) PairingDestination(if (relayOrigin.isNullOrBlank()) "Desktop" else "Red local", host)
+        if (!fromQr && !relayOrigin.isNullOrBlank()) PairingDestination(
             if (host.isNotBlank()) "Si no hay red local: Internet" else "Señalización por Internet", relayOrigin)
         PairingSubmit(code, busy, message, if (reconnect) "Reconectar" else "Emparejar", onPair)
     }
@@ -1052,7 +737,7 @@ private fun PairingDestination(name: String, host: String) {
 
 @Composable
 private fun InvitationInput(code: String, fromQr: Boolean, busy: Boolean,
-    onCodeChange: (String) -> Unit, onScanQr: () -> Unit) {
+    onCodeChange: (String) -> Unit) {
     val clipboard = LocalClipboardManager.current
     if (fromQr && code.isNotBlank()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1074,7 +759,6 @@ private fun InvitationInput(code: String, fromQr: Boolean, busy: Boolean,
                 }, enabled = !busy) { Icon(Icons.Outlined.ContentPaste, contentDescription = "Pegar código") }
             })
     }
-    KryptoButton("Escanear QR", Icons.Outlined.QrCodeScanner, enabled = !busy, onClick = onScanQr)
 }
 
 @Composable

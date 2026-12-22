@@ -5,29 +5,23 @@ que exigían un botón Crear perfil en la pantalla de uso normal.
 
 ## Pantalla principal
 
-Dos entradas: Buscar Desktop en la red y Manual y QR. Sin perfiles, nombres de
-protocolo, etiquetas de emulador ni instrucciones de arquitectura en el flujo.
-La búsqueda conserva su botón de entrada manual, que abre el mismo flujo Manual y QR.
+La lista muestra solo los dispositivos vinculados, con un botón que abre la cámara.
+Desde la cámara se pasa a Ingresar código o a Mostrar mi QR (para vincular con otro
+teléfono). Sin cámara o sin su permiso se abre directamente Ingresar código.
 
-## Equipo encontrado en red
+No se listan equipos detectados en la red. El token del QR entra en el prólogo de
+Noise y el SAS sale del handshake sin un compromiso previo: sin ese token, un
+intermediario en la LAN podría probar claves hasta que coincidan los siete emojis
+(42 bits). Vincular tocando un equipo de la lista exige añadir antes ese compromiso
+al protocolo.
 
-Seleccionar un resultado abre DiscoveredDevicePairingSheet: nombre e IP del
-equipo, pegar código o escanear QR y Emparejar. No hay IP alternativa editable.
-La dirección del resultado seleccionado se usa para localizar el equipo; el
-puerto y los datos de invitación vienen del código validado. Sigue sin autorizar
-al dispositivo por descubrimiento; la verificación final es el SAS de ambos.
+## QR y código
 
-## Manual y QR
+Un QR válido inicia la conexión sin más pasos. Un código pegado muestra su destino
+y espera a Vincular. El usuario siempre compara los siete emojis en ambas pantallas.
+Un QR inválido o caducado muestra el error y ofrece escanear de nuevo; no inicia red
+ni crea identidad.
 
-ManualDevicePairingSheet muestra pegar código y Escanear QR. El parser obtiene
-host/puerto/tipo del bootstrap y muestra automáticamente la IP al pegar o escanear.
-Tras QR válido se muestra QR leído y el destino, sin obligar a copiar otro dato.
-Emparejar inicia conexión; un código de reconexión cambia la acción a Reconectar.
-El usuario sigue comparando y confirmando los siete emojis en ambas pantallas.
-Un QR inválido/expirado muestra error y no inicia red ni crea identidad.
-
-Ambas pantallas son rutas distintas; comparten solo contenedor y controles de
-entrada. No se presenta un equipo descubierto como conectado hasta autenticarlo.
 Los errores y el progreso de la operación se muestran donde ocurren. Los estados
 internos PROFILE_READY/NO_PROFILE no son mensajes del flujo normal de usuario.
 

@@ -548,7 +548,14 @@
     <string name="key_receive_biometric_title">Guardar tu clave</string>
     <string name="key_receive_biometric_subtitle">Confirma con tu huella</string>
     <string name="pair_scan">Escanear QR</string>
-    <string name="pair_other_ways">Otras formas de vincular</string>
+    <string name="pair_device">Vincular dispositivo</string>
+    <string name="pair_reconnect">Reconectar dispositivo</string>
+    <string name="pair_scan_prompt">Escanea el QR de Dispositivos en tu computadora</string>
+    <string name="pair_enter_code">Ingresar código</string>
+    <string name="pair_show_mine">Mostrar mi QR</string>
+    <string name="local_network_allow">Permitir red local</string>
+    <string name="local_network_missing">Android bloquea la red local para KryptoPass.</string>
+    <string name="local_network_settings">Ajustes</string>
     <!-- Emojis de comparación, en el orden del catálogo SAS de Matrix. -->
     <string-array name="sas_names">
         <item>Perro</item>

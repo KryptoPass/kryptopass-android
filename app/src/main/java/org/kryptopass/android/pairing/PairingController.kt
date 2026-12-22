@@ -377,8 +377,6 @@ class PairingController(
         return AutoCloseable { networkPrivacyObservers.remove(observer) }
     }
 
-    fun isLanAllowedByPolicy(): Boolean = networkPrivacy.isLanAllowed()
-
     private var observedNetworkPrivacyGeneration: Long? = null
 
     private fun onNetworkPrivacyChanged(state: DeviceNetworkPrivacyState) {
@@ -1306,18 +1304,7 @@ class PairingController(
         }
     }
 
-    private fun hasLanPermission(): Boolean {
-        val permission = when {
-            android.os.Build.VERSION.SDK_INT >= 37 -> "android.permission.ACCESS_LOCAL_NETWORK"
-            android.os.Build.VERSION.SDK_INT == 36 -> "android.permission.NEARBY_WIFI_DEVICES"
-            else -> null
-        } ?: return true
-        return try {
-            appContext.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-        } catch (_: Exception) {
-            false
-        }
-    }
+    private fun hasLanPermission(): Boolean = LocalNetworkPermission.granted(appContext)
 
     internal fun deviceIdHex(deviceId: DeviceId): String {
         val bytes = deviceId.copyBytes()
@@ -1923,8 +1910,10 @@ class PairingController(
                 requireActive(op)
                 val networkState = networkPrivacy.currentState()
                 if (parsedBootstrap.carrier == PairingCarrier.LAN_WEBRTC &&
-                    (!networkState.lanAllowed || networkState.settings.relayOnly)) {
-                    // The privacy policy forbids LAN; an auto code still has the relay.
+                    (!networkState.lanAllowed || networkState.settings.relayOnly || !hasLanPermission())) {
+                    // The privacy policy or Android forbids LAN; an auto code still has the relay.
+                    android.util.Log.i("KryptoPassPairing", "Pairing without LAN allowed=${networkState.lanAllowed} " +
+                        "relay_only=${networkState.settings.relayOnly} permission=${hasLanPermission()} relay=$autoFallback")
                     if (!autoFallback) throw PairingTransportException(PairingTransportError.CANCELLED)
                     internetCarrier = true
                 }
@@ -2506,7 +2495,7 @@ class PairingController(
         waiting: MutableList<AutoCloseable>,
         offerGuest: (HostNegotiation, String?) -> Unit,
     ): Pair<String, Int>? {
-        if (!DeviceHosting.hasLanPermission(appContext)) return null
+        if (!hasLanPermission()) return null
         val capture = networkPrivacy.captureLan(null) ?: return null
         val address = DeviceHosting.localLanAddress(appContext, capture.network) ?: return null
         val server = LanSignalingServer(address)

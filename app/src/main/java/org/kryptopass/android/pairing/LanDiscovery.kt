@@ -26,8 +26,6 @@ data class LanPeerEndpoint(
 class LanDiscovery(
     context: Context,
     private val listener: Listener,
-    /** Recovery discovery sees only the persistent resume service. Manual search hides it. */
-    private val onlyResume: Boolean = false,
     /** Optional canonical Desktop DeviceId filter for recovery discovery. */
     private val deviceIdHint: String? = null,
 ) : AutoCloseable {
@@ -65,6 +63,9 @@ class LanDiscovery(
     private var activeResolve: ResolveRequest? = null
     private val endpoints = LinkedHashMap<String, LanPeerEndpoint>()
     private var diagnosticEvents = 0
+    private var directQuery: MdnsQuery? = null
+    /** Removes each endpoint our own query stops hearing from. */
+    private val directExpiry = HashMap<String, Runnable>()
 
     init {
         require(deviceIdHint == null || isValidDeviceIdHint(deviceIdHint))
@@ -98,6 +99,10 @@ class LanDiscovery(
     private fun startOnMain(requestedGeneration: Int) {
         if (!isCurrent(requestedGeneration)) return
         diagnostic(Stage.START_REQUESTED)
+        directQuery?.close()
+        directQuery = MdnsQuery("${SERVICE_TYPE}local") { instance, sender ->
+            mainHandler.post { onDirectAnswerOnMain(requestedGeneration, instance, sender) }
+        }.also(MdnsQuery::start)
         val manager = nsdManager
         if (manager == null) {
             failGeneration(requestedGeneration, null)
@@ -297,6 +302,7 @@ class LanDiscovery(
         requestedGeneration: Int,
         expectedListener: NsdManager.DiscoveryListener?,
     ) {
+        if (continueWithDirectQuery(requestedGeneration, expectedListener)) return
         val listenerToStop = synchronized(lifecycleLock) {
             if (closed || !started || generation != requestedGeneration ||
                 (expectedListener != null && discoveryListener !== expectedListener)
@@ -314,7 +320,75 @@ class LanDiscovery(
         notifyError()
     }
 
+    /** Android's discovery failed: drops only it while our own query can still reach the LAN. */
+    private fun continueWithDirectQuery(
+        requestedGeneration: Int,
+        expectedListener: NsdManager.DiscoveryListener?,
+    ): Boolean {
+        val query = directQuery ?: return false
+        val wasRunning = discoveryRunning
+        val listenerToStop = synchronized(lifecycleLock) {
+            if (closed || !started || generation != requestedGeneration || discoveryListener !== expectedListener) return false
+            if (query.failing) {
+                Log.w(LOG_TAG, "Discovery stopped: Android discovery and the direct query both fail")
+                return false
+            }
+            discoveryListener.also { discoveryListener = null }
+        }
+        Log.w(LOG_TAG, "Android discovery failed running=$wasRunning; continuing with the direct query")
+        discoveryRunning = false
+        discoveryStartTimeout?.let(mainHandler::removeCallbacks)
+        discoveryStartTimeout = null
+        resolveTimeout?.let(mainHandler::removeCallbacks)
+        resolveTimeout = null
+        resolveQueue.clear()
+        trackedRequests.clear()
+        activeResolve = null
+        if (listenerToStop != null) stopServiceDiscovery(listenerToStop)
+        // Nothing would report these as lost any more.
+        if (endpoints.keys.retainAll(directExpiry.keys)) notifyEndpointsChanged()
+        if (!wasRunning) try {
+            listener.onDiscoveryStarted()
+        } catch (_: Exception) {
+            // A failed owner callback must not unwind discovery.
+        }
+        return true
+    }
+
+    /** An answer to our own query; it takes the same checks as one from Android. */
+    private fun onDirectAnswerOnMain(requestedGeneration: Int, instance: MdnsInstance, sender: String) {
+        if (!isCurrent(requestedGeneration)) return
+        val key = "${SERVICE_TYPE.trimEnd('.')}\u0000${instance.name}"
+        if (instance.leaving) {
+            directExpiry.remove(key)?.let(mainHandler::removeCallbacks)
+            if (endpoints.remove(key) != null) notifyEndpointsChanged()
+            return
+        }
+        val attributes = validatedAttributes(instance.attributes) ?: return
+        val allowed = instance.addresses.take(8).filter(LanAddress::isAllowed)
+        // The address that answered is reachable from here; the others may belong to other networks.
+        val host = sender.takeIf(allowed::contains) ?: allowed.maxByOrNull(LanAddress::priority) ?: return
+        if (instance.name.isBlank() || instance.name.length > MAX_SERVICE_NAME_CHARS || instance.port !in 1..65535) return
+        if (endpoints.size >= MAX_ENDPOINTS && key !in endpoints) return
+        directExpiry.remove(key)?.let(mainHandler::removeCallbacks)
+        val expiry = Runnable {
+            directExpiry.remove(key)
+            if (endpoints.remove(key) != null) notifyEndpointsChanged()
+        }
+        directExpiry[key] = expiry
+        mainHandler.postDelayed(expiry, DIRECT_LIFETIME_MS)
+        val endpoint = LanPeerEndpoint(instance.name, host, instance.port, attributes.mode, attributes.deviceId)
+        if (endpoints.put(key, endpoint) != endpoint) {
+            Log.i(LOG_TAG, "Direct mDNS endpoint mode=${attributes.mode ?: "pairing"} port=${instance.port} known=${endpoints.size}")
+            notifyEndpointsChanged()
+        }
+    }
+
     private fun clearDiscoveryState(): Boolean {
+        directQuery?.close()
+        directQuery = null
+        directExpiry.values.forEach(mainHandler::removeCallbacks)
+        directExpiry.clear()
         val hadEndpoints = endpoints.isNotEmpty()
         discoveryStartTimeout?.let(mainHandler::removeCallbacks)
         discoveryStartTimeout = null
@@ -363,23 +437,20 @@ class LanDiscovery(
         !closed && started && generation == requestedGeneration && discoveryListener === expectedListener
     }
 
-    private fun validatedAttributes(serviceInfo: NsdServiceInfo): ValidatedAttributes? {
+    private fun validatedAttributes(serviceInfo: NsdServiceInfo): ValidatedAttributes? =
+        validatedAttributes(serviceInfo.attributes.mapValues { it.value?.toString(Charsets.UTF_8).orEmpty() })
+
+    private fun validatedAttributes(attributes: Map<String, String>): ValidatedAttributes? {
         return try {
-            val attributes = serviceInfo.attributes
-            val version = attributes[ATTRIBUTE_VERSION]?.toString(Charsets.UTF_8)
-            val transport = attributes[ATTRIBUTE_TRANSPORT]?.toString(Charsets.UTF_8)
+            val version = attributes[ATTRIBUTE_VERSION]
+            val transport = attributes[ATTRIBUTE_TRANSPORT]
             if (version != ATTRIBUTE_VERSION_VALUE || transport != ATTRIBUTE_TRANSPORT_VALUE) return null
-            val mode = attributes[ATTRIBUTE_MODE]?.toString(Charsets.UTF_8)
-            val device = attributes[ATTRIBUTE_DEVICE]?.toString(Charsets.UTF_8)
-            when {
-                onlyResume -> {
-                    if (mode != RESUME_MODE || device == null || !isValidDeviceIdHint(device)) return null
-                    if (deviceIdHint != null && deviceIdHint != device) return null
-                    ValidatedAttributes(mode, device)
-                }
-                mode == RESUME_MODE -> null // Keep the manual device picker free of duplicate resume rows.
-                else -> ValidatedAttributes(mode, null)
-            }
+            val mode = attributes[ATTRIBUTE_MODE]
+            val device = attributes[ATTRIBUTE_DEVICE]
+            // Only linked devices are looked for; an invitation travels by QR or code.
+            if (mode != RESUME_MODE || device == null || !isValidDeviceIdHint(device)) return null
+            if (deviceIdHint != null && deviceIdHint != device) return null
+            ValidatedAttributes(mode, device)
         } catch (_: Exception) {
             null
         }
@@ -428,5 +499,7 @@ class LanDiscovery(
         const val MAX_SERVICE_NAME_CHARS = 128
         const val DISCOVERY_START_TIMEOUT_MS = 15_000L
         const val RESOLVE_TIMEOUT_MS = 5_000L
+        /** Three missed rounds of our own query. */
+        const val DIRECT_LIFETIME_MS = 32_000L
     }
 }

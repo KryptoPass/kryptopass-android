@@ -27,7 +27,6 @@ internal fun LinkedDevicesContent(
     issue: String?,
     pairing: Boolean,
     onScan: () -> Unit,
-    onPair: () -> Unit,
     onOpen: (PreviewDevice) -> Unit,
     onCancelPairing: () -> Unit,
     onRefresh: () -> Unit,
@@ -58,7 +57,6 @@ internal fun LinkedDevicesContent(
                 icon = Icons.Outlined.Phonelink,
                 action = EmptyStateAction(stringResource(R.string.pair_scan), Icons.Outlined.QrCodeScanner, primary = true, onClick = onScan),
                 )
-                KryptoButton(stringResource(R.string.pair_other_ways), Icons.Outlined.Link, kind = ButtonKind.Secondary, onClick = onPair)
             }
             else -> {
                 val active = devices.filter { it.connectionStatus in activeConnectionStates }

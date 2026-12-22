@@ -1,14 +1,11 @@
 package org.kryptopass.android.pairing
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
 import android.util.Log
-import androidx.core.content.ContextCompat
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
@@ -214,7 +211,7 @@ internal class DeviceHosting(
             val capture = privacy.captureLan(null)
             val address = capture?.network?.let { localLanAddress(appContext, it) }
             val local = guests.localDeviceIdHex()
-            if (address == null || local == null || !hasLanPermission(appContext)) {
+            if (address == null || local == null || !LocalNetworkPermission.granted(appContext)) {
                 run.pause(IDLE_RETRY_MILLIS)
                 continue
             }
@@ -333,15 +330,6 @@ internal class DeviceHosting(
                 ?.linkAddresses
                 ?.map { it.address }
                 ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
-
-        fun hasLanPermission(context: Context): Boolean {
-            val permission = when {
-                Build.VERSION.SDK_INT >= 37 -> "android.permission.ACCESS_LOCAL_NETWORK"
-                Build.VERSION.SDK_INT == 36 -> "android.permission.NEARBY_WIFI_DEVICES"
-                else -> return true
-            }
-            return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-        }
 
         private fun ByteArray.toLowerHex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }

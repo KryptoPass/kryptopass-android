@@ -166,6 +166,10 @@ fun KryptoPassApp(initialRoute: UiRoute = UiRoute(Page.VAULT)) {
             stack.add(UiRoute(Page.SYNTHETIC_KEY_IMPORT, reference = transfer.transferId, token = state.nextRouteId++))
         }
     }
+    LocalNetworkFirstRequest(
+        deviceBackend,
+        ready = unlockGate.request == null && route.page != Page.SYNTHETIC_KEY_IMPORT,
+    )
     LaunchedEffect(vault.unlocked, route.page) {
         if (vault.unlocked && route.page == Page.LOCKED) {
             stack.clear()

@@ -98,12 +98,6 @@ data class SyntheticKeyTransferSnapshot(
 /** Local-only explanation for whether this debug build can receive its synthetic fixture. */
 data class SyntheticKeyTransferAvailability(val ready: Boolean, val reason: String?)
 
-data class DiscoveredDesktop(
-    val serviceName: String,
-    val host: String,
-    val port: Int,
-)
-
 /** Safe connection metadata derived from a locally parsed invitation. */
 data class DeviceInvitationPreview(
     val host: String,
@@ -219,10 +213,6 @@ interface DeviceBackendBridge {
     fun disconnect()
     fun disconnectDevice(deviceId: DeviceId): Boolean
     fun refreshProfileState()
-    fun startDiscovery(
-        onEndpointsChanged: (List<DiscoveredDesktop>) -> Unit,
-        onError: () -> Unit,
-    ): AutoCloseable
 }
 
 object DeviceBackendBridgeProvider {

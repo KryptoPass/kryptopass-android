@@ -19,10 +19,12 @@ internal fun DevicePrivacyControls(
     onChange: (DeviceNetworkPrivacySettings) -> Unit,
 ) {
     val colors = LocalKryptoColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Privacidad de este teléfono", style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
         Text("Se aplica a todos tus dispositivos vinculados.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         BackgroundHostingRow()
+        LocalNetworkPermissionRow(remember { DeviceBackendBridgeProvider.get(context.applicationContext) })
         if (state == null) {
             Text("No se pudieron leer los ajustes de conexión.", color = colors.textSecondary)
             return@Column

@@ -103,7 +103,6 @@ internal class DurableRecoveryDiscovery(
                     if (!started) scheduleRetry()
                 }
             },
-            onlyResume = true,
         )
         discovery = current
         current.start()

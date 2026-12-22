@@ -80,7 +80,6 @@ class ConnectionOwner private constructor(context: Context) : AutoCloseable {
     fun observeNetworkPrivacy(observer: (DeviceNetworkPrivacyState) -> Unit): AutoCloseable =
         controller.observeNetworkPrivacy(observer)
     fun updateNetworkPrivacy(settings: DeviceNetworkPrivacySettings): Boolean = controller.updateNetworkPrivacy(settings)
-    fun isLanAllowedByPolicy(): Boolean = controller.isLanAllowedByPolicy()
     fun observeDevices(observer: (DeviceSnapshot?) -> Unit): DeviceSubscription =
         controller.observeDevices(observer)
     fun observeSyntheticKeyTransfer(observer: (SyntheticKeyTransferSnapshot?) -> Unit): AutoCloseable =
