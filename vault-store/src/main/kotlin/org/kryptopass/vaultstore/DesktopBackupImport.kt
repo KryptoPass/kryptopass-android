@@ -77,7 +77,8 @@ object DesktopBackupImport {
                 db.execSQL("PRAGMA query_only=ON")
                 db.execSQL("PRAGMA trusted_schema=OFF")
                 fun pragma(name: String): Long = db.rawQuery("PRAGMA $name", null).use { if (!it.moveToFirst()) invalid(); it.getLong(0) }
-                if (pragma("application_id") != 0x4b505331L || pragma("user_version") != 2L) invalid()
+                // Versions 2 and 3 differ only in Desktop's local index, which is not read here.
+                if (pragma("application_id") != 0x4b505331L || pragma("user_version") !in 2L..3L) invalid()
                 val found = HashSet<String>()
                 db.rawQuery("SELECT type, name, sql FROM sqlite_master", null).use { c ->
                     while (c.moveToNext()) {
