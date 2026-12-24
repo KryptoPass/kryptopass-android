@@ -7,6 +7,7 @@ import okio.ByteString.Companion.toByteString
 import org.kryptopass.sync.Clock
 import org.kryptopass.sync.Deletion
 import org.kryptopass.sync.RecordKind
+import org.kryptopass.sync.Revocation
 import org.kryptopass.sync.SyncIdentity
 import org.kryptopass.sync.SyncStore
 import org.kryptopass.sync.UNSIGNED_BYTES
@@ -43,6 +44,42 @@ interface VaultStore : SyncStore {
 
     /** Version ids without children of one record. */
     fun heads(record: ByteString): List<ByteString>
+
+    /**
+     * Stores a revocation already verified and, in the same transaction, signs again as [identity] what
+     * this vault has from that device under that key, so the other devices keep accepting it.
+     */
+    fun revokeDevice(revocation: Revocation, identity: SyncIdentity, nowMillis: Long)
+
+    /** How many objects [peer] brought that wait for proof or permission. */
+    fun setAsideFrom(peer: ByteString): Int
+
+    /** Items other devices deleted lately, newest first. */
+    fun recoverable(): List<Recoverable>
+
+    /** Drops one for good before its time. */
+    fun forgetRecoverable(version: ByteString)
+}
+
+/** An item another device deleted, kept a while here only and still encrypted. */
+class Recoverable(
+    val version: Version,
+    val deletedBy: ByteString,
+    val deletedAtMillis: Long,
+    val ciphertext: ByteString,
+) {
+    override fun toString(): String = "Recoverable(<redacted>)"
+}
+
+/** An item another device deleted that can still be restored here. */
+class DeletedElsewhere(
+    val version: ByteString,
+    val title: String,
+    /** The device that deleted it. */
+    val deletedBy: ByteString,
+    val deletedAtMillis: Long,
+) {
+    override fun toString(): String = "DeletedElsewhere(<redacted>)"
 }
 
 /** One readable item: its newest head, opened. */
@@ -228,7 +265,7 @@ class Vault(
         val id = UUID.randomUUID()
         val content = cipher.encrypt(document.encode(), recipients).toByteString()
         val hash = blobHash(content)
-        val version = sign(RecordKind.ITEM, bytes(id), emptyList(), emptyList(), recipients, state.encode(), hash)
+        val version = sign(RecordKind.ITEM, bytes(id), emptyList(), recipients, state.encode(), hash)
         store.appendLocal(version, listOf(content), emptyList())
         return id
     }
@@ -269,7 +306,7 @@ class Vault(
             stored?.fill(0)
             encoded.fill(0)
         }
-        val version = sign(RecordKind.ITEM, record, versions, current, recipients, state.encode(), contentHash)
+        val version = sign(RecordKind.ITEM, record, versions, recipients, state.encode(), contentHash)
         store.appendLocal(version, blobs, current)
     }
 
@@ -290,10 +327,44 @@ class Vault(
         store.removeLocal(deletion, current)
     }
 
+    /** What other devices deleted lately and this device can open. */
+    fun deletedElsewhere(): List<DeletedElsewhere> = store.recoverable().mapNotNull { kept ->
+        readState(kept.version)?.let {
+            DeletedElsewhere(kept.version.versionId, it.title, kept.deletedBy, kept.deletedAtMillis)
+        }
+    }
+
+    /** Creates a new item with what [version] held. The deleted one stays deleted on every device. */
+    fun restoreDeleted(version: ByteString): UUID {
+        val kept = store.recoverable().firstOrNull { it.version.versionId == version }
+            ?: throw VaultException(VaultException.Code.NOT_FOUND)
+        val state = readState(kept.version) ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        val plain = cipher.decrypt(kept.ciphertext.toByteArray())
+            ?: throw VaultException(VaultException.Code.NOT_READABLE)
+        val document = try {
+            ItemDocument.decode(plain)
+        } finally {
+            plain.fill(0)
+        }
+        if (document.template != state.template) throw VaultFormatException("template")
+        val folder = state.folder?.takeIf { folder ->
+            store.heads(bytes(folder)).any { store.version(it)?.recordKind == RecordKind.FOLDER }
+        }
+        val id = create(
+            ItemState(state.title, folder, favorite = false, trashed = false, state.template, icon = null),
+            document, fingerprints(kept.version.recipients),
+        )
+        store.forgetRecoverable(version)
+        return id
+    }
+
+    /** Drops one for good before its time. */
+    fun forgetDeleted(version: ByteString) = store.forgetRecoverable(version)
+
     fun createFolder(state: FolderState, recipients: List<String>): UUID {
         if (recipients.isEmpty()) throw VaultException(VaultException.Code.NO_RECIPIENTS)
         val id = UUID.randomUUID()
-        val version = sign(RecordKind.FOLDER, bytes(id), emptyList(), emptyList(), recipients, state.encode(), null)
+        val version = sign(RecordKind.FOLDER, bytes(id), emptyList(), recipients, state.encode(), null)
         store.appendLocal(version, emptyList(), emptyList())
         return id
     }
@@ -304,14 +375,13 @@ class Vault(
         val current = store.heads(record).sortedWith(UNSIGNED_BYTES)
         if (current != expectedHeads.sortedWith(UNSIGNED_BYTES)) throw VaultException(VaultException.Code.STALE)
         val versions = current.map { store.version(it) ?: throw VaultException(VaultException.Code.NOT_FOUND) }
-        store.appendLocal(sign(RecordKind.FOLDER, record, versions, current, recipients, state.encode(), null), emptyList(), current)
+        store.appendLocal(sign(RecordKind.FOLDER, record, versions, recipients, state.encode(), null), emptyList(), current)
     }
 
     private fun sign(
         kind: RecordKind,
         record: ByteString,
         parents: List<Version>,
-        parentIds: List<ByteString>,
         recipients: List<String>,
         statePlain: ByteArray,
         contentHash: ByteString?,
@@ -325,7 +395,7 @@ class Vault(
             recordKind = kind,
             recordId = record,
             versionId = freshId(),
-            parents = parentIds,
+            parents = parents.map { it.asParent() },
             clock = Clock.next(now(), parents.map { it.clock }),
             recipients = recipients.map(::fingerprintBytes),
             state = state,

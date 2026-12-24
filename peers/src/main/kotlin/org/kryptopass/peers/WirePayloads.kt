@@ -21,6 +21,7 @@ import org.kryptopass.protocol.v1.SyncCommit
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyncTrust
 import org.kryptopass.protocol.v1.SyntheticKeyAbort
 import org.kryptopass.protocol.v1.SyntheticKeyChunk
 import org.kryptopass.protocol.v1.SyntheticKeyComplete
@@ -43,6 +44,7 @@ internal object WirePayloads {
         MessageType.MESSAGE_TYPE_PAIRING_COMPLETE -> PairingComplete.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_PAIRING_ABORT -> PairingAbort.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNC_HELLO -> SyncHello.ADAPTER.decode(payload)
+        MessageType.MESSAGE_TYPE_SYNC_TRUST -> SyncTrust.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> SyncManifest.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNC_REQUEST -> SyncRequest.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_SYNC_CHUNK -> SyncChunk.ADAPTER.decode(payload)

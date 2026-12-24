@@ -19,6 +19,7 @@ import org.kryptopass.android.vault.storage.ProtectedKeyBlock
 import org.kryptopass.android.security.SecurityError
 import org.kryptopass.android.security.SecurityResult
 import org.kryptopass.devicecore.DeviceId
+import org.kryptopass.android.sync.StatementSigner
 import org.kryptopass.openpgp.OpenPgpEngine
 import org.kryptopass.openpgp.OpenPgpErrorCode
 import org.kryptopass.openpgp.OpenPgpException
@@ -128,7 +129,8 @@ internal class SyntheticKeyTransfer(
     private val publish: (Long, SyntheticKeyTransferSnapshot?) -> Unit,
     private val nowNanos: () -> Long = System::nanoTime,
     /** Records that the vault syncs with the sender; runs before the receipt, off the main thread. */
-    private val enableSync: () -> Unit = {},
+    /** Certifies this device with the received key and turns Sync on with the peer. */
+    private val enableSync: (fingerprint: String, sign: StatementSigner) -> Unit = { _, _ -> },
     /** The receipt of a key accepted with Sync left: the session may be renewed. */
     private val onSyncReady: () -> Unit = {},
 ) : AutoCloseable {
@@ -668,7 +670,13 @@ internal class SyntheticKeyTransfer(
             if (synchronized(lock) { syncRequested }) {
                 step("enable_sync")
                 // The key is stored either way; without this mark the person turns Sync on later.
-                val enabled = withContext(Dispatchers.IO) { runCatching { enableSync() } }
+                val enabled = withContext(Dispatchers.IO) {
+                    runCatching {
+                        enableSync(expectedFingerprint) { message ->
+                            engine.signStatement(protectedKey, passphrase, expectedFingerprint, message)
+                        }
+                    }
+                }
                 enabled.exceptionOrNull()?.let {
                     android.util.Log.w("KryptoPassKeyTransfer", "Sync not enabled with the key error=${it.javaClass.simpleName}")
                 }

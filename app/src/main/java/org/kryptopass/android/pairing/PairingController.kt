@@ -135,7 +135,7 @@ class PairingController(
     internal val closed = AtomicBoolean(false)
     private val shutdownCompletion = CompletableFuture<Unit>()
     // The user's vault opt-in persists per Desktop; trust is still checked on every use.
-    internal val vaultSync = org.kryptopass.android.sync.VaultSync(appContext, profileId) { heldFingerprintStrings() }
+    internal val vaultSync = org.kryptopass.android.sync.VaultSync(appContext, profileId, ::heldCertificates)
     private val sessionWorker: ExecutorService = Executors.newSingleThreadExecutor { command ->
         Thread(command, "pairing-session").apply { isDaemon = true }
     }
@@ -200,12 +200,15 @@ class PairingController(
         return stored is SecurityResult.Success && stored.value.isNotEmpty()
     }
 
-    /** Fingerprints (hex) of every private identity held here, in stored order; empty when none or unreadable. */
-    internal fun heldFingerprintStrings(): List<String> {
-        if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return emptyList()
+    /** Public certificate of every private identity held here, in stored order; null when unreadable. */
+    private fun heldCertificates(): Map<String, ByteArray>? {
+        if (instrumentedTestMode || Build.VERSION.SDK_INT < 28) return emptyMap()
         val stored = OpenPgpKeyRing(appContext, profile = OpenPgpKeyStoreProfile.NORMAL).readIdentities()
-        return (stored as? SecurityResult.Success)?.value?.map { it.fingerprint }.orEmpty()
+        return (stored as? SecurityResult.Success)?.value?.associate { it.fingerprint to it.publicCertificate }
     }
+
+    /** Fingerprints (hex) of every private identity held here, in stored order; empty when none or unreadable. */
+    internal fun heldFingerprintStrings(): List<String> = heldCertificates()?.keys?.toList().orEmpty()
 
     /** The key for new entries; Sync only announces it as "a held key" and never relies on it. */
     private fun defaultHeldFingerprint(): String? =
@@ -1505,9 +1508,14 @@ class PairingController(
     fun vaultSyncStatus(deviceId: DeviceId, callback: (org.kryptopass.android.ui.VaultSyncStatus?) -> Unit) =
         vaultSyncTask(callback) {
             val enabled = vaultSync.enabled(deviceId)
+            val standing = vaultSync.standing(deviceId)
             org.kryptopass.android.ui.VaultSyncStatus(
                 enabled = enabled,
-                phase = vaultSyncPhase(deviceId, enabled).also { phase ->
+                uncertified = standing.uncertified,
+                revoked = standing.revoked,
+                peerKeys = standing.peerKeys,
+                setAside = standing.setAside,
+                phase = vaultSyncPhase(deviceId, enabled, standing).also { phase ->
                     // Log each change once, not per poll.
                     if (loggedPhases.put(deviceId, phase) != phase) {
                         android.util.Log.i("KryptoPassSync", "enabled=$enabled phase=$phase remoteSync=${remoteSyncVersions[deviceId]}")
@@ -1588,12 +1596,21 @@ class PairingController(
     fun vaultRepository(callback: (org.kryptopass.android.vault.VaultRepository?) -> Unit) =
         vaultSyncTask(callback) { vaultSync.repository() }
 
-    private fun vaultSyncPhase(deviceId: DeviceId, enabled: Boolean): String {
+    private fun vaultSyncPhase(
+        deviceId: DeviceId, enabled: Boolean, standing: org.kryptopass.android.sync.SyncStanding,
+    ): String {
         if (!enabled) return "Desactivado"
         // Without a private key Sync stays off; it resumes by itself once a key is added.
-        if (heldFingerprintStrings().isEmpty()) return org.kryptopass.android.ui.VaultSyncPhases.PAUSED_NO_KEYS
-        return when (syncProgressByPeer[deviceId]?.state) {
-            SyncSession.State.COMPLETE -> "Sincronizada"
+        val held = heldFingerprintStrings()
+        if (held.isEmpty()) return org.kryptopass.android.ui.VaultSyncPhases.PAUSED_NO_KEYS
+        if (standing.uncertified.size + standing.revoked.size == held.size) {
+            return org.kryptopass.android.ui.VaultSyncPhases.UNAUTHORIZED
+        }
+        val progress = syncProgressByPeer[deviceId]
+        return when (progress?.state) {
+            // A round between devices no key certifies ends well, having synced nothing.
+            SyncSession.State.COMPLETE ->
+                if (progress.certified) "Sincronizada" else org.kryptopass.android.ui.VaultSyncPhases.WAITING_AUTHORIZATION
             SyncSession.State.RUNNING -> "Sincronizando…"
             SyncSession.State.DISABLED -> "Activa también «Sincronizar bóveda» en Desktop"
             SyncSession.State.FAILED -> "La última ronda falló; se reintentará al reconectar"

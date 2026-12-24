@@ -1,6 +1,7 @@
 package org.kryptopass.android.sync
 
 import okio.ByteString
+import org.kryptopass.sync.KeyTrust
 import org.kryptopass.sync.SyncStore
 import org.kryptopass.sync.TrustSource
 
@@ -8,6 +9,7 @@ import org.kryptopass.sync.TrustSource
 class SyncBinding(
     val store: SyncStore,
     val trust: TrustSource,
+    val keyTrust: KeyTrust,
     val keys: List<ByteString>,
 ) {
     override fun toString(): String = "SyncBinding([redacted])"

@@ -71,6 +71,7 @@ import org.kryptopass.android.vault.LocalVaultEntryCodec
 import org.kryptopass.android.vault.NormalizedIcon
 import org.kryptopass.android.vault.TemplateRules
 import org.kryptopass.android.vault.VaultIcon
+import org.kryptopass.vault.DeletedElsewhere
 import org.kryptopass.vault.ItemRevision
 import okio.ByteString
 import androidx.activity.result.PickVisualMediaRequest
@@ -115,6 +116,8 @@ fun LocalVaultScreen(
     var selectedRevision by remember { mutableStateOf<ByteString?>(null) }
     var conflictEntry by remember { mutableStateOf<LocalVaultEntry?>(null) }
     var conflictReview by remember { mutableStateOf<ConflictReview?>(null) }
+    var showDeleted by remember { mutableStateOf(false) }
+    var deleted by remember { mutableStateOf<List<DeletedElsewhere>?>(null) }
     var handledEditorRequest by remember { mutableIntStateOf(editorRequest) }
     var handledFolderRequest by remember { mutableIntStateOf(folderRequest) }
     var editor by remember { mutableStateOf<LocalVaultEntry?>(null) }
@@ -139,13 +142,15 @@ fun LocalVaultScreen(
                 selectedRevision = null
                 conflictEntry = null
                 conflictReview = null
+                showDeleted = false
+                deleted = null
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(snapshot.unlocked) {
-        if (!snapshot.unlocked) { editor = null; chooseKind = false; chooseTemplate = false; creatingFolder = false; managingFolders = false; movingEntry = null; historyEntry = null; openedRevision = null; history = null; selectedRevision = null; conflictEntry = null; conflictReview = null }
+        if (!snapshot.unlocked) { editor = null; chooseKind = false; chooseTemplate = false; creatingFolder = false; managingFolders = false; movingEntry = null; historyEntry = null; openedRevision = null; history = null; selectedRevision = null; conflictEntry = null; conflictReview = null; showDeleted = false; deleted = null }
         else unlockDialog = false
     }
     LaunchedEffect(editorRequest) {
@@ -202,6 +207,17 @@ fun LocalVaultScreen(
             onOpenPrimary = {
                 gate.requestUnlock("Desbloquea la bóveda principal") { controller.openPrimary() }
             },
+            onDeletedElsewhere = if (snapshot.recoveredVaultId != null) null else {
+                { showDeleted = true; deleted = null; controller.loadDeletedElsewhere { deleted = it } }
+            },
+        )
+        if (showDeleted) DeletedElsewhereDialog(
+            deleted, snapshot.busy, snapshot.error,
+            onDismiss = { showDeleted = false; deleted = null },
+            onRestore = { version ->
+                controller.restoreDeleted(version) { deleted = deleted?.filter { it.version != version }; notify("Elemento restaurado.") }
+            },
+            onForget = { version -> controller.forgetDeleted(version) { deleted = deleted?.filter { it.version != version } } },
         )
     } else if (keyOnly && !manualImport && snapshot.key != null) {
         RealKeyList(snapshot.key!!, notify = notify, openDevices = openDevices)

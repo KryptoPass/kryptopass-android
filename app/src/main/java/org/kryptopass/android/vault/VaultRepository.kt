@@ -7,6 +7,7 @@ import org.kryptopass.openpgp.OpenPgpException
 import org.kryptopass.openpgp.OpenPgpRecipient
 import org.kryptopass.openpgp.UnlockedOpenPgpKey
 import org.kryptopass.sync.SyncIdentity
+import org.kryptopass.vault.DeletedElsewhere
 import org.kryptopass.vault.ItemEdit
 import org.kryptopass.vault.FolderState
 import org.kryptopass.vault.ItemIcon
@@ -201,6 +202,16 @@ class VaultRepository(
     fun restoreRevision(entry: LocalVaultEntry, revision: ByteString, keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) = guarded {
         vault(keys, certificates).restoreRevision(UUID.fromString(entry.id), entry.expectedSyncHeads, revision)
     }
+
+    /** Items other devices deleted that the open keys can still restore, newest first. */
+    fun deletedElsewhere(keys: List<UnlockedOpenPgpKey>): List<DeletedElsewhere> =
+        vault(keys, emptyMap()).deletedElsewhere().sortedByDescending { it.deletedAtMillis }
+
+    fun restoreDeleted(version: ByteString, keys: List<UnlockedOpenPgpKey>, certificates: Map<String, ByteArray>) = guarded {
+        vault(keys, certificates).restoreDeleted(version)
+    }
+
+    fun forgetDeleted(version: ByteString) = store.forgetRecoverable(version)
 
     internal fun openConflict(entry: LocalVaultEntry, keys: List<UnlockedOpenPgpKey>, folders: List<LocalFolder>): ConflictReview {
         val vault = vault(keys, emptyMap())

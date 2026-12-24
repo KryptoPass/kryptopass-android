@@ -5,6 +5,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
+import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import org.kryptopass.android.pairing.PairingIdentityStore
@@ -15,6 +16,9 @@ import org.kryptopass.android.security.SecurityResult
 import org.kryptopass.android.vault.VaultRepository
 import org.kryptopass.devicecore.DeviceId
 import org.kryptopass.peers.DeviceIdentity
+import org.kryptopass.sync.Certificate
+import org.kryptopass.sync.Revocation
+import org.kryptopass.sync.Statements
 import org.kryptopass.sync.SyncError
 import org.kryptopass.sync.SyncException
 import org.kryptopass.sync.SyncIdentity
@@ -32,9 +36,13 @@ import java.io.File
 class VaultSync(
     private val context: Context,
     private val profile: ProfileId,
-    /** The keys this phone holds, which it syncs with every peer it enabled. */
-    private val heldKeys: () -> List<String>,
-) : AutoCloseable {
+    /**
+     * Fingerprint and public certificate of the keys this phone holds, which it syncs with every peer it
+     * enabled; null when they cannot be read.
+     */
+    private val heldKeys: () -> Map<String, ByteArray>?,
+) : AutoCloseable, DeviceAuthority {
+    private val keyTrust = KeyringTrust(heldKeys)
     private var store: AndroidVaultStore? = null
     private var repository: VaultRepository? = null
     private var closed = false
@@ -46,13 +54,13 @@ class VaultSync(
     @Synchronized
     fun binding(peer: DeviceId): SyncBinding? {
         if (!enabled(peer)) return null
-        val keys = heldKeys().map { it.decodeHex() }
+        val keys = held().map { it.decodeHex() }
         if (keys.isEmpty()) return null
         return withIdentity(peer) { identity ->
             val local = syncPublicIdentity(identity.publicIdentity())
             val peers = TrustRepository(context, profile, local.deviceId.toByteArray())
             peers.validateExistingProfile()
-            SyncBinding(openStore(), PairingSyncTrustSource(local, peers), keys)
+            SyncBinding(openStore(), PairingSyncTrustSource(local, peers), keyTrust, keys)
         }
     }
 
@@ -103,6 +111,58 @@ class VaultSync(
             val local = syncPublicIdentity(identity.publicIdentity())
             return VaultRepository(openStore(), ProfileSyncIdentity(context, profile, local)).also { repository = it }
         }
+    }
+
+    /** What the held keys say about this device and [peer]. */
+    @Synchronized
+    fun standing(peer: DeviceId): SyncStanding {
+        val known = openStore().statements()
+        val local = localIdentity().deviceId
+        val held = held()
+        return SyncStanding(
+            uncertified = held - known.certifying(local).toSet() - known.revoking(local).toSet(),
+            revoked = held.filter { it in known.revoking(local) },
+            peerKeys = known.certifying(peer.copyBytes().toByteString()).filter { it in held },
+            setAside = openStore().setAsideFrom(peer.copyBytes().toByteString()),
+        )
+    }
+
+    @Synchronized
+    override fun certify(fingerprint: String, sign: StatementSigner) {
+        val device = localIdentity()
+        val known = openStore().statements()
+        if (fingerprint in known.revoking(device.deviceId)) throw DeviceRevokedException()
+        if (fingerprint in known.certifying(device.deviceId)) return
+        val key = fingerprint.decodeHex()
+        val now = System.currentTimeMillis()
+        val signature = sign(Certificate.message(device, key, now)).toByteString()
+        openStore().addStatements(Statements(certificates = listOf(Certificate(device, key, now, signature))))
+        android.util.Log.i("KryptoPassSync", "This device was certified for a key")
+    }
+
+    @Synchronized
+    override fun certifying(device: ByteString): List<String> {
+        val held = held()
+        return openStore().statements().certifying(device).filter { it in held }
+    }
+
+    @Synchronized
+    override fun revoke(device: ByteString, fingerprint: String, sign: StatementSigner) {
+        val key = fingerprint.decodeHex()
+        val now = System.currentTimeMillis()
+        val signature = sign(Revocation.message(device, key, now)).toByteString()
+        openStore().revokeDevice(
+            Revocation(device, key, now, signature), ProfileSyncIdentity(context, profile, localIdentity()), now,
+        )
+        android.util.Log.i("KryptoPassSync", "The certificate of a device was revoked")
+    }
+
+    private fun held(): List<String> = heldKeys()?.keys?.toList() ?: throw SyncException(SyncError.STORAGE)
+
+    private fun localIdentity(): SyncPublicIdentity {
+        check(!closed) { "vault_sync_closed" }
+        val identity = ensureIdentity() ?: error("vault_sync_profile_unavailable")
+        return identity.use { syncPublicIdentity(it.publicIdentity()) }
     }
 
     /** The caller must drain sessions borrowing the store before releasing it. */
@@ -188,6 +248,24 @@ class VaultSync(
         private val MARKER_FILE_NAME = Regex("[0-9a-f]{64}\\.bind(?:\\.(?:new|bak))?")
     }
 }
+
+/** How this device and a peer stand with the held keys. */
+class SyncStanding(
+    /** Held keys that do not certify this device yet. */
+    val uncertified: List<String>,
+    /** Held keys that took back this device's certificate. */
+    val revoked: List<String>,
+    /** Held keys that certify the peer. */
+    val peerKeys: List<String>,
+    /** Changes the peer brought that were not applied, for lack of proof or permission. */
+    val setAside: Int,
+)
+
+private fun Statements.revoking(device: ByteString): List<String> =
+    revocations.filter { it.device == device }.map { it.key.fingerprint() }
+
+private fun Statements.certifying(device: ByteString): List<String> =
+    certificates.filter { it.device.deviceId == device }.map { it.key.fingerprint() } - revoking(device).toSet()
 
 /** Loads the pairing identity for each signature; nothing private outlives the call. */
 private class ProfileSyncIdentity(

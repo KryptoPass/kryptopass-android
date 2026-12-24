@@ -98,6 +98,8 @@ class ConnectionOwner private constructor(context: Context) : AutoCloseable {
     fun connectionInfo(deviceId: DeviceId) = controller.connectionInfo(deviceId)
     fun syncProgress(deviceId: DeviceId): SyncSession.Progress? = controller.syncProgress(deviceId)
 
+    val deviceAuthority: org.kryptopass.android.sync.DeviceAuthority get() = controller.vaultSync
+
     fun vaultSyncStatus(deviceId: DeviceId, callback: (org.kryptopass.android.ui.VaultSyncStatus?) -> Unit) =
         controller.vaultSyncStatus(deviceId, callback)
     fun activateVaultSync(deviceId: DeviceId) = controller.activateVaultSync(deviceId)

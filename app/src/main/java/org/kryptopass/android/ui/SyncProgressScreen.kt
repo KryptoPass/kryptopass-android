@@ -36,6 +36,7 @@ internal fun syncVisual(sync: SyncActivity.Snapshot): SyncVisual {
         !sync.connected -> SyncVisual(Icons.Outlined.CloudOff, "Sin conexión con Desktop", extended.textSecondary, false)
         !sync.syncEnabled -> SyncVisual(Icons.Outlined.SyncDisabled, "Sync no está activado", extended.textSecondary, false)
         sync.busy -> SyncVisual(Icons.Outlined.CloudSync, "Sincronizando", extended.accent, true)
+        !sync.certified -> SyncVisual(Icons.Outlined.SyncProblem, "Falta autorización", extended.textSecondary, false)
         sync.pendingToReceive > 0 -> SyncVisual(Icons.Outlined.CloudDownload, "Cambios por recibir", extended.accent, false)
         else -> SyncVisual(Icons.Outlined.CloudDone, "Todo al día", Color(0xFF10B981), false)
     }
@@ -70,6 +71,7 @@ fun SyncProgressScreen() {
         sync.reloading -> "Actualizando la bóveda con lo recibido"
         sync.running -> sync.phase ?: "Sincronizando"
         sync.settling -> "Esperando más cambios"
+        !sync.certified -> "Autoriza ambos dispositivos en Dispositivos → tu equipo → Sincronización."
         sync.pendingToReceive > 0 -> "${sync.pendingToReceive} cambios de Desktop esperan la próxima ronda"
         else -> sync.lastRoundAtMillis?.let { "Última sincronización ${relative(now - it)}" } ?: "Conectado con Desktop"
     }
@@ -113,7 +115,7 @@ fun SyncProgressScreen() {
         SectionTitle("Estado")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile("Cambios en el teléfono", sync.localRevisions.toString(), Modifier.weight(1f))
-            StatTile("Cambios en Desktop", sync.remoteRevisions.toString(), Modifier.weight(1f))
+            StatTile("Sin autorizar", sync.setAside.toString(), Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile("Recibidos en esta conexión", sync.receivedThisSession.toString(), Modifier.weight(1f))

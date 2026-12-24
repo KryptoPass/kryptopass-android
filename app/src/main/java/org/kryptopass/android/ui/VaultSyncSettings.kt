@@ -35,6 +35,7 @@ internal fun VaultSyncSettings(
     var refreshTick by remember { mutableIntStateOf(0) }
     var retrying by remember { mutableStateOf(false) }
     var unlockingKey by remember { mutableStateOf<String?>(null) }
+    var authorizing by remember { mutableStateOf<List<String>?>(null) }
     val activity = remember(context) { context.fragmentActivity() }
     val authenticate: AuthenticateVault = { crypto -> authenticateVault(activity, crypto) }
     LaunchedEffect(vault.openFingerprints, unlockingKey) {
@@ -97,12 +98,16 @@ internal fun VaultSyncSettings(
                     val phase = status?.phase.orEmpty()
                     when {
                         working -> DeviceStateHeader("Aplicando cambio", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
+                        phase == VaultSyncPhases.UNAUTHORIZED -> DeviceStateHeader(phase, Icons.Outlined.SyncProblem, DeviceTone.NEGATIVE,
+                            if (status?.uncertified.isNullOrEmpty()) "Tu clave revocó su acceso." else null)
                         retrying -> DeviceStateHeader("Reintentando…", Icons.Outlined.Sync, DeviceTone.ACCENT, busy = true)
                         !connected -> DeviceStateHeader("Sin conexión con el dispositivo",
                             Icons.Outlined.CloudOff, DeviceTone.NEUTRAL, "Se reintenta sola al reconectar.")
                         phase == VaultSyncPhases.DESKTOP_NOT_ENABLED -> DeviceStateHeader(
                             "El otro dispositivo no sincroniza", Icons.Outlined.Devices, DeviceTone.ACCENT,
                             VaultSyncPhases.DESKTOP_NOT_ENABLED + " Actívala allí: Dispositivos → este teléfono → Sincronización.")
+                        phase == VaultSyncPhases.WAITING_AUTHORIZATION -> DeviceStateHeader(phase, Icons.Outlined.Devices, DeviceTone.ACCENT,
+                            "Activa la sincronización allí con la misma clave.")
                         phase == VaultSyncPhases.WAITING_RESPONSE || phase == VaultSyncPhases.WAITING_DESKTOP ->
                             DeviceStateHeader(VaultSyncPhases.WAITING_RESPONSE, Icons.Outlined.CloudSync, DeviceTone.NEUTRAL, busy = true)
                         false -> DeviceStateHeader("En pausa", Icons.Outlined.CloudOff, DeviceTone.NEUTRAL,
@@ -128,7 +133,11 @@ internal fun VaultSyncSettings(
                             }
                         }
                     })
-                    if (phase != "Sincronizada" && phase != "Sincronizando…") {
+                    val missing = status?.uncertified.orEmpty()
+                    if (phase == VaultSyncPhases.UNAUTHORIZED) {
+                        if (missing.isNotEmpty()) KryptoButton("Autorizar", Icons.Outlined.Key,
+                            enabled = !working && !vault.busy, onClick = { authorizing = missing }, kind = ButtonKind.Primary)
+                    } else if (phase != "Sincronizada" && phase != "Sincronizando…") {
                         KryptoButton("Reintentar", Icons.Outlined.Refresh, enabled = !working && !retrying, onClick = {
                                 retrying = true
                                 bridge.retry(deviceId) { refreshTick++ }
@@ -144,8 +153,12 @@ internal fun VaultSyncSettings(
                         if (working) null else "Mantén tus cambios actualizados entre ambos equipos.", busy = working)
                     KryptoButton("Activar sincronización", Icons.Outlined.Sync,
                         enabled = !working && !vault.busy, onClick = {
+                          val pending = status?.uncertified.orEmpty()
+                          if (pending.size + status?.revoked.orEmpty().size == vault.keys.size && pending.isNotEmpty()) {
+                              authorizing = pending
+                          }
                           // Locked: ask for the passphrase here, then run the same action once.
-                          gate.requestUnlock("Desbloquea la bóveda para activar la sincronización") {
+                          else gate.requestUnlock("Desbloquea la bóveda para activar la sincronización") {
                             working = true
                             error = null
                             bridge.activate(deviceId)
@@ -169,13 +182,30 @@ internal fun VaultSyncSettings(
                                 (if (card.email.isNotEmpty()) card.email + " · " else "") + "…" + summary.fingerprint.takeLast(16),
                                 style = MaterialTheme.typography.labelSmall,
                             )
+                            val standing = when {
+                                !enabled -> null
+                                summary.fingerprint in status?.revoked.orEmpty() -> "Acceso de este teléfono revocado"
+                                summary.fingerprint in status?.uncertified.orEmpty() -> "Este teléfono no está autorizado"
+                                summary.fingerprint !in status?.peerKeys.orEmpty() -> "Falta la autorización del otro dispositivo"
+                                else -> null
+                            }
+                            standing?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = deviceToneColor(DeviceTone.NEUTRAL)) }
                         }
                         StatusChip(if (open) "Desbloqueada" else "Bloqueada")
+                        if (enabled && summary.fingerprint in status?.uncertified.orEmpty()) {
+                            TextButton(onClick = { authorizing = listOf(summary.fingerprint) }, enabled = !vault.busy) { Text("Autorizar") }
+                        }
                         if (!open) TextButton(onClick = { unlockingKey = summary.fingerprint }, enabled = !vault.busy) {
                             Text("Desbloquear")
                         }
                     }
                 }
+                val setAside = status?.setAside ?: 0
+                if (setAside > 0) Text(
+                    if (setAside == 1) "No se aplicó 1 cambio de este dispositivo: le falta autorización."
+                    else "No se aplicaron $setAside cambios de este dispositivo: les falta autorización.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 if (vault.unlocked) {
                     val opened = vault.entries.count { it.unavailableReason == null }
                     val locked = vault.entries.count {
@@ -195,6 +225,19 @@ internal fun VaultSyncSettings(
                         tint = deviceToneColor(DeviceTone.NEGATIVE))
                     Text(message, color = deviceToneColor(DeviceTone.NEGATIVE), style = MaterialTheme.typography.bodySmall)
                 }
+            }
+        }
+    }
+    authorizing?.let { keys ->
+        KeySignatureDialog(vaultController, "Autorizar este teléfono",
+            if (keys.size == 1) "Contraseña de la clave …" + keys.single().takeLast(16) else "Contraseña de tu clave",
+            "Autorizar", onDismiss = { authorizing = null }) { passphrase ->
+            if (bridge == null) passphrase.fill('\u0000')
+            else vaultController.certifyDevice(keys, passphrase, authenticate, bridge.authority) {
+                authorizing = null
+                error = null
+                bridge.activate(deviceId)
+                refreshTick++
             }
         }
     }

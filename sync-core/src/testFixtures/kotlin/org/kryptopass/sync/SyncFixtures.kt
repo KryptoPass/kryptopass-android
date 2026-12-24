@@ -41,18 +41,87 @@ class TestTrust(vararg identities: SyncPublicIdentity) : TrustSource {
     override fun lookup(deviceId: ByteString): SyncPublicIdentity? = known[deviceId]
 }
 
+/**
+ * A keyring where a "signature" is a hash with the key's name: enough to tell who signed what, as nobody
+ * here forges one but the tests that say so.
+ */
+class TestKeys(vararg keys: ByteString) : KeyTrust {
+    val known = keys.toMutableSet()
+    val accepted = keys.toMutableSet()
+    val revoked = HashSet<ByteString>()
+
+    override fun verify(key: ByteString, message: ByteArray, signature: ByteString): Boolean =
+        key in known && signature == sign(key, message)
+
+    override fun isRevoked(key: ByteString): Boolean = key in revoked
+
+    override fun isAccepted(key: ByteString): Boolean = key in accepted
+
+    companion object {
+        fun sign(key: ByteString, message: ByteArray): ByteString = (key.toByteArray() + message).bytes().sha256()
+    }
+}
+
+fun certificate(device: SyncIdentity, key: ByteString): Certificate {
+    val identity = device.publicIdentity
+    return Certificate(identity, key, 1, TestKeys.sign(key, Certificate.message(identity, key, 1)))
+}
+
+fun revocation(device: SyncIdentity, key: ByteString): Revocation {
+    val id = device.publicIdentity.deviceId
+    return Revocation(id, key, 2, TestKeys.sign(key, Revocation.message(id, key, 2)))
+}
+
+/** What [keys] say when they certified every one of [devices]. */
+fun authorityFor(keys: List<ByteString>, vararg devices: SyncIdentity): Authority = Authority.of(
+    Statements(certificates = devices.flatMap { device -> keys.map { certificate(device, it) } }),
+    TestKeys(*keys.toTypedArray()),
+)
+
+/** Stores what the store's keyring verifies, as a session does. */
+fun SyncStore.learn(keys: KeyTrust, certificates: List<Certificate>, revocations: List<Revocation> = emptyList()) =
+    addStatements(Statements(certificates, revocations).verifiedNews(statements(), keys))
+
+/** Hands [batch] to this store as a session with [peer] does. */
+fun SyncStore.receive(batch: Batch, peer: SyncIdentity, keys: KeyTrust): ApplyOutcome {
+    val authority = Authority.of(statements(), keys)
+    verifyBatch(batch, authority)
+    return apply(batch, peer.publicIdentity.deviceId, authority)
+}
+
 /** An in-memory [SyncStore] applying the same rules as the real ones. */
 open class MemorySyncStore : SyncStore {
     protected val versions = TreeMap<ByteString, Version>(UNSIGNED_BYTES)
     protected val deletions = TreeMap<ByteString, Deletion>(UNSIGNED_BYTES)
     protected val blobs = TreeMap<ByteString, ByteString>(UNSIGNED_BYTES)
     private val shared = HashMap<ByteString, MutableSet<ByteString>>()
+    private var known = Statements()
+    private val waiting = LinkedHashMap<ByteString, SetAside>()
+
+    val reasons: List<Reason> get() = waiting.values.map { it.reason }
+
+    private val view = object : StoreView {
+        override fun versionMeta(id: ByteString) = versions[id]?.let { it.recordId to it.hash() }
+        override fun recipients(version: ByteString) = versions.getValue(version).recipients
+        override fun heads(record: ByteString) = headsOf(record)
+        override fun deletionHash(record: ByteString) = deletions[record]?.hash()
+        override fun hasBlob(hash: ByteString) = hash in blobs
+    }
+
+    protected fun headsOf(record: ByteString): List<ByteString> {
+        val mine = versions.values.filter { it.recordId == record }
+        val parents = mine.flatMapTo(HashSet()) { version -> version.parents.map { it.versionId } }
+        return mine.map { it.versionId }.filter { it !in parents }.sortedWith(UNSIGNED_BYTES)
+    }
 
     override fun index(): StoreIndex = StoreIndex(
-        versions.values.map {
-            VersionMeta(it.recordKind, it.recordId, it.versionId, it.hash(), it.parents, it.recipients, it.blobs())
+        versions.values.map { version ->
+            VersionMeta(
+                version.recordKind, version.recordId, version.versionId, version.author, version.hash(),
+                version.parents.map { it.versionId }, version.recipients, version.blobs(),
+            )
         },
-        deletions.values.map { DeletionMeta(it.recordKind, it.recordId, it.hash(), it.recipients) },
+        deletions.values.map { DeletionMeta(it.recordKind, it.recordId, it.author, it.hash(), it.recipients) },
     )
 
     override fun objectCount(): Int = versions.size + deletions.size
@@ -65,15 +134,38 @@ open class MemorySyncStore : SyncStore {
 
     override fun sharedRecords(peer: ByteString): Set<ByteString> = shared[peer].orEmpty()
 
-    override fun apply(batch: Batch, peer: ByteString): ApplyOutcome {
-        val plan = planApply(
-            object : StoreView {
-                override fun versionMeta(id: ByteString) = versions[id]?.let { it.recordId to it.hash() }
-                override fun deletionHash(record: ByteString) = deletions[record]?.hash()
-                override fun hasBlob(hash: ByteString) = hash in blobs
-            },
-            batch,
-        )
+    override fun statements(): Statements = known
+
+    override fun addStatements(news: Statements) {
+        known = Statements(known.certificates + news.certificates, known.revocations + news.revocations)
+    }
+
+    override fun isSetAside(hash: ByteString): Boolean = hash in waiting
+
+    override fun apply(batch: Batch, peer: ByteString, authority: Authority): ApplyOutcome {
+        val records = batch.deletions.map { it.recordId } + batch.versions.map { it.recordId }
+        val plan = planApply(view, authority, batch, waiting.values.filter { it.record in records })
+        plan.setAside.forEach { waiting[it.hash] = it }
+        markShared(peer, plan.exchanged.toList())
+        carryOut(plan)
+        return plan.outcome
+    }
+
+    override fun reconsider(authority: Authority): ApplyOutcome {
+        var inserted = 0
+        for (record in waiting.values.map { it.record }.distinct()) {
+            val plan = planApply(view, authority, Batch(), waiting.values.filter { it.record == record })
+            carryOut(plan)
+            inserted += plan.outcome.inserted
+        }
+        return ApplyOutcome(inserted, 0)
+    }
+
+    private fun carryOut(plan: ApplyPlan) {
+        plan.released.forEach(waiting::remove)
+        for ((hash, reason) in plan.stillWaiting) {
+            waiting[hash] = waiting.getValue(hash).let { SetAside(it.hash, it.batch, reason) }
+        }
         plan.deletions.forEach {
             purge(it.recordId)
             deletions[it.recordId] = it
@@ -81,8 +173,13 @@ open class MemorySyncStore : SyncStore {
         blobs.putAll(plan.blobs)
         plan.versions.forEach { versions[it.versionId] = it }
         if (plan.deletions.isNotEmpty()) collect()
-        markShared(peer, batch.deletions.map { it.recordId } + batch.versions.map { it.recordId })
-        return ApplyOutcome(plan.deletions.size + plan.versions.size, plan.skipped)
+    }
+
+    fun revokeDevice(revocation: Revocation, identity: SyncIdentity, nowMillis: Long) {
+        val again = endorse(this, revocation, identity, nowMillis)
+        again.versions.forEach { versions[it.versionId] = it }
+        again.deletions.forEach { deletions[it.recordId] = it }
+        addStatements(Statements(revocations = listOf(revocation)))
     }
 
     override fun markShared(peer: ByteString, records: List<ByteString>) {

@@ -6,6 +6,8 @@ import java.util.ArrayDeque
 import okio.ByteString
 import org.kryptopass.core.protocol.ProtocolLimits
 import org.kryptopass.protocol.v1.AckStatus
+import org.kryptopass.protocol.v1.DeviceCertificate
+import org.kryptopass.protocol.v1.DeviceRevocation
 import org.kryptopass.protocol.v1.MessageType
 import org.kryptopass.protocol.v1.SyncAck
 import org.kryptopass.protocol.v1.SyncChunk
@@ -14,6 +16,7 @@ import org.kryptopass.protocol.v1.SyncHead
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyncTrust
 import org.kryptopass.protocol.v1.SyncWanted
 
 /** Fixed, redacted terminal reason for one authenticated sync round. */
@@ -22,6 +25,7 @@ enum class SyncSessionFailure {
     INVALID_BINDING,
     UNTRUSTED_PEER,
     INVALID_HELLO,
+    INVALID_TRUST,
     INVALID_MANIFEST,
     INVALID_REQUEST,
     INVALID_TRANSFER,
@@ -29,7 +33,6 @@ enum class SyncSessionFailure {
     TIMEOUT,
     STORAGE,
     LIMIT_EXCEEDED,
-    UNTRUSTED_AUTHOR,
     INTERNAL,
     ;
 
@@ -41,10 +44,11 @@ class SyncSession(
     private val binding: Binding,
     private val monotonicNanos: () -> Long = System::nanoTime,
 ) : AutoCloseable {
-    /** All trust and store inputs are borrowed; closing this engine never closes either one. */
+    /** All store, trust and keyring inputs are borrowed; closing this engine never closes any. */
     class Binding(
         val store: SyncStore,
         val trust: TrustSource,
+        val keyTrust: KeyTrust,
         localDeviceId: ByteString,
         authenticatedPeerDeviceId: ByteString,
         val expectedPeerIdentity: SyncPublicIdentity,
@@ -73,7 +77,6 @@ class SyncSession(
         val state: State,
         /** Frozen local snapshot size, before any revisions received in this round. */
         val localRevisionCount: Int,
-        val remoteRevisionCount: Int,
         val localHeadCount: Int,
         val remoteHeadCount: Int,
         val receivedRevisionCount: Int,
@@ -83,6 +86,12 @@ class SyncSession(
         val acknowledgedRevisionCount: Int,
         /** Revisions newly committed in this round, excluding objects already stored. */
         val receivedUniqueRevisionCount: Int,
+        /** Heads of the peer still to receive. */
+        val missingHeadCount: Int,
+        /** Received objects kept out of the vault for lack of proof or permission. */
+        val setAsideCount: Int,
+        /** Whether some key certifies both devices; nothing is offered otherwise. */
+        val certified: Boolean,
     )
 
     private enum class Phase {
@@ -105,8 +114,8 @@ class SyncSession(
 
     private class FrozenSnapshot(
         val id: ByteString,
-        /** Everything stored, routed or not, to notice writes made meanwhile. */
-        val storedCount: Int,
+        /** Who signed anything offered to this peer. */
+        val authors: Set<ByteString>,
         /** Objects offered to this peer. */
         val objectCount: Int,
         val heads: List<Head>,
@@ -172,9 +181,19 @@ class SyncSession(
     private var snapshot: FrozenSnapshot? = null
     private var remoteSnapshotId: ByteString? = null
     private var remoteHeads = emptyList<Head>()
-    private var remoteKnownRevisionCount = 0
     private var remoteSyncHelloSeen = false
     private var remoteManifestSeen = false
+    private var remoteTrustSeen = false
+    private var remoteTrustNextPage = 0
+    private val remoteCertificates = ArrayList<Certificate>()
+    private val remoteRevocations = ArrayList<Revocation>()
+    private var localIdentity: SyncPublicIdentity? = null
+    /** The statements [authority] comes from; null before the first look. */
+    private var known: Statements? = null
+    /** Who may write, from the statements in the store. */
+    private var authority = Authority()
+    /** Keys both devices are certified for: the only ones that route anything. */
+    private var certifiedKeys = emptyList<ByteString>()
     // Streamed manifest pages accumulate here until the final page arrives.
     private var remoteManifestNextPage = 0
     private val remoteHeadKeys = HashMap<Pair<ByteString, ByteString?>, Head>()
@@ -206,6 +225,10 @@ class SyncSession(
     private var nextLedgerCheckNanos = 0L
     private var roundBaselineRevisionCount = 0
     private var receivedUniqueRevisionCount = 0
+    /** Objects and statements this round stored after its snapshot was frozen. */
+    private var roundInsertedCount = 0
+    private var missingHeadCount = 0
+    private var setAsideCount = 0
     private var lastLocalRoundStartedAtNanos: Long? = null
     private val roundStartTimes = ArrayDeque<Long>()
     private var roundNumber = 0L
@@ -220,11 +243,11 @@ class SyncSession(
 
     private fun diagnosticState(): String =
         "round=$roundNumber state=${stateValue.name} phase=${phase.name} " +
-            "local=$localRevisionCount remote=$remoteKnownRevisionCount " +
+            "local=$localRevisionCount certified=${certifiedKeys.size} " +
             "local_heads=$localHeadCount remote_heads=$remoteHeadCount " +
             "manifest_pages=$remoteManifestNextPage queued=${outbound.size} " +
             "receive_done=$receiveFinished awaiting_ack=${awaitingAck != null} " +
-            "received=$receivedRevisionCount sent=$sentRevisionCount " +
+            "received=$receivedRevisionCount set_aside=$setAsideCount sent=$sentRevisionCount " +
             "inbound_chunks=${activeInbound?.nextChunk ?: 0} " +
             "outbound_chunks=${activeOutbound?.nextChunk ?: 0} " +
             "pending_round=$pendingRoundRequest " +
@@ -293,6 +316,8 @@ class SyncSession(
             when (type) {
                 MessageType.MESSAGE_TYPE_SYNC_HELLO -> onSyncHello(payload as? SyncHello
                     ?: return fail(SyncSessionFailure.INVALID_HELLO))
+                MessageType.MESSAGE_TYPE_SYNC_TRUST -> onTrust(payload as? SyncTrust
+                    ?: return fail(SyncSessionFailure.INVALID_TRUST))
                 MessageType.MESSAGE_TYPE_SYNC_MANIFEST -> onManifest(payload as? SyncManifest
                     ?: return fail(SyncSessionFailure.INVALID_MANIFEST))
                 MessageType.MESSAGE_TYPE_SYNC_REQUEST -> onRequest(payload as? SyncRequest
@@ -398,7 +423,6 @@ class SyncSession(
     fun progress(): Progress = Progress(
         state = stateValue,
         localRevisionCount = localRevisionCount,
-        remoteRevisionCount = remoteKnownRevisionCount,
         localHeadCount = localHeadCount,
         remoteHeadCount = remoteHeadCount,
         receivedRevisionCount = receivedRevisionCount,
@@ -407,6 +431,9 @@ class SyncSession(
         sentBatchCount = sentBatchCount,
         acknowledgedRevisionCount = acknowledgedRevisionCount,
         receivedUniqueRevisionCount = receivedUniqueRevisionCount,
+        missingHeadCount = missingHeadCount,
+        setAsideCount = setAsideCount,
+        certified = certifiedKeys.isNotEmpty(),
     )
 
     /** Drops volatile metadata and transfer buffers; the borrowed store remains open. */
@@ -433,16 +460,34 @@ class SyncSession(
         }
         val localTrusted = binding.trust.lookup(localId)
         if (localTrusted?.deviceId != localId) {
-            throw SyncException(SyncError.UNKNOWN_AUTHOR)
+            throw SyncException(SyncError.INVALID_STORE)
         }
+        localIdentity = localTrusted
     }
 
+    /** Objects and statements stored: a new certificate also starts a round. */
+    private fun storedCount(): Int = binding.store.objectCount() + binding.store.statements().size
+
+    /** Freezes what this side offers. A write committed meanwhile belongs to the next round. */
     private fun freezeLocalSnapshot(): FrozenSnapshot {
-        val index = binding.store.index()
-        val storedCount = index.versions.size + index.deletions.size
-        if (storedCount > SYNC_MAX_OBJECTS) throw SyncException(SyncError.LIMIT_EXCEEDED)
+        // Counted before reading, so a write made meanwhile shows as a change.
+        roundBaselineRevisionCount = storedCount()
+        roundInsertedCount = 0
+        val stored = binding.store.index()
+        if (stored.versions.size + stored.deletions.size > SYNC_MAX_OBJECTS) {
+            throw SyncException(SyncError.LIMIT_EXCEEDED)
+        }
         val shared = binding.store.sharedRecords(binding.authenticatedPeerDeviceId)
-        val routed = route(index, binding.keys, shared)
+        val index = if (certifiedKeys.isEmpty()) {
+            StoreIndex(emptyList(), emptyList())
+        } else {
+            vouched(stored, authority)
+        }
+        val routed = route(index, certifiedKeys, shared)
+        val records = routed.heads.mapTo(HashSet()) { it.recordId }
+        val authors = HashSet<ByteString>()
+        index.versions.forEach { if (it.recordId in records) authors += it.author }
+        index.deletions.forEach { if (it.recordId in records) authors += it.author }
         val deletions = routed.heads.count { it.versionId == null }
         val headKeys = HashMap<Pair<ByteString, ByteString?>, Head>(routed.heads.size)
         for (head in routed.heads) {
@@ -452,7 +497,7 @@ class SyncSession(
         }
         return FrozenSnapshot(
             id = freshId(),
-            storedCount = storedCount,
+            authors = authors,
             objectCount = routed.versions.size + deletions,
             heads = routed.heads,
             headKeys = headKeys,
@@ -466,18 +511,27 @@ class SyncSession(
             fail(SyncSessionFailure.INVALID_HELLO)
             return
         }
-        val frozen = snapshot
-        if (frozen == null) {
-            fail(SyncSessionFailure.INVALID_STATE)
-            return
-        }
         if (!isValidRemoteSyncHello(hello)) {
             fail(SyncSessionFailure.INVALID_HELLO)
             return
         }
-        remoteKnownRevisionCount = hello.known_object_count.toInt()
         remoteSyncHelloSeen = true
         phase = Phase.WAIT_MANIFESTS
+        val presented = StatementCodec.decode(hello.certificates, emptyList())
+        if (presented.certificates.any { it.device != binding.expectedPeerIdentity }) {
+            fail(SyncSessionFailure.INVALID_HELLO)
+            return
+        }
+        learn(presented)
+        certifiedKeys = binding.keys.filter {
+            authority.isCertified(binding.localDeviceId, it) &&
+                authority.isCertified(binding.authenticatedPeerDeviceId, it)
+        }
+        val frozen = freezeLocalSnapshot()
+        snapshot = frozen
+        localRevisionCount = frozen.objectCount
+        localHeadCount = frozen.heads.size
+        queueTrust(frozen)
         // Stream the manifest in fixed-size pages so no message grows with the
         // store. An empty manifest still sends one empty final page.
         val pages = frozen.heads.map(::wireHead).chunked(SYNC_MANIFEST_PAGE_HEADS).ifEmpty { listOf(emptyList()) }
@@ -494,7 +548,92 @@ class SyncSession(
                 ),
             )
         }
-        tryBeginTransfer()
+    }
+
+    /** Verifies and stores what a peer says about devices, and decides again what waited for it. */
+    private fun learn(statements: Statements) {
+        refreshAuthority()
+        val news = statements.verifiedNews(known ?: Statements(), binding.keyTrust)
+        if (news.isEmpty()) return
+        binding.store.addStatements(news)
+        roundInsertedCount += news.size
+        refreshAuthority()
+    }
+
+    /**
+     * Takes the statements stored since the last look, by this session or another handle, so a
+     * revocation counts at once in every live session.
+     */
+    private fun refreshAuthority() {
+        val stored = binding.store.statements()
+        if (stored == known) return
+        authority = Authority.of(stored, binding.keyTrust)
+        known = stored
+        roundInsertedCount += binding.store.reconsider(authority).inserted
+    }
+
+    /**
+     * Sends who wrote what the manifest will offer, and every statement of the keys synced with the
+     * peer. A peer without a certificate gets none.
+     */
+    private fun queueTrust(frozen: FrozenSnapshot) {
+        val stored = if (certifiedKeys.isEmpty()) Statements() else binding.store.statements()
+        fun relevant(device: ByteString, key: ByteString) = key in certifiedKeys || device in frozen.authors
+        // Revocations first: they must arrive even if the limit cuts the rest.
+        val messages: List<Message<*, *>> =
+            stored.revocations.filter { relevant(it.device, it.key) }.map(StatementCodec::encode) +
+                stored.certificates.filter { relevant(it.device.deviceId, it.key) }.map(StatementCodec::encode)
+        val pages = arrayListOf(ArrayList<Message<*, *>>())
+        var bytes = 0
+        for (message in messages.take(SYNC_MAX_STATEMENTS)) {
+            val size = STATEMENT_OVERHEAD + message.encode().size
+            if (pages.last().size >= ProtocolLimits.MAX_TRUST_PAGE_STATEMENTS ||
+                bytes + size > ProtocolLimits.MAX_FRAGMENT_SIZE
+            ) {
+                pages += ArrayList<Message<*, *>>()
+                bytes = 0
+            }
+            bytes += size
+            pages.last() += message
+        }
+        pages.forEachIndexed { index, page ->
+            enqueue(
+                Queued(
+                    MessageType.MESSAGE_TYPE_SYNC_TRUST,
+                    SyncTrust(
+                        certificates = page.filterIsInstance<DeviceCertificate>(),
+                        revocations = page.filterIsInstance<DeviceRevocation>(),
+                        page_index = index,
+                        last_page = index == pages.lastIndex,
+                    ),
+                ),
+            )
+        }
+    }
+
+    private fun onTrust(trust: SyncTrust) {
+        if (phase != Phase.WAIT_MANIFESTS || remoteTrustSeen || trust.page_index != remoteTrustNextPage) {
+            fail(SyncSessionFailure.INVALID_TRUST)
+            return
+        }
+        val page = StatementCodec.decode(trust.certificates, trust.revocations)
+        if (page.isEmpty() && !trust.last_page) {
+            fail(SyncSessionFailure.INVALID_TRUST)
+            return
+        }
+        remoteTrustNextPage++
+        remoteCertificates += page.certificates
+        remoteRevocations += page.revocations
+        if (remoteCertificates.size + remoteRevocations.size > SYNC_MAX_STATEMENTS) {
+            fail(SyncSessionFailure.LIMIT_EXCEEDED)
+            return
+        }
+        if (!trust.last_page) return
+        remoteTrustSeen = true
+        val statements = Statements(remoteCertificates.toList(), remoteRevocations.toList())
+        remoteCertificates.clear()
+        remoteRevocations.clear()
+        learn(statements)
     }
 
     /** Each side routes with its own keys; a different set is not an error. */
@@ -502,10 +641,10 @@ class SyncSession(
         hello.device_id == binding.authenticatedPeerDeviceId &&
             hello.keys.size in 1..SYNC_MAX_RECIPIENTS &&
             hello.keys.all { it.size in setOf(20, 32) && !isAllZero(it) } &&
-            hello.known_object_count in 0L..SYNC_MAX_OBJECTS.toLong()
+            hello.certificates.size <= SYNC_MAX_RECIPIENTS
 
     private fun onManifest(manifest: SyncManifest) {
-        if (!remoteSyncHelloSeen || remoteManifestSeen || phase != Phase.WAIT_MANIFESTS) {
+        if (!remoteTrustSeen || remoteManifestSeen || phase != Phase.WAIT_MANIFESTS) {
             fail(SyncSessionFailure.INVALID_MANIFEST)
             return
         }
@@ -518,14 +657,8 @@ class SyncSession(
             fail(SyncSessionFailure.INVALID_MANIFEST)
             return
         }
-        val frozen = snapshot
-        if (frozen == null) {
-            fail(SyncSessionFailure.INVALID_STATE)
-            return
-        }
-        // Pages accumulate up to what the peer declared in its SyncHello.
-        if (remoteHeads.size + manifest.heads.size > remoteKnownRevisionCount) {
-            fail(SyncSessionFailure.INVALID_MANIFEST)
+        if (remoteHeads.size + manifest.heads.size > SYNC_MAX_OBJECTS) {
+            fail(SyncSessionFailure.LIMIT_EXCEEDED)
             return
         }
         val accumulated = ArrayList(remoteHeads)
@@ -773,12 +906,16 @@ class SyncSession(
                     return
                 }
             }
-            verifyBatch(decoded, binding.trust)
+            refreshAuthority()
+            verifyBatch(decoded, authority)
             // The store applies the batch atomically; no accepted ACK is queued before it returns.
-            val outcome = binding.store.apply(decoded, binding.authenticatedPeerDeviceId)
+            val outcome = binding.store.apply(decoded, binding.authenticatedPeerDeviceId, authority)
             keys.forEach { inboundObjects += it.first }
             receivedRevisionCount += decoded.objects
             receivedUniqueRevisionCount += outcome.inserted
+            roundInsertedCount += outcome.inserted
+            setAsideCount += outcome.setAside
+            missingHeadCount = (missingHeadCount - keys.count { it.first in remoteHeadKeys }).coerceAtLeast(0)
             receivedBatchCount++
             activeInbound = null
             transfer.clear()
@@ -834,6 +971,7 @@ class SyncSession(
             if (!isPresent(head)) missing += head
             if (stateValue != State.RUNNING) return
         }
+        missingHeadCount = missing.size
         val window = missing.take(ProtocolLimits.MAX_REQUESTED_REVISIONS)
         requestedWindow = window
         requestedRecords.clear()
@@ -858,12 +996,13 @@ class SyncSession(
 
     /**
      * Whether nothing more is needed for [head]: the record is deleted here (a version of it would
-     * be skipped anyway), or the version is stored with the advertised bytes.
+     * be skipped anyway), the version is stored with the advertised bytes, or the object was set aside
+     * and asking for it again would change nothing.
      */
     private fun isPresent(head: Head): Boolean {
         if (binding.store.deletion(head.recordId) != null) return true
-        val versionId = head.versionId ?: return false
-        val version = binding.store.version(versionId) ?: return false
+        val version = head.versionId?.let(binding.store::version)
+            ?: return binding.store.isSetAside(head.objectHash)
         if (version.recordId != head.recordId || version.hash() != head.objectHash) {
             fail(SyncSessionFailure.INVALID_MANIFEST)
         }
@@ -911,7 +1050,7 @@ class SyncSession(
                 val deletion = binding.store.deletion(item.record) ?: throw SyncException(SyncError.STORAGE)
                 val advertised = frozen.headKeys[item.record to null] ?: throw SyncException(SyncError.INVALID_STORE)
                 if (deletion.hash() != advertised.objectHash) throw SyncException(SyncError.STORAGE)
-                deletion.verifyKnown(binding.trust.lookupHistory(deletion.author))
+                verifyStored(deletion.author) { deletion.verify(it) }
                 size = OBJECT_OVERHEAD
                 if (!fits(estimated, size, items.isEmpty())) break@selection
                 deletions += deletion
@@ -923,12 +1062,12 @@ class SyncSession(
                 if (version.recordId != meta.recordId || version.hash() != meta.hash) {
                     throw SyncException(SyncError.STORAGE)
                 }
-                version.verifyKnown(binding.trust.lookupHistory(version.author))
+                verifyStored(version.author) { version.verify(it) }
                 // A blob a parent already names is with the receiver, or travels with that parent
                 // earlier in this round.
                 val needed = ArrayList<Pair<ByteString, ByteString>>()
                 for (hash in version.blobs()) {
-                    val inParent = version.parents.any { parent -> frozen.versions[parent]?.blobs?.contains(hash) == true }
+                    val inParent = version.parents.any { parent -> frozen.versions[parent.versionId]?.blobs?.contains(hash) == true }
                     if (inParent || hash in included) continue
                     needed += hash to (binding.store.blob(hash) ?: throw SyncException(SyncError.STORAGE))
                 }
@@ -957,6 +1096,16 @@ class SyncSession(
         }
         nextPlanIndex = cursor
         return OutboundTransfer(transferId, digest, encoded, items, records.toList(), count)
+    }
+
+    /** What is stored was verified when it came; a bad signature now means the store changed. */
+    private inline fun verifyStored(author: ByteString, verify: (SyncPublicIdentity) -> Unit) {
+        val identity = authority.identity(author) ?: return
+        try {
+            verify(identity)
+        } catch (_: SyncException) {
+            throw SyncException(SyncError.STORAGE)
+        }
     }
 
     /** The first object of a batch must fit on its own. */
@@ -992,8 +1141,8 @@ class SyncSession(
         if (now - nextLedgerCheckNanos >= 0L) {
             nextLedgerCheckNanos = deadlineAfter(now, LEDGER_CHANGE_CHECK_NANOS)
             try {
-                val currentCount = binding.store.objectCount()
-                val coveredCount = roundBaselineRevisionCount + receivedUniqueRevisionCount
+                val currentCount = storedCount()
+                val coveredCount = roundBaselineRevisionCount + roundInsertedCount
                 // Permanent deletions purge versions, so the count can drop: a received deletion
                 // (a removed folder, say) or one made here. Any difference is a change to cover
                 // with one more round, whose baseline is the new count; never a storage fault.
@@ -1058,13 +1207,17 @@ class SyncSession(
         }
         clearRoundBuffers()
         roundNumber++
-        val frozen = freezeLocalSnapshot()
-        snapshot = frozen
-        localRevisionCount = frozen.objectCount
-        localHeadCount = frozen.heads.size
-        remoteKnownRevisionCount = 0
+        // A key may have been imported or accepted since the last session, so the first look also
+        // decides again what was set aside.
+        refreshAuthority()
+        val certificates = known?.certificates.orEmpty()
+            .filter { it.device == localIdentity && it.key in binding.keys }
+        certifiedKeys = emptyList()
+        localRevisionCount = 0
+        localHeadCount = 0
         remoteHeadCount = 0
         remoteSyncHelloSeen = false
+        remoteTrustSeen = false
         remoteManifestSeen = false
         localServesFirst = false
         requestSent = false
@@ -1075,7 +1228,8 @@ class SyncSession(
         sentBatchCount = 0
         acknowledgedRevisionCount = 0
         receivedUniqueRevisionCount = 0
-        roundBaselineRevisionCount = frozen.storedCount
+        missingHeadCount = 0
+        setAsideCount = 0
         startedAtNanos = now
         lastProgressAtNanos = now
         nextLedgerCheckNanos = deadlineAfter(now, LEDGER_CHANGE_CHECK_NANOS)
@@ -1094,8 +1248,8 @@ class SyncSession(
                 MessageType.MESSAGE_TYPE_SYNC_HELLO,
                 SyncHello(
                     device_id = binding.localDeviceId,
-                    known_object_count = frozen.objectCount.toLong(),
                     keys = binding.keys,
+                    certificates = certificates.map(StatementCodec::encode),
                 ),
             ),
         )
@@ -1158,6 +1312,9 @@ class SyncSession(
         remoteHeads = emptyList()
         remoteHeadKeys.clear()
         remoteManifestNextPage = 0
+        remoteTrustNextPage = 0
+        remoteCertificates.clear()
+        remoteRevocations.clear()
         remoteSnapshotId = null
         snapshot = null
     }
@@ -1181,9 +1338,9 @@ class SyncSession(
             fail(SyncSessionFailure.LIMIT_EXCEEDED)
             return
         }
-        // Manifest pages are queued all at once and do not count against the backlog.
-        val pending = outbound.count { it.type != MessageType.MESSAGE_TYPE_SYNC_MANIFEST }
-        if (item.type != MessageType.MESSAGE_TYPE_SYNC_MANIFEST && pending >= MAX_CONTROL_QUEUE) {
+        // Trust and manifest pages are queued all at once and do not count against the backlog.
+        val pending = outbound.count { it.type !in PAGED }
+        if (item.type !in PAGED && pending >= MAX_CONTROL_QUEUE) {
             fail(SyncSessionFailure.LIMIT_EXCEEDED)
             return
         }
@@ -1193,7 +1350,6 @@ class SyncSession(
     private fun mapFailure(error: SyncException): SyncSessionFailure = when (error.code) {
         SyncError.STORAGE -> SyncSessionFailure.STORAGE
         SyncError.LIMIT_EXCEEDED, SyncError.ALLOCATION -> SyncSessionFailure.LIMIT_EXCEEDED
-        SyncError.UNKNOWN_AUTHOR -> SyncSessionFailure.UNTRUSTED_AUTHOR
         SyncError.INVALID_STORE -> SyncSessionFailure.INVALID_BINDING
         else -> SyncSessionFailure.INVALID_TRANSFER
     }
@@ -1225,6 +1381,9 @@ class SyncSession(
         private const val DIGEST_BYTES = 32
         /** Room for one object's fixed fields when estimating a batch's size. */
         private const val OBJECT_OVERHEAD = 4096L
+        /** Room for one statement's field header inside a page. */
+        private const val STATEMENT_OVERHEAD = 8
+        private val PAGED = setOf(MessageType.MESSAGE_TYPE_SYNC_TRUST, MessageType.MESSAGE_TYPE_SYNC_MANIFEST)
         private const val MAX_CHUNK_COUNT = ProtocolLimits.MAX_FRAGMENT_COUNT
         private const val MAX_CONTROL_QUEUE = 4
         const val IDLE_TIMEOUT_NANOS = 30_000_000_000L

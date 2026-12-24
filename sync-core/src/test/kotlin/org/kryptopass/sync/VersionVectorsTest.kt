@@ -20,7 +20,8 @@ class VersionVectorsTest {
     private fun digest(text: String) = blobHash(text.toByteArray().bytes())
 
     private fun item() = Version.sign(
-        RecordKind.ITEM, filled(16, 0xa1), filled(16, 0xb2), listOf(filled(16, 0xc4), filled(16, 0xc3)),
+        RecordKind.ITEM, filled(16, 0xa1), filled(16, 0xb2),
+        listOf(Parent(filled(16, 0xc4), filled(32, 0xd4)), Parent(filled(16, 0xc3), filled(32, 0xd3))),
         Clock(1_790_000_000_123, 7), listOf(filled(20, 0xe2), filled(20, 0xe1)),
         "sealed state".toByteArray().bytes(), digest("sealed content"),
         listOf(digest("second"), digest("first")), author,
@@ -59,6 +60,20 @@ class VersionVectorsTest {
     }
 
     @Test
+    fun whatAKeySignsMatchesDesktopByteForByte() {
+        val device = author.publicIdentity
+        val key = filled(20, 0xe1)
+        assertEquals(
+            vectors["certificate"].asString,
+            Certificate.message(device, key, 1_790_000_000_123).bytes().hex(),
+        )
+        assertEquals(
+            vectors["revocation"].asString,
+            Revocation.message(device.deviceId, key, 1_790_000_000_456).bytes().hex(),
+        )
+    }
+
+    @Test
     fun aBatchFromDesktopDecodesVerifiesAndReencodesIdentically() {
         val wire = vectors["batch"].asString
         val batch = BatchCodec.decode(wire.decodeHex().toByteArray())
@@ -86,12 +101,12 @@ class VersionVectorsTest {
     @Test
     fun objectsMustMatchTheirKindAndOrder() {
         val valid = item()
-        fun build(kind: RecordKind = valid.recordKind, parents: List<ByteString> = valid.parents, hash: ByteString? = valid.contentHash) =
+        fun build(kind: RecordKind = valid.recordKind, parents: List<Parent> = valid.parents, hash: ByteString? = valid.contentHash) =
             Version(kind, valid.recordId, valid.versionId, parents, valid.author, valid.clock, valid.recipients, valid.state, hash, valid.attachments, valid.signature)
         assertThrows(SyncException::class.java) { build(hash = null) }
         assertThrows(SyncException::class.java) { build(kind = RecordKind.FOLDER) }
         assertThrows(SyncException::class.java) { build(parents = valid.parents.reversed()) }
-        assertThrows(SyncException::class.java) { build(parents = listOf(valid.versionId)) }
+        assertThrows(SyncException::class.java) { build(parents = listOf(valid.asParent())) }
         assertArrayEquals(valid.canonicalBytes(), build().canonicalBytes())
     }
 

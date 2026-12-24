@@ -18,7 +18,10 @@ import org.bouncycastle.openpgp.api.OpenPGPCertificate
 import org.bouncycastle.openpgp.api.OpenPGPKey
 import org.pgpainless.PGPainless
 import org.pgpainless.algorithm.CompressionAlgorithm
+import org.pgpainless.algorithm.DocumentSignatureType
 import org.pgpainless.algorithm.EncryptionPurpose
+import org.pgpainless.algorithm.HashAlgorithm
+import org.pgpainless.algorithm.RevocationState
 import org.pgpainless.algorithm.SymmetricKeyAlgorithm
 import org.pgpainless.bouncycastle.extensions.hasDummyS2K
 import org.pgpainless.decryption_verification.ConsumerOptions
@@ -26,6 +29,7 @@ import org.pgpainless.decryption_verification.DecryptionStream
 import org.pgpainless.decryption_verification.MissingKeyPassphraseStrategy
 import org.pgpainless.encryption_signing.EncryptionOptions
 import org.pgpainless.encryption_signing.ProducerOptions
+import org.pgpainless.encryption_signing.SigningOptions
 import org.pgpainless.exception.KeyException
 import org.pgpainless.exception.MalformedOpenPgpMessageException
 import org.pgpainless.exception.MessageNotIntegrityProtectedException
@@ -35,6 +39,8 @@ import org.pgpainless.exception.UnacceptableAlgorithmException
 import org.pgpainless.exception.WrongPassphraseException
 import org.pgpainless.key.info.KeyRingInfo
 import org.pgpainless.key.protection.SecretKeyRingProtector
+import org.pgpainless.signature.SignatureUtils
+import org.pgpainless.util.Passphrase
 
 /** Small UI-safe summary of one OpenPGP key or certificate. */
 data class OpenPgpKeySummary(
@@ -73,6 +79,8 @@ enum class OpenPgpErrorCode(val safeMessage: String) {
     INTEGRITY_FAILURE("The encrypted message failed integrity verification."),
     MALFORMED_CIPHERTEXT("The encrypted message is malformed or truncated."),
     UNSUPPORTED_ALGORITHM("The OpenPGP message uses an unsupported algorithm."),
+    SIGNING_NOT_SUPPORTED("This OpenPGP key cannot sign."),
+    SIGNING_FAILED("The OpenPGP signing operation failed."),
     ENCRYPTION_FAILED("The OpenPGP encryption operation failed."),
     DECRYPTION_FAILED("The OpenPGP decryption operation failed."),
 }
@@ -280,6 +288,88 @@ class OpenPgpEngine {
             throw OpenPgpException(classifyFailure(failure, OpenPgpErrorCode.UNSUPPORTED_KEY))
         }
     }
+
+    /**
+     * One detached signature over a short statement, such as a device certificate, by the key's newest
+     * signing component. The passphrase is only used here; the caller owns and wipes it.
+     */
+    fun signStatement(
+        encodedKey: ByteArray,
+        passphrase: CharArray,
+        expectedFingerprint: String,
+        message: ByteArray,
+    ): ByteArray {
+        // Also checks the format, the protection cost and the passphrase.
+        unlockPrivateKey(encodedKey, passphrase, expectedFingerprint).close()
+        val privateKey = parsePrivateKey(encodedKey)
+        val info = validatePrivateKey(privateKey)
+        val signer = info.signingSubkeys.maxByOrNull { it.creationTime }
+            ?.let { privateKey.secretKeys[it.keyIdentifier] }
+            ?: throw OpenPgpException(OpenPgpErrorCode.SIGNING_NOT_SUPPORTED)
+        val secret = Passphrase(passphrase.copyOf())
+        val signature = try {
+            val options = SigningOptions.get(api)
+                .overrideHashAlgorithm(HashAlgorithm.SHA512)
+                .addDetachedSignature(
+                    SecretKeyRingProtector.unlockAnyKeyWith(secret), signer, null, DocumentSignatureType.BINARY_DOCUMENT,
+                )
+            val stream = api.generateMessage().onOutputStream(ByteArrayOutputStream())
+                .withOptions(ProducerOptions.sign(options).setAsciiArmor(false))
+            stream.use { it.write(message) }
+            stream.result.detachedDocumentSignatures.signatures.single().signature.encoded
+        } catch (failure: Throwable) {
+            rethrowFatal(failure)
+            throw OpenPgpException(classifyFailure(failure, OpenPgpErrorCode.SIGNING_FAILED))
+        } finally {
+            secret.clear()
+        }
+        // Checked as the other devices will.
+        if (!verifyStatement(derivePublicCertificate(encodedKey), expectedFingerprint, message, signature)) {
+            throw OpenPgpException(OpenPgpErrorCode.SIGNING_FAILED)
+        }
+        return signature
+    }
+
+    /**
+     * Whether [signature] is one detached signature of [message] made by the key [certificate] or a
+     * signing subkey of it. False when the key is revoked. A key that expired later still proves what it
+     * signed.
+     */
+    fun verifyStatement(
+        certificate: ByteArray,
+        expectedFingerprint: String,
+        message: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
+        if (signature.isEmpty() || signature.size > MAX_SIGNATURE_BYTES) return false
+        val key = parsePublicCertificate(certificate)
+        val info = validateSupportedCertificate(key)
+        if (info.fingerprint.fingerprint.uppercase(Locale.ROOT) != normalizeFingerprint(expectedFingerprint)) {
+            throw OpenPgpException(OpenPgpErrorCode.FINGERPRINT_MISMATCH)
+        }
+        if (info.revocationState != RevocationState.notRevoked()) return false
+        return try {
+            val detached = SignatureUtils.readSignatures(signature).singleOrNull() ?: return false
+            val options = ConsumerOptions.get(api)
+                .addVerificationCert(key)
+                .addVerificationOfDetachedSignature(detached)
+            val stream = api.processMessage().onInputStream(ByteArrayInputStream(message)).withOptions(options)
+            stream.use { it.copyTo(ByteArrayOutputStream()) }
+            val metadata = stream.metadata
+            val verified = metadata.verifiedDetachedSignatures.singleOrNull() ?: return false
+            metadata.rejectedDetachedSignatures.isEmpty() &&
+                verified.signature.hashAlgorithm in STRONG_HASHES &&
+                metadata.isVerifiedDetachedSignedBy(key)
+        } catch (failure: Throwable) {
+            // Input that cannot be read as a signature is only an unproven statement.
+            rethrowFatal(failure)
+            false
+        }
+    }
+
+    /** Whether the primary key of a public certificate is revoked. */
+    fun isRevoked(certificate: ByteArray): Boolean =
+        validateSupportedCertificate(parsePublicCertificate(certificate)).revocationState != RevocationState.notRevoked()
 
     /** Encrypt to a pinned public certificate using AES-256 and an integrity-protected v1 packet. */
     fun encrypt(
@@ -723,6 +813,9 @@ class OpenPgpEngine {
         const val MAX_BACKUP_CIPHERTEXT_BYTES: Int = 128 * 1024 * 1024 + 256 * 1024
         const val MAX_KEY_BYTES: Int = 1024 * 1024
 
+        private const val MAX_SIGNATURE_BYTES = 8 * 1024
+        private val STRONG_HASHES =
+            setOf(HashAlgorithm.SHA256, HashAlgorithm.SHA384, HashAlgorithm.SHA512).map { it.algorithmId }
         private const val MAX_PASSPHRASE_CHARS = 4096
         private const val COPY_BUFFER_BYTES = 8192
         private const val MAX_USER_IDS = 128

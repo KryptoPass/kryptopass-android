@@ -35,7 +35,6 @@ enum class SyncError {
     INVALID_STORE,
     INVALID_OBJECT,
     INVALID_SIGNATURE,
-    UNKNOWN_AUTHOR,
     MISSING_PARENT,
     CROSS_RECORD_PARENT,
     CYCLE,
@@ -161,15 +160,17 @@ interface SyncIdentity {
     fun sign(message: ByteArray): ByteArray
 }
 
-/** Explicit author trust lookup. A missing identity never becomes trusted through parsing. */
+/**
+ * The devices this one is paired with, and itself. It only says who may hold a session; who may write
+ * is [Authority]'s to say.
+ */
 fun interface TrustSource {
     fun lookup(deviceId: ByteString): SyncPublicIdentity?
+}
 
-    /**
-     * The key that signed already stored history. A source may keep the public key of an author it
-     * no longer trusts so old versions stay verifiable; such an author never passes [lookup].
-     */
-    fun lookupHistory(deviceId: ByteString): SyncPublicIdentity? = lookup(deviceId)
+/** The version a new one was based on. Naming its hash too makes signing a version vouch for its history. */
+data class Parent(val versionId: ByteString, val objectHash: ByteString) {
+    override fun toString(): String = "Parent([redacted])"
 }
 
 /** An immutable, signed version of an item or folder. */
@@ -177,7 +178,8 @@ class Version(
     val recordKind: RecordKind,
     val recordId: ByteString,
     val versionId: ByteString,
-    parents: List<ByteString>,
+    /** Unique, in ascending order of id. */
+    parents: List<Parent>,
     val author: ByteString,
     val clock: Clock,
     recipients: List<ByteString>,
@@ -187,7 +189,7 @@ class Version(
     attachments: List<ByteString>,
     val signature: ByteString,
 ) {
-    val parents: List<ByteString> = Collections.unmodifiableList(ArrayList(parents))
+    val parents: List<Parent> = Collections.unmodifiableList(ArrayList(parents))
     val recipients: List<ByteString> = Collections.unmodifiableList(ArrayList(recipients))
     val attachments: List<ByteString> = Collections.unmodifiableList(ArrayList(attachments))
 
@@ -206,7 +208,10 @@ class Version(
         out.raw(recordId)
         out.raw(versionId)
         out.count(parents.size)
-        parents.forEach(out::raw)
+        for (parent in parents) {
+            out.raw(parent.versionId)
+            out.raw(parent.objectHash)
+        }
         out.raw(author)
         out.clock(clock)
         out.count(recipients.size)
@@ -226,20 +231,11 @@ class Version(
         verifySignature(author, this.author, canonicalBytes(), signature)
     }
 
-    /**
-     * Checks the fields, and the signature when the author's keys are known. The author only orders
-     * history for Sync: the content is protected by its OpenPGP encryption, and the batch arrives over
-     * an authenticated session with a trusted device.
-     */
-    fun verifyKnown(author: SyncPublicIdentity?) {
-        if (author != null) verify(author) else validate()
-    }
-
     internal fun validate() {
         val contentMatchesKind = (recordKind == RecordKind.ITEM) == (contentHash != null)
         if (!validId(recordId) || !validId(versionId) || author.size != SYNC_DIGEST_BYTES ||
-            signature.size != SYNC_SIGNATURE_BYTES || parents.any { !validId(it) } || versionId in parents ||
-            !strictlyAscending(parents) || !strictlyAscending(recipients) || !strictlyAscending(attachments) ||
+            signature.size != SYNC_SIGNATURE_BYTES || parents.any { !validId(it.versionId) || it.versionId == versionId || it.objectHash.size != SYNC_DIGEST_BYTES } ||
+            !strictlyAscending(parents.map { it.versionId }) || !strictlyAscending(recipients) || !strictlyAscending(attachments) ||
             recipients.isEmpty() || recipients.any { !validFingerprint(it) } ||
             attachments.any { it.size != SYNC_DIGEST_BYTES } || state.size == 0 || !contentMatchesKind ||
             (contentHash != null && contentHash.size != SYNC_DIGEST_BYTES)
@@ -253,6 +249,9 @@ class Version(
         }
     }
 
+    /** How a child names this version. */
+    fun asParent() = Parent(versionId, hash())
+
     override fun equals(other: Any?): Boolean = other is Version && hash() == other.hash()
 
     override fun hashCode(): Int = versionId.hashCode()
@@ -265,7 +264,7 @@ class Version(
             recordKind: RecordKind,
             recordId: ByteString,
             versionId: ByteString,
-            parents: List<ByteString>,
+            parents: List<Parent>,
             clock: Clock,
             recipients: List<ByteString>,
             state: ByteString,
@@ -275,7 +274,7 @@ class Version(
         ): Version {
             val public = identity.publicIdentity
             val unsigned = Version(
-                recordKind, recordId, versionId, parents.sortedWith(UNSIGNED_BYTES), public.deviceId, clock,
+                recordKind, recordId, versionId, parents.sortedWith(compareBy(UNSIGNED_BYTES) { it.versionId }), public.deviceId, clock,
                 recipients.sortedWith(UNSIGNED_BYTES), state, contentHash, attachments.sortedWith(UNSIGNED_BYTES),
                 ByteString.of(*ByteArray(SYNC_SIGNATURE_BYTES)),
             )
@@ -319,11 +318,6 @@ class Deletion(
 
     fun verify(author: SyncPublicIdentity) {
         verifySignature(author, this.author, canonicalBytes(), signature)
-    }
-
-    /** Like [Version.verifyKnown]. */
-    fun verifyKnown(author: SyncPublicIdentity?) {
-        if (author != null) verify(author) else validate()
     }
 
     internal fun validate() {
@@ -380,7 +374,7 @@ val UNSIGNED_BYTES: Comparator<ByteString> = Comparator(::compareUnsigned)
 
 private fun validId(id: ByteString) = id.size == SYNC_ID_BYTES && !isZero(id)
 
-private fun validFingerprint(key: ByteString) = (key.size == 20 || key.size == 32) && !isZero(key)
+internal fun validFingerprint(key: ByteString) = (key.size == 20 || key.size == 32) && !isZero(key)
 
 private fun strictlyAscending(values: List<ByteString>): Boolean =
     (1 until values.size).all { compareUnsigned(values[it - 1], values[it]) < 0 }
@@ -418,7 +412,7 @@ private fun verifySignature(author: SyncPublicIdentity, claimed: ByteString, mes
 }
 
 /** Big-endian: lists carry a u16 count, fingerprints and optional hashes a u8 length, the state a u32 one. */
-private class Canonical(domain: ByteArray) {
+internal class Canonical(domain: ByteArray) {
     private val out = java.io.ByteArrayOutputStream(512)
 
     init {
@@ -436,8 +430,12 @@ private class Canonical(domain: ByteArray) {
         out.write(value and 0xff)
     }
 
+    fun u64(value: Long) {
+        for (shift in 56 downTo 0 step 8) out.write(((value ushr shift) and 0xff).toInt())
+    }
+
     fun clock(clock: Clock) {
-        for (shift in 56 downTo 0 step 8) out.write(((clock.millis ushr shift) and 0xff).toInt())
+        u64(clock.millis)
         for (shift in 24 downTo 0 step 8) out.write((clock.counter ushr shift) and 0xff)
     }
 

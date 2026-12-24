@@ -11,11 +11,18 @@ import org.junit.Test
 class SyncRoundsTest {
     private val aliceId = TestIdentity(1, 2)
     private val bobId = TestIdentity(3, 4)
-    private val alice = MemorySyncStore()
-    private val bob = MemorySyncStore()
-    private val elsewhere = filled(32, 0x99)
     private val keyOne = filled(20, 0xe1)
     private val keyTwo = filled(20, 0xe2)
+    private val keys = TestKeys(keyOne, keyTwo)
+    private val alice = certified(aliceId)
+    private val bob = certified(bobId)
+    private val elsewhere = filled(32, 0x99)
+    private val everyone = authorityFor(listOf(keyOne, keyTwo), aliceId, bobId)
+    private val made = HashMap<Int, Version>()
+
+    private fun certified(own: SyncIdentity) = MemorySyncStore().also {
+        it.learn(keys, listOf(certificate(own, keyOne), certificate(own, keyTwo)))
+    }
 
     private fun version(
         author: SyncIdentity,
@@ -26,19 +33,19 @@ class SyncRoundsTest {
     ): Pair<Version, ByteString> {
         val content = "content $id".toByteArray().bytes()
         return Version.sign(
-            RecordKind.ITEM, filled(16, record), filled(16, id), parents.map { filled(16, it) },
+            RecordKind.ITEM, filled(16, record), filled(16, id), parents.map { made.getValue(it).asParent() },
             Clock(1_000L + id, 0), listOf(key), filled(32, id), blobHash(content), emptyList(), author,
-        ) to content
+        ).also { made[id] = it } to content
     }
 
     private fun seed(store: MemorySyncStore, vararg objects: Pair<Version, ByteString>) {
-        store.apply(Batch(versions = objects.map { it.first }, blobs = objects.map { it.second }.distinct()), elsewhere)
+        store.apply(Batch(versions = objects.map { it.first }, blobs = objects.map { it.second }.distinct()), elsewhere, everyone)
     }
 
-    private fun session(store: SyncStore, own: SyncIdentity, peer: SyncIdentity, keys: List<ByteString>) = SyncSession(
+    private fun session(store: SyncStore, own: SyncIdentity, peer: SyncIdentity, synced: List<ByteString>) = SyncSession(
         SyncSession.Binding(
-            store, TestTrust(own.publicIdentity, peer.publicIdentity), own.publicIdentity.deviceId,
-            peer.publicIdentity.deviceId, peer.publicIdentity, keys,
+            store, TestTrust(own.publicIdentity, peer.publicIdentity), keys, own.publicIdentity.deviceId,
+            peer.publicIdentity.deviceId, peer.publicIdentity, synced,
         ),
     )
 
@@ -98,56 +105,46 @@ class SyncRoundsTest {
         seed(alice, old)
         seed(bob, old)
         val mark = Deletion.sign(RecordKind.ITEM, filled(16, 1), Clock(9_000, 0), listOf(keyOne), aliceId)
-        alice.apply(Batch(deletions = listOf(mark)), elsewhere)
+        alice.apply(Batch(deletions = listOf(mark)), elsewhere, everyone)
         round()
         assertNull(bob.version(filled(16, 1)))
         assertNotNull(bob.deletion(filled(16, 1)))
         assertNull(bob.blob(old.first.contentHash!!))
 
-        val outcome = bob.apply(Batch(versions = listOf(old.first), blobs = listOf(old.second)), elsewhere)
+        val outcome = bob.apply(Batch(versions = listOf(old.first), blobs = listOf(old.second)), elsewhere, everyone)
         assertEquals(ApplyOutcome(0, 1), outcome)
         assertNull(bob.version(filled(16, 1)))
     }
 
     @Test
-    fun anUnknownAuthorIsAcceptedWithoutASignatureCheck() {
-        val stranger = TestIdentity(7, 8)
-        val forged = version(stranger, 1, 1)
-        verifyBatch(
-            Batch(versions = listOf(forged.first), blobs = listOf(forged.second)),
-            TestTrust(aliceId.publicIdentity, bobId.publicIdentity),
-        )
-    }
-
-    @Test
     fun applyingRefusesMissingParentsBlobsAndCollisions() {
+        val noBlob = version(aliceId, 1, 1)
         val orphan = version(aliceId, 1, 2, listOf(1))
         assertEquals(
             SyncError.MISSING_PARENT,
             assertThrows(SyncException::class.java) {
-                bob.apply(Batch(versions = listOf(orphan.first), blobs = listOf(orphan.second)), elsewhere)
+                bob.apply(Batch(versions = listOf(orphan.first), blobs = listOf(orphan.second)), elsewhere, everyone)
             }.code,
         )
-        val noBlob = version(aliceId, 1, 1)
         assertEquals(
             SyncError.MISSING_BLOB,
             assertThrows(SyncException::class.java) {
-                bob.apply(Batch(versions = listOf(noBlob.first)), elsewhere)
+                bob.apply(Batch(versions = listOf(noBlob.first)), elsewhere, everyone)
             }.code,
         )
         seed(bob, noBlob)
+        val crossRecord = version(aliceId, 5, 6, listOf(1))
         val sameIdOtherRecord = version(aliceId, 9, 1)
         assertEquals(
             SyncError.COLLISION,
             assertThrows(SyncException::class.java) {
-                bob.apply(Batch(versions = listOf(sameIdOtherRecord.first), blobs = listOf(sameIdOtherRecord.second)), elsewhere)
+                bob.apply(Batch(versions = listOf(sameIdOtherRecord.first), blobs = listOf(sameIdOtherRecord.second)), elsewhere, everyone)
             }.code,
         )
-        val crossRecord = version(aliceId, 5, 6, listOf(1))
         assertEquals(
             SyncError.CROSS_RECORD_PARENT,
             assertThrows(SyncException::class.java) {
-                bob.apply(Batch(versions = listOf(crossRecord.first), blobs = listOf(crossRecord.second)), elsewhere)
+                bob.apply(Batch(versions = listOf(crossRecord.first), blobs = listOf(crossRecord.second)), elsewhere, everyone)
             }.code,
         )
     }

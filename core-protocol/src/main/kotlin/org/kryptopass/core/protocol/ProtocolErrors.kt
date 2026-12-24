@@ -13,6 +13,8 @@ object ProtocolLimits {
     const val MAX_BUFFERED_TRANSFER_BYTES: Int = 8 * 1024 * 1024
     const val MAX_MANIFEST_HEADS: Int = 1024
     const val MAX_REQUESTED_REVISIONS: Int = 256
+    /** Most certificates and revocations in one SyncTrust page. */
+    const val MAX_TRUST_PAGE_STATEMENTS: Int = 64
     const val MAX_CONFLICT_REVISIONS: Int = 16
 }
 

@@ -1,5 +1,10 @@
 package org.kryptopass.android.vault
 
+import org.kryptopass.vault.DeletedElsewhere
+import org.kryptopass.openpgp.OpenPgpErrorCode
+import org.kryptopass.android.sync.StatementSigner
+import org.kryptopass.android.sync.DeviceRevokedException
+import org.kryptopass.android.sync.DeviceAuthority
 import org.kryptopass.android.sync.SyncActivity
 import android.content.Context
 import android.graphics.Bitmap
@@ -619,6 +624,76 @@ class LocalVaultController(context: Context) : AutoCloseable {
         repository.restoreRevision(entry, revision, keys, certificates)
     }
 
+    fun loadDeletedElsewhere(onLoaded: (List<DeletedElsewhere>) -> Unit) = operation { epoch ->
+        val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
+        val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
+        val deleted = withContext(Dispatchers.IO) { ensureCurrent(epoch); selected.deletedElsewhere(keys) }
+        ensureCurrent(epoch)
+        onLoaded(deleted)
+    }
+
+    fun restoreDeleted(version: ByteString, onSaved: () -> Unit) = folderOperation(onSaved) { repository, keys, certificates, _ ->
+        repository.restoreDeleted(version, keys, certificates)
+    }
+
+    fun forgetDeleted(version: ByteString, onDone: () -> Unit) = operation { epoch ->
+        val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
+        withContext(Dispatchers.IO) { ensureCurrent(epoch); selected.forgetDeleted(version) }
+        onDone()
+    }
+
+    /** Authorizes this phone with each of [fingerprints] the passphrase opens; at least one must open. */
+    fun certifyDevice(
+        fingerprints: List<String>, passphrase: CharArray, authenticate: AuthenticateVault,
+        authority: DeviceAuthority, onDone: () -> Unit,
+    ) = operation(passphrase) { epoch ->
+        if (signStatements(fingerprints, passphrase, authenticate, epoch, authority::certify) == 0) {
+            throw VaultFailure("La contraseña no abre ninguna de estas claves.")
+        }
+        onDone()
+    }
+
+    /**
+     * Revokes [device] with every held key that certifies it. When their passphrases differ, each call
+     * revokes with those that open and asks for the rest.
+     */
+    fun revokeDevice(
+        device: ByteString, passphrase: CharArray, authenticate: AuthenticateVault,
+        authority: DeviceAuthority, onDone: () -> Unit,
+    ) = operation(passphrase) { epoch ->
+        val keys = withContext(Dispatchers.IO) { authority.certifying(device) }
+        val signed = signStatements(keys, passphrase, authenticate, epoch) { key, sign -> authority.revoke(device, key, sign) }
+        if (keys.isNotEmpty() && signed == 0) throw VaultFailure("La contraseña de la clave no es correcta.")
+        val left = withContext(Dispatchers.IO) { authority.certifying(device) }
+        if (left.isNotEmpty()) {
+            throw VaultFailure("Falta revocarlo con otra clave: " + left.joinToString(", ") { "…" + it.takeLast(16) })
+        }
+        onDone()
+    }
+
+    /** Runs [act] with a signer for each of [fingerprints] that [passphrase] opens; returns how many. */
+    private suspend fun signStatements(
+        fingerprints: List<String>, passphrase: CharArray, authenticate: AuthenticateVault, epoch: Long,
+        act: (String, StatementSigner) -> Unit,
+    ): Int {
+        if (fingerprints.isEmpty()) return 0
+        val blocks = readProtectedKeyBlocks(authenticate, epoch)
+        try {
+            return withContext(Dispatchers.IO) {
+                blocks.filter { it.fingerprint in fingerprints }.count { block ->
+                    ensureCurrent(epoch)
+                    try {
+                        act(block.fingerprint) { engine.signStatement(block.bytes, passphrase, block.fingerprint, it) }
+                        true
+                    } catch (failure: OpenPgpException) {
+                        if (failure.code != OpenPgpErrorCode.WRONG_PASSPHRASE) throw failure
+                        false
+                    }
+                }
+            }
+        } finally { blocks.wipeAll() }
+    }
+
     internal fun loadConflict(entry: LocalVaultEntry, onLoaded: (ConflictReview) -> Unit) = operation { epoch ->
         val keys = unlockedKeys.takeIf { it.isNotEmpty() } ?: throw VaultFailure("Desbloquea la bóveda.")
         val selected = synchronized(boundary) { vaultRepository } ?: throw VaultFailure("La bóveda no está lista.")
@@ -1033,6 +1108,7 @@ class LocalVaultController(context: Context) : AutoCloseable {
         is VaultFailure -> failure.safeMessage
         is KeyPassphraseFailure -> failure.message ?: "No se pudo usar la contraseña guardada."
         is VaultFailureMessage -> failure.safeMessage
+        is DeviceRevokedException -> "Esta clave revocó el acceso de este teléfono."
         is VaultException -> when (failure.code) {
             VaultException.Code.STALE -> "El elemento cambió. Ábrelo de nuevo para revisar sus versiones actuales."
             VaultException.Code.NOT_READABLE -> "No se pudo abrir una versión con las claves desbloqueadas en este teléfono."
@@ -1041,13 +1117,14 @@ class LocalVaultController(context: Context) : AutoCloseable {
         }
         is SyncException -> when (failure.code) {
             SyncError.COLLISION -> "Este elemento cambió en otro dispositivo. Recarga y vuelve a intentarlo."
-            SyncError.UNKNOWN_AUTHOR, SyncError.INVALID_SIGNATURE -> "La revisión no pertenece a un dispositivo autorizado."
+            SyncError.INVALID_SIGNATURE -> "La revisión no pertenece a un dispositivo autorizado."
             SyncError.INVALID_STORE -> "La bóveda Sync configurada no corresponde a esta clave."
             SyncError.LIMIT_EXCEEDED -> "La bóveda supera un límite de esta versión."
             else -> "No se pudo verificar o guardar una revisión Sync."
         }
         is OpenPgpException -> when (failure.code.name) {
             "WRONG_PASSPHRASE" -> "La contraseña de la clave no es correcta."
+            "SIGNING_NOT_SUPPORTED" -> "Esta clave no puede firmar."
             "KEY_NOT_PROTECTED" -> "Importa una clave privada protegida con contraseña."
             "PUBLIC_KEY_ONLY" -> "El archivo contiene una clave pública. Necesitas la copia privada protegida."
             "MULTIPLE_KEYS" -> "Elige un archivo con una sola identidad OpenPGP."

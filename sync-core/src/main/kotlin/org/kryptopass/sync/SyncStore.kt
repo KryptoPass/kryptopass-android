@@ -9,6 +9,7 @@ class VersionMeta(
     val recordKind: RecordKind,
     val recordId: ByteString,
     val versionId: ByteString,
+    val author: ByteString,
     val hash: ByteString,
     val parents: List<ByteString>,
     val recipients: List<ByteString>,
@@ -22,6 +23,7 @@ class VersionMeta(
 class DeletionMeta(
     val recordKind: RecordKind,
     val recordId: ByteString,
+    val author: ByteString,
     val hash: ByteString,
     val recipients: List<ByteString>,
 ) {
@@ -32,7 +34,12 @@ class DeletionMeta(
 class StoreIndex(val versions: List<VersionMeta>, val deletions: List<DeletionMeta>)
 
 /** What applying a batch did. */
-data class ApplyOutcome(val inserted: Int, val skipped: Int)
+data class ApplyOutcome(
+    val inserted: Int,
+    val skipped: Int,
+    /** Objects kept out of the graph for lack of proof or permission. */
+    val setAside: Int = 0,
+)
 
 /** Storage for Sync. Every method sees one consistent state. */
 interface SyncStore {
@@ -52,128 +59,31 @@ interface SyncStore {
     /** Records exchanged with [peer] before; they keep going to it whatever their recipients. */
     fun sharedRecords(peer: ByteString): Set<ByteString>
 
+    /** Every certificate and revocation stored, all verified. */
+    fun statements(): Statements
+
     /**
-     * Applies a batch verified with [verifyBatch] in one transaction: runs [planApply] inside it,
-     * deletes what each new mark deletes, stores new versions and the blobs they need, and records
-     * the batch's records as shared with [peer]. Nothing persists on error.
+     * Stores statements already verified. A certificate or revocation of the same device and key that is
+     * stored stays as it is.
      */
-    fun apply(batch: Batch, peer: ByteString): ApplyOutcome
+    fun addStatements(news: Statements)
+
+    /** Whether the object with this hash was set aside. */
+    fun isSetAside(hash: ByteString): Boolean
+
+    /**
+     * Applies a batch verified with [verifyBatch] in one transaction: runs [planApply] inside it with
+     * what waits for the same records, deletes what each new mark deletes, stores new versions and the
+     * blobs they need, keeps the rest aside, and records what the plan says was exchanged as shared with
+     * [peer]. Nothing persists on error.
+     */
+    fun apply(batch: Batch, peer: ByteString, authority: Authority): ApplyOutcome
+
+    /** Decides again everything set aside, after new statements or keys, and prunes what expired. */
+    fun reconsider(authority: Authority): ApplyOutcome
 
     /** Records that [records] were sent to [peer]. */
     fun markShared(peer: ByteString, records: List<ByteString>)
-}
-
-/** Reads [planApply] needs, made inside the store's write transaction. */
-interface StoreView {
-    /** The record and hash of a stored version. */
-    fun versionMeta(id: ByteString): Pair<ByteString, ByteString>?
-
-    /** The hash of a record's deletion mark, if it was deleted. */
-    fun deletionHash(record: ByteString): ByteString?
-
-    fun hasBlob(hash: ByteString): Boolean
-}
-
-/** What a batch adds to a store. */
-class ApplyPlan(
-    val deletions: List<Deletion>,
-    val versions: List<Version>,
-    val blobs: Map<ByteString, ByteString>,
-    val skipped: Int,
-)
-
-/**
- * Checks a received batch without touching storage: fields, the signature of every object whose author
- * this device knows (trusted or forgotten), that no id repeats with different bytes, and that every blob
- * matches a named hash. An unknown author is not a reason to refuse: the batch comes from a trusted
- * device, and the content is protected by its encryption.
- */
-fun verifyBatch(batch: Batch, trust: TrustSource) {
-    val authors = HashMap<ByteString, SyncPublicIdentity?>()
-    fun author(id: ByteString): SyncPublicIdentity? = if (id in authors) {
-        authors[id]
-    } else {
-        val identity = try {
-            trust.lookupHistory(id)
-        } catch (error: SyncException) {
-            throw error
-        } catch (_: Exception) {
-            throw SyncException(SyncError.STORAGE)
-        }
-        authors[id] = identity
-        identity
-    }
-    val records = HashSet<ByteString>()
-    for (deletion in batch.deletions) {
-        deletion.verifyKnown(author(deletion.author))
-        if (!records.add(deletion.recordId)) throw SyncException(SyncError.COLLISION)
-    }
-    val versions = HashSet<ByteString>()
-    val named = HashSet<ByteString>()
-    for (version in batch.versions) {
-        version.verifyKnown(author(version.author))
-        if (!versions.add(version.versionId) || version.recordId in records) {
-            throw SyncException(SyncError.COLLISION)
-        }
-        named.addAll(version.blobs())
-    }
-    val seen = HashSet<ByteString>()
-    for (blob in batch.blobs) {
-        val hash = blobHash(blob)
-        if (hash !in named || !seen.add(hash)) throw SyncException(SyncError.MISSING_BLOB)
-    }
-}
-
-/**
- * Decides what a verified batch adds to the store [view] reads. A version of a deleted record is
- * skipped, never stored. Parents must be stored or come earlier in the batch, from the same record;
- * every blob a new version names must be stored or in the batch. An id stored with different signed
- * bytes rejects the batch.
- */
-fun planApply(view: StoreView, batch: Batch): ApplyPlan {
-    var skipped = 0
-    val deletions = ArrayList<Deletion>()
-    val deleted = HashSet<ByteString>()
-    for (deletion in batch.deletions) {
-        // Two devices deleting a record sign different marks; it is deleted either way.
-        if (view.deletionHash(deletion.recordId) != null) {
-            skipped++
-        } else {
-            deleted += deletion.recordId
-            deletions += deletion
-        }
-    }
-    val offered = HashMap<ByteString, ByteString>()
-    batch.blobs.forEach { offered[blobHash(it)] = it }
-    val planned = HashMap<ByteString, ByteString>()
-    val versions = ArrayList<Version>()
-    val blobs = LinkedHashMap<ByteString, ByteString>()
-    for (version in batch.versions) {
-        if (version.recordId in deleted || view.deletionHash(version.recordId) != null) {
-            skipped++
-            continue
-        }
-        val stored = view.versionMeta(version.versionId)
-        if (stored != null) {
-            if (stored.first != version.recordId || stored.second != version.hash()) {
-                throw SyncException(SyncError.COLLISION)
-            }
-            skipped++
-            continue
-        }
-        for (parent in version.parents) {
-            val record = planned[parent] ?: view.versionMeta(parent)?.first
-                ?: throw SyncException(SyncError.MISSING_PARENT)
-            if (record != version.recordId) throw SyncException(SyncError.CROSS_RECORD_PARENT)
-        }
-        for (hash in version.blobs()) {
-            if (hash in blobs || view.hasBlob(hash)) continue
-            blobs[hash] = offered.remove(hash) ?: throw SyncException(SyncError.MISSING_BLOB)
-        }
-        planned[version.versionId] = version.recordId
-        versions += version
-    }
-    return ApplyPlan(deletions, versions, blobs, skipped)
 }
 
 /** What one peer may receive from an index. */
@@ -211,6 +121,26 @@ fun route(index: StoreIndex, keys: List<ByteString>, shared: Set<ByteString>): R
     }
     heads.sortWith(HEAD_ORDER)
     return Routed(heads, versions, topologicalOrder(versions))
+}
+
+/**
+ * What this device may offer: without what a revoked device wrote and nobody else built on. Sending that
+ * would only be set aside by the receiver.
+ */
+fun vouched(index: StoreIndex, authority: Authority): StoreIndex {
+    val versions = index.versions.associateBy { it.versionId }
+    val kept = HashSet<ByteString>()
+    for (id in topologicalOrder(versions).asReversed()) {
+        val meta = versions.getValue(id)
+        if (id in kept || !authority.isRevoked(meta.author)) {
+            kept += id
+            kept += meta.parents
+        }
+    }
+    return StoreIndex(
+        index.versions.filter { it.versionId in kept },
+        index.deletions.filter { !authority.isRevoked(it.author) },
+    )
 }
 
 /** Order of the manifest: by record, a deletion mark (no version) before any version. */

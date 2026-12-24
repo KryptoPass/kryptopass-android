@@ -57,7 +57,7 @@ object DesktopBackupSnapshot {
                         }
                         for (version in versions) {
                             val id = uuid(version.versionId)
-                            version.parents.forEach { parent -> snapshot.insertOrThrow("version_parents", null, ContentValues().apply { put("version_id", id); put("parent_id", uuid(parent)) }) }
+                            version.parents.forEach { parent -> snapshot.insertOrThrow("version_parents", null, ContentValues().apply { put("version_id", id); put("parent_id", uuid(parent.versionId)) }) }
                             version.recipients.forEach { key -> snapshot.insertOrThrow("version_recipients", null, ContentValues().apply { put("version_id", id); put("fingerprint", fingerprint(key)) }) }
                             version.attachments.forEach { hash -> snapshot.insertOrThrow("version_attachments", null, ContentValues().apply { put("version_id", id); put("hash", hash.toByteArray()) }) }
                         }
@@ -81,6 +81,21 @@ object DesktopBackupSnapshot {
                         }
                         source.allSharedRecords().forEach { (peer, record) ->
                             snapshot.insertOrThrow("peer_records", null, ContentValues().apply { put("peer", peer.toByteArray()); put("record_id", uuid(record)) })
+                        }
+                        val known = view.statements()
+                        for (statement in known.certificates) {
+                            snapshot.insertOrThrow("device_certificates", null, ContentValues().apply {
+                                put("device_id", statement.device.deviceId.toByteArray()); put("fingerprint", fingerprint(statement.key))
+                                put("signing_key", statement.device.signingPublicKey.toByteArray())
+                                put("static_key", statement.device.staticPublicKey.toByteArray())
+                                put("created_at_millis", statement.createdAtMillis); put("signature", statement.signature.toByteArray())
+                            })
+                        }
+                        for (statement in known.revocations) {
+                            snapshot.insertOrThrow("device_revocations", null, ContentValues().apply {
+                                put("device_id", statement.device.toByteArray()); put("fingerprint", fingerprint(statement.key))
+                                put("created_at_millis", statement.createdAtMillis); put("signature", statement.signature.toByteArray())
+                            })
                         }
                         snapshot.insertOrThrow("default_recipients", null, ContentValues().apply { put("fingerprint", defaultFingerprint) })
                         snapshot.setTransactionSuccessful()

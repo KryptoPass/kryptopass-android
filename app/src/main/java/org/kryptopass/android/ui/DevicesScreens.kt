@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import okio.ByteString.Companion.toByteString
 import org.kryptopass.android.R
 import org.kryptopass.android.BuildConfig
 import org.kryptopass.core.protocol.SasEmoji
@@ -101,6 +102,19 @@ fun DevicesScreen(
 
     var deviceToDisconnect by remember { mutableStateOf<PreviewDevice?>(null) }
     var deviceToForget by remember { mutableStateOf<PreviewDevice?>(null) }
+    var deviceToRevoke by remember { mutableStateOf<PreviewDevice?>(null) }
+    var revokeAccess by remember { mutableStateOf(false) }
+    var canRevoke by remember { mutableStateOf(false) }
+    val vaultSync = remember(context) { VaultSyncBridgeProvider.get(context) }
+    LaunchedEffect(deviceToForget) {
+        revokeAccess = false
+        canRevoke = false
+        val asked = deviceToForget
+        val id = asked?.rawDeviceId
+        if (id != null && vaultController != null) vaultSync.status(id) { status ->
+            if (deviceToForget === asked) canRevoke = !status?.peerKeys.isNullOrEmpty()
+        }
+    }
     var confirmReset by remember { mutableStateOf(false) }
     var deviceToRename by remember { mutableStateOf<PreviewDevice?>(null) }
     var newAliasInput by remember { mutableStateOf("") }
@@ -465,10 +479,13 @@ fun DevicesScreen(
         AlertDialog(
             onDismissRequest = { confirmReset = false; deviceToForget = null },
             title = { Text(if (forget == null) "¿Borrar todas las vinculaciones?" else "¿Olvidar dispositivo?") },
-            text = { Text(if (forget == null)
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(if (forget == null)
                 "Se cerrarán las conexiones y se eliminarán de este teléfono todos los dispositivos vinculados y sus nombres. Tendrás que vincularlos de nuevo. Tu bóveda y tus claves OpenPGP se conservan."
-                else "Se cerrará la conexión y se eliminarán la autorización y el nombre local de «${forget.name}» en este teléfono. También olvida el teléfono en Desktop antes de volver a emparejarlos. La bóveda y OpenPGP se conservan.") },
+                else "Se cerrará la conexión y se eliminarán la autorización y el nombre local de «${forget.name}» en este teléfono. También olvida el teléfono en Desktop antes de volver a emparejarlos. La bóveda y OpenPGP se conservan.")
+                if (forget != null && canRevoke) PassphraseOption("Perdido o robado: revocar su acceso", null, revokeAccess, true) { revokeAccess = it }
+            } },
             confirmButton = { TextButton(onClick = {
+                if (forget != null && revokeAccess) { deviceToRevoke = forget; deviceToForget = null; return@TextButton }
                 sasDecisionCallback?.invoke(DeviceSasDecision.CANCEL)
                 pendingSasChoices = null; sasDecisionCallback = null
                 showCodeSheet = false
@@ -480,6 +497,22 @@ fun DevicesScreen(
             }) { Text(if (forget == null) "Borrar todas" else "Olvidar", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmReset = false; deviceToForget = null }) { Text("Cancelar") } },
         )
+    }
+
+    deviceToRevoke?.let { lost ->
+        val id = lost.rawDeviceId
+        if (id != null && vaultController != null) KeySignatureDialog(
+            vaultController, "Revocar «${lost.name}»", "No se puede deshacer: ese dispositivo tendrá que vincularse como nuevo.",
+            "Revocar y olvidar", onDismiss = { deviceToRevoke = null },
+        ) { passphrase ->
+            val activity = context.fragmentActivity()
+            vaultController.revokeDevice(id.copyBytes().toByteString(), passphrase, { authenticateVault(activity, it) }, vaultSync.authority) {
+                deviceToRevoke = null
+                backend?.forgetDevice(id)
+                aliasUpdateTick++
+                if (route.page == Page.DEVICE_DETAIL) actions.back()
+            }
+        }
     }
 
     // Modal para renombrar alias local del dispositivo

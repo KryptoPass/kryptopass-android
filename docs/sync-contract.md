@@ -1,7 +1,7 @@
 # Sync: contrato común
 
 El contrato canónico está en
-`kryptopass-desktop/docs/sync/contrato.md`. Android lo implementa en `sync-core`,
+`kryptopass-desktop/docs/sin-revisar/sync/contrato.md`. Android lo implementa en `sync-core`,
 `vault-core` y `vault-store` con el mismo formato y las mismas reglas; cualquier
 cambio se registra allí primero. Sin validar todavía entre dos dispositivos reales.
 
@@ -13,7 +13,16 @@ Lo que cambia para Android respecto al ledger actual:
 
 - **No hay `vault_id` ni clave ancla.** Las versiones se enrutan por las claves
   de cada vinculación: se envía una versión si alguno de sus destinatarios está
-  en las claves de la vinculación, o si ya se envió alguno de sus padres.
+  en las claves de la vinculación, o si ya se envió alguno de sus padres. Los
+  padres se nombran por id y hash.
+- **Los permisos salen de la clave OpenPGP.** Cada dispositivo se certifica a sí
+  mismo con ella; sin certificado no se envía ni se aplica nada. Lo que llega sin
+  prueba queda apartado. Autorizar y revocar piden siempre la contraseña escrita:
+  aquí no vale la guardada tras la huella. La certificación se firma al activar
+  Sync o al recibir la clave de otro dispositivo; revocar está en «Olvidar».
+  Las claves de 32 bytes (v6) aún no certifican en Android.
+- **Lo que borra otro dispositivo** se puede restaurar 30 días desde la papelera,
+  como un elemento nuevo.
 - **La versión sustituye a la revisión.** Lleva el tipo de registro (ítem o
   carpeta), el reloj híbrido y los destinatarios en la cabecera firmada.
 - **Estado y contenido van separados.** El título, la carpeta, los flags, el

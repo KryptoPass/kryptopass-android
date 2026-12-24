@@ -496,6 +496,68 @@ class OpenPgpInteropTest {
         }
     }
 
+    @Test
+    fun statementsAreProvenBothWaysWithGnuPg() = withGpgHome { gpg ->
+        val engine = OpenPgpEngine()
+        val message = "device certificate".toByteArray()
+        for (key in listOf(gpg.generateProtectedRsaKey(), gpg.generateCurve25519Key())) {
+            val certificate = gpg.exportPublic(key.fingerprint)
+            fun proven(signature: ByteArray, text: ByteArray = message) =
+                engine.verifyStatement(certificate, key.fingerprint, text, signature)
+
+            val ours = engine.signStatement(key.secretKey, PASSPHRASE.toCharArray(), key.fingerprint, message)
+            val text = gpg.write("statement", message)
+            gpg.run("--verify", gpg.write("ours.sig", ours).path, text.path)
+            assertTrue(proven(ours))
+            assertFalse(proven(ours, "another".toByteArray()))
+            assertFalse("only one signature", proven(ours + ours))
+            assertFalse(proven(ByteArray(40) { 7 }))
+
+            fun theirs(name: String, vararg options: String): ByteArray {
+                val out = gpg.path(name)
+                gpg.run(*options, "--passphrase-file", gpg.passphraseFile.path, "--local-user", key.fingerprint,
+                    "--output", out.path, "--detach-sign", text.path)
+                return out.readBytes()
+            }
+            assertTrue(proven(theirs("theirs.sig", "--digest-algo", "SHA256")))
+            assertFalse("a weak hash", proven(theirs("weak.sig", "--digest-algo", "SHA224")))
+            assertOpenPgpFailure(OpenPgpErrorCode.WRONG_PASSPHRASE) {
+                engine.signStatement(key.secretKey, "wrong".toCharArray(), key.fingerprint, message)
+            }
+        }
+    }
+
+    @Test
+    fun anotherOrARevokedKeyProvesNothing() = withGpgHome { gpg ->
+        val engine = OpenPgpEngine()
+        val message = "device certificate".toByteArray()
+        val key = gpg.generateCurve25519Key()
+        val other = gpg.generateProtectedRsaKey()
+        val signature = engine.signStatement(key.secretKey, PASSPHRASE.toCharArray(), key.fingerprint, message)
+        assertFalse(engine.verifyStatement(gpg.exportPublic(other.fingerprint), other.fingerprint, message, signature))
+
+        assertFalse(engine.isRevoked(gpg.exportPublic(key.fingerprint)))
+        // GnuPG leaves the certificate it made with the key disarmed by a leading colon.
+        val prepared = gpg.path("openpgp-revocs.d/${key.fingerprint}.rev").readText()
+        gpg.run("--import", gpg.write("revoke.asc", prepared.replace(":-----BEGIN", "-----BEGIN").toByteArray()).path)
+        val revoked = gpg.exportPublic(key.fingerprint)
+        assertTrue(engine.isRevoked(revoked))
+        assertFalse(engine.verifyStatement(revoked, key.fingerprint, message, signature))
+    }
+
+    @Test
+    fun oneSigningSubkeyIsEnough() = withGpgHome { gpg ->
+        val engine = OpenPgpEngine()
+        val message = "device certificate".toByteArray()
+        val key = gpg.generateCurve25519Key()
+        gpg.run("--passphrase-file", gpg.passphraseFile.path, "--quick-add-key", key.fingerprint, "ed25519", "sign", "0")
+        val secret = gpg.exportSecretKey(key.fingerprint)
+        val signature = engine.signStatement(secret, PASSPHRASE.toCharArray(), key.fingerprint, message)
+        assertTrue(engine.verifyStatement(gpg.exportPublic(key.fingerprint), key.fingerprint, message, signature))
+        gpg.run("--verify", gpg.write("sub.sig", signature).path, gpg.write("statement", message).path)
+        Unit
+    }
+
     private fun withGpgHome(block: (GpgHome) -> Unit) {
         assumeTrue("GnuPG is required for real interoperability tests", GpgHome.isAvailable())
         GpgHome().use(block)

@@ -1,8 +1,11 @@
 package org.kryptopass.sync
 
 import okio.ByteString
+import org.kryptopass.protocol.v1.DeviceCertificate
+import org.kryptopass.protocol.v1.DeviceRevocation
 import org.kryptopass.protocol.v1.SyncBatch
 import org.kryptopass.protocol.v1.SyncDeletion
+import org.kryptopass.protocol.v1.SyncParent
 import org.kryptopass.protocol.v1.SyncVersion
 
 /** One transfer unit, in the order the receiver applies it. */
@@ -39,7 +42,7 @@ object BatchCodec {
                     record_kind = it.recordKind.wire,
                     record_id = it.recordId,
                     version_id = it.versionId,
-                    parents = it.parents,
+                    parents = it.parents.map { parent -> SyncParent(parent.versionId, parent.objectHash) },
                     author = it.author,
                     clock_millis = it.clock.millis,
                     clock_counter = it.clock.counter,
@@ -81,7 +84,8 @@ object BatchCodec {
                 },
                 versions = wire.versions.map {
                     Version(
-                        kind(it.record_kind), it.record_id, it.version_id, it.parents, it.author,
+                        kind(it.record_kind), it.record_id, it.version_id,
+                        it.parents.map { parent -> Parent(parent.version_id, parent.object_hash) }, it.author,
                         Clock(it.clock_millis, it.clock_counter), it.recipients, it.state,
                         it.content_hash.takeIf { hash -> hash.size != 0 }, it.attachments, it.signature,
                     )
@@ -104,5 +108,38 @@ object BatchCodec {
         ) {
             throw SyncException(SyncError.LIMIT_EXCEEDED)
         }
+    }
+}
+
+/** Protocol Buffers form of certificates and revocations. */
+internal object StatementCodec {
+    fun encode(certificate: Certificate) = DeviceCertificate(
+        signing_public_key = certificate.device.signingPublicKey,
+        static_public_key = certificate.device.staticPublicKey,
+        key = certificate.key,
+        created_at_millis = certificate.createdAtMillis,
+        signature = certificate.signature,
+    )
+
+    fun encode(revocation: Revocation) = DeviceRevocation(
+        device_id = revocation.device,
+        key = revocation.key,
+        created_at_millis = revocation.createdAtMillis,
+        signature = revocation.signature,
+    )
+
+    /** Checks fields only; the signatures are checked against the keyring. */
+    fun decode(certificates: List<DeviceCertificate>, revocations: List<DeviceRevocation>): Statements = try {
+        Statements(
+            certificates.map {
+                Certificate(
+                    certifiedIdentity(it.signing_public_key, it.static_public_key), it.key, it.created_at_millis,
+                    it.signature,
+                )
+            },
+            revocations.map { Revocation(it.device_id, it.key, it.created_at_millis, it.signature) },
+        )
+    } catch (_: SyncException) {
+        throw SyncException(SyncError.DECODE)
     }
 }

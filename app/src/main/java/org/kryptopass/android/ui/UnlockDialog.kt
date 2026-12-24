@@ -117,6 +117,25 @@ fun UnlockPassphraseDialog(
     }
 }
 
+/** Asks for the passphrase of a key that is going to sign; a remembered one is not used for this. */
+@Composable
+internal fun KeySignatureDialog(
+    controller: LocalVaultController,
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onSubmit: (CharArray) -> Unit,
+) {
+    val snapshot by controller.state.collectAsState()
+    // An error of an earlier operation is not about this one.
+    var tried by remember { mutableStateOf(false) }
+    UnlockPassphraseDialog(
+        importing = false, busy = snapshot.busy, error = snapshot.error.takeIf { tried }, onDismiss = onDismiss,
+        title = title, confirmLabel = confirmLabel, message = message,
+    ) { tried = true; onSubmit(it) }
+}
+
 /** A checkbox row for what to do with a passphrase being typed. */
 @Composable
 fun PassphraseOption(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onChecked: (Boolean) -> Unit) {

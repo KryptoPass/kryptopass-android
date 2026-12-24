@@ -10,6 +10,8 @@ import org.kryptopass.devicecore.DeviceId
 class PairingVaultSyncBridge(context: Context) : VaultSyncBridge {
     private val owner = ConnectionOwner.get(context.applicationContext)
 
+    override val authority: DeviceAuthority get() = owner.deviceAuthority
+
     override fun status(deviceId: DeviceId, callback: (VaultSyncStatus?) -> Unit) =
         owner.vaultSyncStatus(deviceId, callback)
 

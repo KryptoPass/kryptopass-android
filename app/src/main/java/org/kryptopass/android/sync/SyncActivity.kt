@@ -30,8 +30,11 @@ object SyncActivity {
         val round: Int = 0,
         val phase: String? = null,
         val localRevisions: Int = 0,
-        val remoteRevisions: Int = 0,
-        /** Estimate from history sizes while exchanging; a completed round has none. */
+        /** Whether a key certifies both devices; without that nothing is synced. */
+        val certified: Boolean = true,
+        /** Changes received without proof or permission, kept out of the vault. */
+        val setAside: Int = 0,
+        /** Heads of the peer still to receive; a completed round has none. */
         val pendingToReceive: Int = 0,
         val receivedThisRound: Int = 0,
         val sentThisRound: Int = 0,
@@ -65,7 +68,7 @@ object SyncActivity {
         mutable.update {
             it.copy(
                 connected = true, reconnecting = false, syncEnabled = syncEnabled, failure = null,
-                running = false, settling = false,
+                running = false, settling = false, certified = true, setAside = 0,
                 receivedThisRound = 0, sentThisRound = 0, receivedThisSession = 0, sentThisSession = 0,
                 receivedThisActivity = 0, sentThisActivity = 0,
             )
@@ -123,7 +126,7 @@ object SyncActivity {
         val pendingToReceive = if (progress.state == SyncSession.State.COMPLETE) {
             0
         } else {
-            (progress.remoteRevisionCount - localRevisions).coerceAtLeast(0)
+            progress.missingHeadCount
         }
         mutable.update {
             var next = previous.copy(
@@ -131,7 +134,8 @@ object SyncActivity {
                 settling = if (running) false else completedRound || previous.settling,
                 phase = phaseLabel(phase),
                 localRevisions = localRevisions,
-                remoteRevisions = progress.remoteRevisionCount,
+                certified = if (progress.state == SyncSession.State.COMPLETE) progress.certified else previous.certified,
+                setAside = progress.setAsideCount,
                 pendingToReceive = pendingToReceive,
                 receivedThisRound = progress.receivedRevisionCount,
                 sentThisRound = progress.sentRevisionCount,

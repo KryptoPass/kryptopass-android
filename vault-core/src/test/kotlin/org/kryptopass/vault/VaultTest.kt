@@ -50,10 +50,16 @@ private class MemoryVaultStore : MemorySyncStore(), VaultStore {
         collect()
     }
 
-    override fun heads(record: ByteString): List<ByteString> {
-        val mine = versions.values.filter { it.recordId == record }
-        val parents = mine.flatMapTo(HashSet()) { it.parents }
-        return mine.map { it.versionId }.filter { it !in parents }.sortedWith(org.kryptopass.sync.UNSIGNED_BYTES)
+    override fun heads(record: ByteString): List<ByteString> = headsOf(record)
+
+    val kept = ArrayList<Recoverable>()
+
+    override fun setAsideFrom(peer: ByteString): Int = 0
+
+    override fun recoverable(): List<Recoverable> = kept.toList()
+
+    override fun forgetRecoverable(version: ByteString) {
+        kept.removeAll { it.version.versionId == version }
     }
 
     fun allVersions(): List<Version> = versions.values.toList()
@@ -96,7 +102,7 @@ class VaultTest {
         assertEquals("Nuevo", edited.state.title)
         assertEquals("dos", edited.document.text("password"))
         assertEquals(2, store.objectCount())
-        assertEquals(first.heads, store.version(edited.head)!!.parents)
+        assertEquals(first.heads, store.version(edited.head)!!.parents.map { it.versionId })
     }
 
     @Test
@@ -160,12 +166,12 @@ class VaultTest {
         val base = opened(id)
         vault.update(ItemEdit(id, base.heads, title = "Uno"))
         val branch = Version.sign(
-            org.kryptopass.sync.RecordKind.ITEM, Vault.bytes(id), filled(16, 0x77), base.heads,
+            org.kryptopass.sync.RecordKind.ITEM, Vault.bytes(id), filled(16, 0x77), base.heads.map { store.version(it)!!.asParent() },
             org.kryptopass.sync.Clock(9_000_000, 0), listOf(Vault.fingerprintBytes(key)),
             okio.ByteString.of(*FakeCipher(setOf(key)).encrypt(state("Dos").encode(), listOf(key))),
             store.version(base.head)!!.contentHash, emptyList(), identity,
         )
-        store.apply(Batch(versions = listOf(branch)), filled(32, 0x99))
+        store.apply(Batch(versions = listOf(branch)), filled(32, 0x99), org.kryptopass.sync.authorityFor(listOf(Vault.fingerprintBytes(key)), identity))
 
         val conflicted = opened(id)
         assertTrue(conflicted.conflicted)
@@ -195,6 +201,24 @@ class VaultTest {
         val mark = assertNotNull(store.deletion(Vault.bytes(id))).let { store.deletion(Vault.bytes(id))!! }
         mark.verify(identity.publicIdentity)
         assertEquals(VaultException.Code.NOT_FOUND, assertThrows(VaultException::class.java) { vault.remove(id, heads) }.code)
+    }
+
+    @Test
+    fun whatAnotherDeviceDeletedIsRestoredAsANewItem() {
+        val vault = vault()
+        val id = vault.create(state(), document(), listOf(key))
+        val item = opened(id)
+        val version = store.version(item.head)!!
+        store.kept += Recoverable(version, filled(32, 0x99), 5, store.blob(version.contentHash!!)!!)
+        vault.remove(id, item.heads)
+
+        val listed = vault.deletedElsewhere().single()
+        assertEquals(item.state.title, listed.title)
+        val restored = vault.restoreDeleted(listed.version)
+        assertTrue(restored != id)
+        assertEquals(item.state.title, vault.open().items.single().state.title)
+        assertNotNull(store.deletion(Vault.bytes(id)))
+        assertTrue(vault.deletedElsewhere().isEmpty())
     }
 
     @Test

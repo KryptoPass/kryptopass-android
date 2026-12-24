@@ -80,6 +80,7 @@ import org.kryptopass.protocol.v1.VaultKeys
 import org.kryptopass.protocol.v1.SyncHello
 import org.kryptopass.protocol.v1.SyncManifest
 import org.kryptopass.protocol.v1.SyncRequest
+import org.kryptopass.protocol.v1.SyncTrust
 import org.kryptopass.protocol.v1.SyncChunk
 import org.kryptopass.protocol.v1.SyncAck
 import org.kryptopass.protocol.v1.SyntheticKeyAbort
@@ -364,7 +365,10 @@ internal class SessionRuntime(
                         publish = { _, snapshot ->
                             created?.let { transfer -> owner.publishSyntheticTransfer(this, transfer, snapshot) }
                         },
-                        enableSync = { owner.vaultSync.enable(peerId) },
+                        enableSync = { key, sign ->
+                            owner.vaultSync.certify(key, sign)
+                            owner.vaultSync.enable(peerId)
+                        },
                         onSyncReady = { owner.renewSessionForSync(this) },
                     )
                     syntheticKeyTransfer = created
@@ -382,6 +386,7 @@ internal class SessionRuntime(
                             SyncSession.Binding(
                                 store = binding.store,
                                 trust = binding.trust,
+                                keyTrust = binding.keyTrust,
                                 localDeviceId = ByteString.of(*localId),
                                 authenticatedPeerDeviceId = ByteString.of(*peerDeviceId),
                                 expectedPeerIdentity = syncPublicIdentity(expectedPeer),
@@ -652,7 +657,8 @@ internal class SessionRuntime(
         fun logSyncFrame(direction: String, type: MessageType, payload: com.squareup.wire.Message<*, *>) {
             if (payload is SyncChunk && payload.chunk_index != 0 && payload.chunk_index + 1 != payload.chunk_count) return
             val details = when (payload) {
-                is SyncHello -> "revisions=${payload.known_object_count}"
+                is SyncHello -> "keys=${payload.keys.size} certificates=${payload.certificates.size}"
+                is SyncTrust -> "page=${payload.page_index} certificates=${payload.certificates.size} revocations=${payload.revocations.size}"
                 is SyncManifest -> "page=${payload.page_index} last=${payload.last_page} heads=${payload.heads.size}"
                 is SyncRequest -> "revisions=${payload.wanted.size}"
                 is SyncChunk -> "chunk=${payload.chunk_index} chunks=${payload.chunk_count} bytes=${payload.data_.size}"
@@ -848,7 +854,8 @@ internal class SessionRuntime(
             val isSyncChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNC_CHUNK
             val isSyntheticKeyChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK
             val isSyncControl = when (decoded.messageType) {
-                MessageType.MESSAGE_TYPE_SYNC_HELLO, MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
+                MessageType.MESSAGE_TYPE_SYNC_HELLO, MessageType.MESSAGE_TYPE_SYNC_TRUST,
+                MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
                 MessageType.MESSAGE_TYPE_SYNC_REQUEST, MessageType.MESSAGE_TYPE_SYNC_COMMIT,
                 MessageType.MESSAGE_TYPE_SYNC_ACK, MessageType.MESSAGE_TYPE_SYNC_ACK -> true
                 else -> false
@@ -1115,6 +1122,7 @@ internal class SessionRuntime(
                     keySender.onReceipt(receipt)
                 }
                 MessageType.MESSAGE_TYPE_SYNC_HELLO,
+                MessageType.MESSAGE_TYPE_SYNC_TRUST,
                 MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
                 MessageType.MESSAGE_TYPE_SYNC_REQUEST,
                 MessageType.MESSAGE_TYPE_SYNC_CHUNK,

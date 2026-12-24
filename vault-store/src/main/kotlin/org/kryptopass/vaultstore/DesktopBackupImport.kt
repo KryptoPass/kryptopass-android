@@ -11,12 +11,17 @@ import java.util.UUID
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
+import org.kryptopass.sync.Certificate
 import org.kryptopass.sync.Clock
 import org.kryptopass.sync.Deletion
+import org.kryptopass.sync.Parent
 import org.kryptopass.sync.RecordKind
+import org.kryptopass.sync.Revocation
+import org.kryptopass.sync.Statements
 import org.kryptopass.sync.SYNC_MAX_BLOB_BYTES
 import org.kryptopass.sync.SyncError
 import org.kryptopass.sync.SyncException
+import org.kryptopass.sync.SyncPublicIdentity
 import org.kryptopass.sync.UNSIGNED_BYTES
 import org.kryptopass.sync.Version
 import org.kryptopass.sync.blobHash
@@ -30,7 +35,7 @@ object DesktopBackupImport {
     private const val MAX_PLAINTEXT = 64 * 1024 * 1024
     private const val MAX_STATE = 256 * 1024
     private const val CHUNK = 48 * 1024
-    private val REQUIRED_TABLES = setOf("versions", "version_parents", "version_recipients", "version_attachments", "blobs", "sealed_index", "deletions", "deletion_recipients", "peer_records", "entry_icon_assets", "item_links")
+    private val REQUIRED_TABLES = setOf("versions", "version_parents", "version_recipients", "version_attachments", "blobs", "sealed_index", "deletions", "deletion_recipients", "peer_records", "device_certificates", "device_revocations", "entry_icon_assets", "item_links")
 
     @Synchronized
     fun cleanStaging(context: Context) {
@@ -122,6 +127,14 @@ object DesktopBackupImport {
                     db.rawQuery("SELECT $column FROM $table WHERE version_id=?", arrayOf(id)).use { c -> while (c.moveToNext()) out += convert(c) }
                     return out.sortedWith(UNSIGNED_BYTES)
                 }
+                fun parents(id: String): List<Parent> {
+                    val out = ArrayList<Parent>()
+                    db.rawQuery(
+                        "SELECT p.parent_id, v.hash FROM version_parents p JOIN versions v ON v.id = p.parent_id WHERE p.version_id=?",
+                        arrayOf(id),
+                    ).use { c -> while (c.moveToNext()) out += Parent(uuid(c.getString(0)), blob(c, 1, 32)) }
+                    return out.sortedWith(compareBy(UNSIGNED_BYTES) { it.versionId })
+                }
                 val versions = ArrayList<Version>()
                 db.rawQuery("SELECT id, record_kind, record_id, author, clock_millis, clock_counter, substr(state,1,262145), length(state), content_hash, signature, hash FROM versions", null).use { c ->
                     while (c.moveToNext()) {
@@ -133,7 +146,7 @@ object DesktopBackupImport {
                         if (state.size.toLong() != length || c.getLong(4) < 0 || c.getLong(5) !in 0..0xffffffffL) invalid()
                         val version = Version(
                             RecordKind.fromWire(c.getInt(1)) ?: invalid(), uuid(c.getString(2)), uuid(rawId),
-                            links("version_parents", "parent_id", rawId) { uuid(it.getString(0)) },
+                            parents(rawId),
                             blob(c, 3, 32), Clock(c.getLong(4), c.getLong(5).toInt()),
                             fingerprints("version_recipients", "version_id", rawId), state.toByteString(),
                             if (c.isNull(8)) null else blob(c, 8, 32),
@@ -180,9 +193,23 @@ object DesktopBackupImport {
                 }
                 val shared = ArrayList<Pair<ByteString, ByteString>>()
                 db.rawQuery("SELECT peer, record_id FROM peer_records", null).use { c -> while (c.moveToNext()) shared += blob(c, 0, 32) to uuid(c.getString(1)) }
+                fun signature(c: Cursor, column: Int): ByteString {
+                    if (c.getType(column) != Cursor.FIELD_TYPE_BLOB) invalid()
+                    return c.getBlob(column).toByteString()
+                }
+                val certificates = ArrayList<Certificate>()
+                db.rawQuery("SELECT device_id, signing_key, static_key, fingerprint, created_at_millis, signature FROM device_certificates", null).use { c ->
+                    while (c.moveToNext()) certificates += Certificate(
+                        SyncPublicIdentity(blob(c, 0, 32), blob(c, 1, 32), blob(c, 2, 32)), fp(c.getString(3)), c.getLong(4), signature(c, 5),
+                    )
+                }
+                val revocations = ArrayList<Revocation>()
+                db.rawQuery("SELECT device_id, fingerprint, created_at_millis, signature FROM device_revocations", null).use { c ->
+                    while (c.moveToNext()) revocations += Revocation(blob(c, 0, 32), fp(c.getString(1)), c.getLong(2), signature(c, 3))
+                }
                 val (id, store) = AndroidVaultStore.createRecovered(context)
                 recoveredId = id
-                try { ensureActive(); store.importRecovered(versions, deletions, blobs, shared, ensureActive) } finally { store.close() }
+                try { ensureActive(); store.importRecovered(versions, deletions, blobs, shared, Statements(certificates, revocations), ensureActive) } finally { store.close() }
                 ensureActive()
                 AndroidVaultStore.publishRecovered(context, id)
                 completed = true

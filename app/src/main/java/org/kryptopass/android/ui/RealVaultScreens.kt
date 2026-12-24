@@ -187,6 +187,7 @@ fun RealVaultList(
     folderPaths: List<List<String>> = emptyList(),
     recovered: Boolean = false,
     onOpenPrimary: (() -> Unit)? = null,
+    onDeletedElsewhere: (() -> Unit)? = null,
 ) {
     val extended = LocalKryptoColors.current
     val focusManager = LocalFocusManager.current
@@ -275,6 +276,9 @@ fun RealVaultList(
                 ),
             ) {
                 if (!keyboardVisible) {
+                    if (mode == "trash" && onDeletedElsewhere != null) item(key = "vault-deleted-elsewhere") {
+                        TextButton(onClick = onDeletedElsewhere, enabled = !busy) { Text("Borrados en otros dispositivos") }
+                    }
                     if (folders.isNotEmpty()) item(key = "vault-folder-tags") {
                         Box(Modifier.padding(bottom = 4.dp)) {
                             VaultFolderTags(
