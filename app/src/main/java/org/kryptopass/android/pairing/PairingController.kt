@@ -2597,17 +2597,24 @@ class PairingController(
     }
 
     /** Runs a user-confirmed local deletion only after the current session has stopped. */
-    fun forgetDevice(deviceId: DeviceId) = maintainProfile(deviceId)
-    fun resetProfile() = maintainProfile(null)
+    fun forgetDevice(deviceId: DeviceId) { maintainProfile(deviceId) }
+    fun resetProfile() { maintainProfile(null) }
 
-    private fun maintainProfile(forget: DeviceId?) {
-        val op = beginBusyOperation(maintenance = true) ?: return
+    /** Drops this side of a pairing the other device removed, once no operation is running. */
+    internal fun forgetDeparted(deviceId: DeviceId) {
+        if (closed.get() || maintainProfile(deviceId)) return
+        mainHandler.postDelayed({ forgetDeparted(deviceId) }, 1_000L)
+    }
+
+    /** Returns whether it started; false while another operation runs. */
+    private fun maintainProfile(forget: DeviceId?): Boolean {
+        val op = beginBusyOperation(maintenance = true) ?: return false
         postOperationStatus(op, PairingUiStatus.MAINTENANCE)
         val runtime = synchronized(operationLock) {
             activeSession?.takeIf { forget == null || it.deviceId == forget }
         }
         // Invalidate a receiver synchronously before the worker removes its trusted identity.
-        runtime?.markHumanStopPending()
+        runtime?.markHumanStopPending(SessionCloseReason.UNPAIRED)
         val attemptToCancel: DurableRecoveryAttempt?
         val forgetHex = forget?.let(::deviceIdHex)
         // Its permission to ask for remembered passphrases goes first. The passphrases themselves
@@ -2644,7 +2651,8 @@ class PairingController(
         }
         attemptToCancel?.cancel()
         hosting.forgetRooms(forgetHex)
-        runtime?.requestDisconnect(SessionCloseReason.USER_REQUESTED)
+        // A connected device is told, and forgets this one too.
+        runtime?.requestDisconnect(SessionCloseReason.UNPAIRED)
         worker.execute {
             var identity: DeviceIdentity? = null
             try {
@@ -2705,6 +2713,7 @@ class PairingController(
                 clearOperation(op)
             }
         }
+        return true
     }
 
     fun cancel() {

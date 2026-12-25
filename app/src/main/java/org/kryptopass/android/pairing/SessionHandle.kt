@@ -9,6 +9,9 @@ enum class SessionCloseReason(val wireValue: Int) {
     SUPERSEDED(3),
     TRUST_REVOKED(4),
     PROTOCOL_ERROR(5),
+
+    /** The person removed this pairing on the side that closes; the other drops its half too. */
+    UNPAIRED(6),
 }
 
 /** Explicit handle for the sustained session retained after pairing succeeds. */

@@ -178,9 +178,9 @@ internal class SessionRuntime(
         return true
     }
 
-    fun markHumanStopPending() {
+    fun markHumanStopPending(reason: SessionCloseReason = SessionCloseReason.USER_REQUESTED) {
         humanStopRequested.set(true)
-        request.compareAndSet(null, SessionCloseReason.USER_REQUESTED)
+        request.compareAndSet(null, reason)
     }
 
     fun updateDurableEndpoint(endpoint: LanPeerEndpoint) {
@@ -210,16 +210,17 @@ internal class SessionRuntime(
     fun requestDisconnect(reason: SessionCloseReason): Boolean {
         var persistenceOk = true
         var newlyRequested = false
+        val byThePerson = reason == SessionCloseReason.USER_REQUESTED || reason == SessionCloseReason.UNPAIRED
         synchronized(metadataTransitionLock) {
             // Set the stop request before writing the disabled tombstone. A racing Hello
             // commit uses this same lock and can never re-enable intent after the stop.
-            if (reason == SessionCloseReason.USER_REQUESTED) {
+            if (byThePerson) {
                 humanStopRequested.set(true)
             }
             if (request.get() == null) {
                 newlyRequested = request.compareAndSet(null, reason)
             }
-            if (reason == SessionCloseReason.USER_REQUESTED && !owner.instrumentedTestMode) {
+            if (byThePerson && !owner.instrumentedTestMode) {
                 persistenceOk = owner.disableRecoveryIntent(peerId)
                 if (!persistenceOk) {
                     metadataCommitFailed = true
@@ -299,6 +300,7 @@ internal class SessionRuntime(
                     )
                 }
                 if (result.reason == DeviceDisconnectReason.TRUST_REVOKED ||
+                    result.reason == DeviceDisconnectReason.UNPAIRED ||
                     result.reason == DeviceDisconnectReason.PROTOCOL_ERROR || metadataCommitFailed
                 ) {
                     owner.blockedDurablePeerIds += owner.deviceIdHex(peerId)
@@ -306,6 +308,10 @@ internal class SessionRuntime(
             }
             if (metadataCommitFailed || result.reason == DeviceDisconnectReason.TRUST_REVOKED) {
                 owner.postStatus(PairingUiStatus.TRUST_ERROR)
+            }
+            if (result.reason == DeviceDisconnectReason.UNPAIRED && request.get() == null) {
+                android.util.Log.i("KryptoPassPairing", "A paired device removed this one; forgetting it here")
+                owner.mainHandler.post { owner.forgetDeparted(peerId) }
             }
             if (!owner.closed.get() && !humanStopRequested.get()) {
                 owner.mainHandler.post { if (!owner.closed.get()) owner.resumeConnections() }
@@ -1071,6 +1077,14 @@ internal class SessionRuntime(
                                 DeviceDisconnectReason.REMOTE_CLOSED,
                             )
                         }
+                        SessionCloseReason.UNPAIRED.wireValue -> {
+                            // Written first, so it stays disconnected even if the app ends before forgetting it.
+                            if (!disableIntentForRemoteUserRequest()) metadataCommitFailed = true
+                            Termination(
+                                DeviceConnectionStatus.DISCONNECTED,
+                                DeviceDisconnectReason.UNPAIRED,
+                            )
+                        }
                         SessionCloseReason.TRUST_REVOKED.wireValue -> Termination(
                             DeviceConnectionStatus.DISCONNECTED,
                             DeviceDisconnectReason.TRUST_REVOKED,
@@ -1326,6 +1340,7 @@ internal class SessionRuntime(
         SessionCloseReason.SUPERSEDED -> DeviceDisconnectReason.SUPERSEDED
         SessionCloseReason.TRUST_REVOKED -> DeviceDisconnectReason.TRUST_REVOKED
         SessionCloseReason.PROTOCOL_ERROR -> DeviceDisconnectReason.PROTOCOL_ERROR
+        SessionCloseReason.UNPAIRED -> DeviceDisconnectReason.UNPAIRED
     }
 
     private fun minRemaining(current: Long, deadline: Long, now: Long): Long =

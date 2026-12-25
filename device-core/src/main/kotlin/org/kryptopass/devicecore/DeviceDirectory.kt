@@ -70,6 +70,7 @@ enum class DeviceDisconnectReason {
     APP_CLOSING,
     SUPERSEDED,
     TRUST_REVOKED,
+    UNPAIRED,
     REMOTE_CLOSED,
     HELLO_TIMEOUT,
     HEARTBEAT_TIMEOUT,
