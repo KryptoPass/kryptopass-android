@@ -112,6 +112,16 @@ class SyncSession(
         val afterPoll: AfterPoll = AfterPoll.NONE,
     )
 
+    /**
+     * How much the store holds. Deletion marks count apart: one can take out as many versions as
+     * were written since, and the total would not move.
+     */
+    private data class Stored(val total: Int, val deletions: Int) {
+        /** Adds what this session itself wrote. */
+        fun plus(outcome: ApplyOutcome) =
+            Stored(total + outcome.inserted - outcome.removed, deletions + outcome.deletions)
+    }
+
     private class FrozenSnapshot(
         val id: ByteString,
         /** Who signed anything offered to this peer. */
@@ -223,10 +233,11 @@ class SyncSession(
     private var pendingRoundRequest = false
     private var pendingRoundWaitingSinceNanos = 0L
     private var nextLedgerCheckNanos = 0L
-    private var roundBaselineRevisionCount = 0
     private var receivedUniqueRevisionCount = 0
-    /** Objects and statements this round stored after its snapshot was frozen. */
-    private var roundInsertedCount = 0
+    /** What the store held at this round's snapshot plus what the round wrote. */
+    private var covered = Stored(0, 0)
+    /** After a restart, what the peer sent before its new hello is stale. */
+    private var skipUntilHello = false
     private var missingHeadCount = 0
     private var setAsideCount = 0
     private var lastLocalRoundStartedAtNanos: Long? = null
@@ -287,6 +298,24 @@ class SyncSession(
         return true
     }
 
+    /**
+     * Starts a new round after a failure, on the same connection. What was received stays stored, so
+     * it goes on from there.
+     */
+    @Synchronized
+    fun restart(): State {
+        if (!continuousRoundsEnabled || stateValue != State.FAILED) return stateValue
+        failureValue = null
+        failureDiagnostics = null
+        pendingRoundRequest = false
+        pendingRoundWaitingSinceNanos = 0L
+        skipUntilHello = true
+        stateValue = State.COMPLETE
+        // The wait before a restart already spaces rounds, so it counts as one the peer asked for.
+        beginRemoteRound(monotonicNanos())
+        return stateValue
+    }
+
     /** Coalesces a user request until this round finishes; false means a fresh Noise session is needed. */
     @Synchronized
     fun requestRound(): Boolean {
@@ -301,7 +330,11 @@ class SyncSession(
     /** Consumes a decoded Sync payload from the existing Noise/session owner. */
     @Synchronized
     fun onMessage(type: MessageType, payload: Message<*, *>): State {
-        if (stateValue == State.COMPLETE && type == MessageType.MESSAGE_TYPE_SYNC_HELLO && continuousRoundsEnabled) {
+        val isHello = type == MessageType.MESSAGE_TYPE_SYNC_HELLO
+        if (isHello) skipUntilHello = false else if (skipUntilHello) return stateValue
+        // Halfway through a round, a hello means the peer started again.
+        val peerStartsRound = stateValue == State.COMPLETE || (stateValue == State.RUNNING && remoteSyncHelloSeen)
+        if (isHello && continuousRoundsEnabled && peerStartsRound) {
             val hello = payload as? SyncHello ?: return fail(SyncSessionFailure.INVALID_HELLO)
             if (!isValidRemoteSyncHello(hello)) return fail(SyncSessionFailure.INVALID_HELLO)
             if (!beginRemoteRound(monotonicNanos())) return stateValue
@@ -466,13 +499,15 @@ class SyncSession(
     }
 
     /** Objects and statements stored: a new certificate also starts a round. */
-    private fun storedCount(): Int = binding.store.objectCount() + binding.store.statements().size
+    private fun stored() = Stored(
+        total = binding.store.objectCount() + binding.store.statements().size,
+        deletions = binding.store.deletionCount(),
+    )
 
     /** Freezes what this side offers. A write committed meanwhile belongs to the next round. */
     private fun freezeLocalSnapshot(): FrozenSnapshot {
         // Counted before reading, so a write made meanwhile shows as a change.
-        roundBaselineRevisionCount = storedCount()
-        roundInsertedCount = 0
+        covered = stored()
         val stored = binding.store.index()
         if (stored.versions.size + stored.deletions.size > SYNC_MAX_OBJECTS) {
             throw SyncException(SyncError.LIMIT_EXCEEDED)
@@ -556,7 +591,7 @@ class SyncSession(
         val news = statements.verifiedNews(known ?: Statements(), binding.keyTrust)
         if (news.isEmpty()) return
         binding.store.addStatements(news)
-        roundInsertedCount += news.size
+        covered = covered.copy(total = covered.total + news.size)
         refreshAuthority()
     }
 
@@ -569,7 +604,7 @@ class SyncSession(
         if (stored == known) return
         authority = Authority.of(stored, binding.keyTrust)
         known = stored
-        roundInsertedCount += binding.store.reconsider(authority).inserted
+        covered = covered.plus(binding.store.reconsider(authority))
     }
 
     /**
@@ -913,7 +948,7 @@ class SyncSession(
             keys.forEach { inboundObjects += it.first }
             receivedRevisionCount += decoded.objects
             receivedUniqueRevisionCount += outcome.inserted
-            roundInsertedCount += outcome.inserted
+            covered = covered.plus(outcome)
             setAsideCount += outcome.setAside
             missingHeadCount = (missingHeadCount - keys.count { it.first in remoteHeadKeys }).coerceAtLeast(0)
             receivedBatchCount++
@@ -1141,14 +1176,7 @@ class SyncSession(
         if (now - nextLedgerCheckNanos >= 0L) {
             nextLedgerCheckNanos = deadlineAfter(now, LEDGER_CHANGE_CHECK_NANOS)
             try {
-                val currentCount = storedCount()
-                val coveredCount = roundBaselineRevisionCount + roundInsertedCount
-                // Permanent deletions purge versions, so the count can drop: a received deletion
-                // (a removed folder, say) or one made here. Any difference is a change to cover
-                // with one more round, whose baseline is the new count; never a storage fault.
-                if (currentCount != coveredCount &&
-                    !pendingRoundRequest
-                ) {
+                if (stored() != covered && !pendingRoundRequest) {
                     pendingRoundRequest = true
                     pendingRoundWaitingSinceNanos = now
                 }

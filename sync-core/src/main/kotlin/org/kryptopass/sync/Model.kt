@@ -18,7 +18,7 @@ const val SYNC_MAX_BLOB_BYTES = 2 * 1024 * 1024 + 256 * 1024
 const val SYNC_MANIFEST_PAGE_HEADS = 256
 const val SYNC_MAX_OBJECTS_PER_BATCH = 32
 const val SYNC_MAX_BATCH_BYTES = 8 * 1024 * 1024
-const val SYNC_MAX_OBJECTS = 10_000
+const val SYNC_MAX_OBJECTS = 100_000
 
 private const val SYNC_ID_BYTES = 16
 private const val SYNC_DIGEST_BYTES = 32

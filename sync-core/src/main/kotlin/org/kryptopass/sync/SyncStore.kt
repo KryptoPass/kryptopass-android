@@ -39,6 +39,10 @@ data class ApplyOutcome(
     val skipped: Int,
     /** Objects kept out of the graph for lack of proof or permission. */
     val setAside: Int = 0,
+    /** How many of [inserted] are deletion marks. */
+    val deletions: Int = 0,
+    /** Versions the deletion marks took out. */
+    val removed: Int = 0,
 )
 
 /** Storage for Sync. Every method sees one consistent state. */
@@ -48,6 +52,9 @@ interface SyncStore {
 
     /** How many versions and deletion marks are stored. */
     fun objectCount(): Int
+
+    /** How many of them are deletion marks. */
+    fun deletionCount(): Int
 
     fun version(id: ByteString): Version?
 

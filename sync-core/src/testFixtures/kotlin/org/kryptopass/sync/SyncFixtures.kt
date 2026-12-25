@@ -126,6 +126,8 @@ open class MemorySyncStore : SyncStore {
 
     override fun objectCount(): Int = versions.size + deletions.size
 
+    override fun deletionCount(): Int = deletions.size
+
     override fun version(id: ByteString): Version? = versions[id]
 
     override fun deletion(record: ByteString): Deletion? = deletions[record]
@@ -147,21 +149,25 @@ open class MemorySyncStore : SyncStore {
         val plan = planApply(view, authority, batch, waiting.values.filter { it.record in records })
         plan.setAside.forEach { waiting[it.hash] = it }
         markShared(peer, plan.exchanged.toList())
-        carryOut(plan)
-        return plan.outcome
+        return carryOut(plan)
     }
 
     override fun reconsider(authority: Authority): ApplyOutcome {
-        var inserted = 0
+        var total = ApplyOutcome(0, 0)
         for (record in waiting.values.map { it.record }.distinct()) {
             val plan = planApply(view, authority, Batch(), waiting.values.filter { it.record == record })
-            carryOut(plan)
-            inserted += plan.outcome.inserted
+            val done = carryOut(plan)
+            total = total.copy(
+                inserted = total.inserted + done.inserted,
+                deletions = total.deletions + done.deletions,
+                removed = total.removed + done.removed,
+            )
         }
-        return ApplyOutcome(inserted, 0)
+        return total
     }
 
-    private fun carryOut(plan: ApplyPlan) {
+    private fun carryOut(plan: ApplyPlan): ApplyOutcome {
+        val expected = objectCount() + plan.outcome.inserted
         plan.released.forEach(waiting::remove)
         for ((hash, reason) in plan.stillWaiting) {
             waiting[hash] = waiting.getValue(hash).let { SetAside(it.hash, it.batch, reason) }
@@ -173,6 +179,7 @@ open class MemorySyncStore : SyncStore {
         blobs.putAll(plan.blobs)
         plan.versions.forEach { versions[it.versionId] = it }
         if (plan.deletions.isNotEmpty()) collect()
+        return plan.outcome.copy(removed = expected - objectCount())
     }
 
     fun revokeDevice(revocation: Revocation, identity: SyncIdentity, nowMillis: Long) {

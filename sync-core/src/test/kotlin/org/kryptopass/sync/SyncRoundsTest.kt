@@ -188,4 +188,81 @@ class SyncRoundsTest {
         )
         assertEquals(SyncSession.State.FAILED, session.state)
     }
+
+    private var clock = 0L
+
+    /** Both ends of a session that keeps running rounds, after its first one. */
+    private fun live(): Pair<SyncSession, SyncSession> {
+        fun open(store: SyncStore, own: SyncIdentity, peer: SyncIdentity) = SyncSession(
+            SyncSession.Binding(
+                store, TestTrust(own.publicIdentity, peer.publicIdentity), keys, own.publicIdentity.deviceId,
+                peer.publicIdentity.deviceId, peer.publicIdentity, listOf(keyOne),
+            ),
+        ) { clock }.also { assertTrue(it.enableContinuousRounds()) }
+        val a = open(alice, aliceId, bobId)
+        val b = open(bob, bobId, aliceId)
+        runRound(a, b)
+        return a to b
+    }
+
+    private fun settle(a: SyncSession, b: SyncSession) {
+        repeat(10) {
+            clock += 1_000_000_000L
+            a.tick()
+            b.tick()
+            do {
+                val fromA = a.poll()?.also { b.onMessage(it.type, it.payload) }
+                val fromB = b.poll()?.also { a.onMessage(it.type, it.payload) }
+            } while (fromA != null || fromB != null)
+        }
+        assertEquals(a.diagnostics(), SyncSession.State.COMPLETE, a.state)
+        assertEquals(b.diagnostics(), SyncSession.State.COMPLETE, b.state)
+    }
+
+    @Test
+    fun aDeletionIsSentEvenWhenTheCountDoesNotMove() {
+        seed(alice, version(aliceId, 1, 1))
+        val (a, b) = live()
+        val before = alice.objectCount()
+        val mark = Deletion.sign(RecordKind.ITEM, filled(16, 1), Clock(9_000, 0), listOf(keyOne), aliceId)
+        alice.apply(Batch(deletions = listOf(mark)), elsewhere, everyone)
+        assertEquals(before, alice.objectCount())
+        settle(a, b)
+        assertNotNull(bob.deletion(filled(16, 1)))
+    }
+
+    @Test
+    fun aFailedRoundStartsAgainWithAPeerLeftHalfway() {
+        val (a, b) = live()
+        seed(alice, *(1..40).map { version(aliceId, it, it + 100) }.toTypedArray())
+        clock += 2_000_000_000L
+        assertTrue(a.requestRound())
+        a.tick()
+        repeat(3) { a.poll()?.let { sent -> b.onMessage(sent.type, sent.payload) } }
+        b.poll()!!.let { hello -> a.onMessage(hello.type, hello.payload) }
+        val stale = b.poll()!!
+        a.onMessage(
+            org.kryptopass.protocol.v1.MessageType.MESSAGE_TYPE_SYNC_ACK,
+            org.kryptopass.protocol.v1.SyncAck(),
+        )
+        assertEquals(SyncSession.State.FAILED, a.state)
+        assertEquals(SyncSession.State.RUNNING, a.restart())
+        assertEquals("what was on its way is skipped", SyncSession.State.RUNNING, a.onMessage(stale.type, stale.payload))
+        settle(a, b)
+        assertEquals(40, bob.objectCount())
+    }
+
+    @Test
+    fun aRetryWaitsLongerUntilARoundFinishes() {
+        val second = 1_000_000_000L
+        val retry = SyncRetry()
+        for (wait in listOf(5L, 15L, 60L, 300L, 300L)) {
+            assertEquals(wait, retry.failed(0))
+            assertTrue(!retry.hearsPeer(second) && retry.hearsPeer(2 * second))
+            assertTrue(!retry.isDue(wait * second - 1) && retry.isDue(wait * second))
+            retry.resumed()
+        }
+        retry.roundFinished()
+        assertEquals(5L, retry.failed(0))
+    }
 }

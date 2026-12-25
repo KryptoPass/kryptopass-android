@@ -53,7 +53,7 @@ class ApplyPlan {
     val exchanged = LinkedHashSet<ByteString>()
 
     val outcome: ApplyOutcome
-        get() = ApplyOutcome(deletions.size + versions.size, skipped, setAside.size)
+        get() = ApplyOutcome(deletions.size + versions.size, skipped, setAside.size, deletions.size)
 }
 
 /**

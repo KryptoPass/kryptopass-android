@@ -106,6 +106,12 @@ class AndroidVaultStore private constructor(
 
     override fun objectCount(): Int = read { count() }
 
+    override fun deletionCount(): Int = read {
+        var count = 0
+        rows("SELECT COUNT(*) FROM deletions") { count = getInt(0) }
+        count
+    }
+
     override fun version(id: ByteString): Version? = read { loadVersion(id) }
 
     override fun deletion(record: ByteString): Deletion? = read { loadDeletion(record) }
@@ -161,20 +167,23 @@ class AndroidVaultStore private constructor(
         insertSetAside(peer, plan.setAside)
         plan.exchanged.forEach { markSharedRow(peer, it) }
         carryOut(plan)
-        plan.outcome
     }
 
     override fun reconsider(authority: Authority): ApplyOutcome = write {
         val records = ArrayList<ByteString>()
         rows("SELECT DISTINCT record_id FROM set_aside ORDER BY record_id") { records += blob(0) }
-        var inserted = 0
+        var total = ApplyOutcome(0, 0)
         for (record in records) {
             val plan = planApply(view, authority, Batch(), loadSetAside(record))
-            carryOut(plan)
-            inserted += plan.outcome.inserted
+            val done = carryOut(plan)
+            total = total.copy(
+                inserted = total.inserted + done.inserted,
+                deletions = total.deletions + done.deletions,
+                removed = total.removed + done.removed,
+            )
         }
         execute("DELETE FROM recoverable WHERE deleted_at_millis < ?") { bindLong(1, oldestKept()) }
-        ApplyOutcome(inserted, 0)
+        total
     }
 
     override fun revokeDevice(revocation: Revocation, identity: SyncIdentity, nowMillis: Long) = write {
@@ -407,7 +416,8 @@ class AndroidVaultStore private constructor(
     }
 
     /** Writes what a plan decided. */
-    private fun carryOut(plan: ApplyPlan) {
+    private fun carryOut(plan: ApplyPlan): ApplyOutcome {
+        val expected = count() + plan.outcome.inserted
         for (hash in plan.released) {
             execute("DELETE FROM set_aside WHERE hash = ?") { bindBlob(1, hash.toByteArray()) }
         }
@@ -425,6 +435,7 @@ class AndroidVaultStore private constructor(
         plan.blobs.forEach { (hash, blob) -> insertBlob(hash, blob) }
         plan.versions.forEach(::insertVersion)
         if (plan.deletions.isNotEmpty()) collectGarbage()
+        return plan.outcome.copy(removed = expected - count())
     }
 
     private fun insertStatements(news: Statements) {

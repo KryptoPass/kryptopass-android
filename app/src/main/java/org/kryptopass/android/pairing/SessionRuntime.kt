@@ -97,6 +97,7 @@ import org.kryptopass.protocol.v1.SyntheticKeyChunk
 import org.kryptopass.protocol.v1.SyntheticKeyComplete
 import org.kryptopass.protocol.v1.SyntheticKeyOffer
 import org.kryptopass.protocol.v1.RouteAnnouncement
+import org.kryptopass.sync.SyncRetry
 import org.kryptopass.sync.SyncSession
 import org.kryptopass.sync.SyncSessionFailure
 
@@ -615,9 +616,10 @@ internal class SessionRuntime(
             }
         }
 
-        // A Sync failure suspends Sync for the rest of this session; the authenticated
-        // connection stays up. Only a revoked peer still ends the session.
+        // After a failure Sync waits and starts again on this connection when both sides run
+        // continuous rounds; otherwise it stays off. Only a revoked peer ends the session.
         var syncSuspended = false
+        val syncRetry = SyncRetry()
         fun suspendSyncOrTerminate(failure: SyncSessionFailure?): Termination? {
             if (failure == SyncSessionFailure.UNTRUSTED_PEER) return failedSyncTermination(failure)
             if (!syncSuspended) {
@@ -626,7 +628,23 @@ internal class SessionRuntime(
                 publishSyncProgress()
                 syncSuspended = true
                 continuousSyncRoundsAvailable = false
+                if (negotiatedContinuous) {
+                    val wait = syncRetry.failed(System.nanoTime())
+                    android.util.Log.i("KryptoPassSync", "Sync starts again in ${wait}s")
+                }
             }
+            return null
+        }
+
+        fun resumeSync(): Termination? {
+            val engine = syncSession ?: return null
+            syncRetry.resumed()
+            syncSuspended = false
+            engine.restart()
+            android.util.Log.i("KryptoPassSync", "Sync starting again ${engine.diagnostics()}")
+            if (engine.state == SyncSession.State.FAILED) return suspendSyncOrTerminate(engine.failureCode)
+            continuousSyncRoundsAvailable = true
+            publishSyncProgress()
             return null
         }
 
@@ -682,6 +700,7 @@ internal class SessionRuntime(
             if (syncSuspended) return null
             val engine = syncSession ?: return null
             engine.tick()
+            if (engine.state == SyncSession.State.COMPLETE) syncRetry.roundFinished()
             publishSyncProgress()
             if (engine.state == SyncSession.State.FAILED) {
                 return suspendSyncOrTerminate(engine.failureCode)
@@ -740,6 +759,9 @@ internal class SessionRuntime(
                         SessionCloseReason.SUPERSEDED,
                     )
                 }
+            }
+            if (connected && syncRetry.isWaiting && syncRetry.isDue(System.nanoTime())) {
+                resumeSync()?.let { return it }
             }
             val ticking = syncSession
             if (connected && ticking != null && !syncSuspended) {
@@ -1132,6 +1154,12 @@ internal class SessionRuntime(
                     // Paused without keys: a late peer message is ignored, never answered.
                     if (syncSession == null && syncWanted && !keysHeldAtStart) continue
                     val engine = syncSession ?: return protocolFailure()
+                    // The peer started again: answer without waiting more.
+                    if (syncRetry.isWaiting && decoded.messageType == MessageType.MESSAGE_TYPE_SYNC_HELLO &&
+                        syncRetry.hearsPeer(System.nanoTime())
+                    ) {
+                        resumeSync()?.let { return it }
+                    }
                     // After a local Sync failure the peer may still send its pending round.
                     if (!syncSuspended) {
                         logSyncFrame("rx", decoded.messageType, decoded.payload)
