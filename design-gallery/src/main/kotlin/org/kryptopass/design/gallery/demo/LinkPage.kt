@@ -39,7 +39,6 @@ import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.kryptopass.design.*
 
 private enum class Step { Scan, Own, Joining, Compare, Refused, Done }
@@ -92,7 +91,7 @@ internal fun LinkPage(demo: Demo, scope: CoroutineScope, avatar: @Composable (In
             }
         }
     }
-    if (typing) CodeSheet({ typing = false }) { typing = false; phone = false; step = Step.Joining }
+    if (typing) KTextSheet("Escribir el código", "Código", "Conectar", "Cópialo del otro dispositivo", { typing = false }, { phone = false; step = Step.Joining }, monospace = true)
 }
 
 @Composable
@@ -104,9 +103,9 @@ private fun Scanning(found: () -> Unit, type: () -> Unit, show: () -> Unit) = Co
     KText("En el otro dispositivo, abre KryptoPass y elige Vincular dispositivo.", align = TextAlign.Center)
     Viewfinder(seen) { seen = true }
     KFormCard {
-        KListItem("Escribir el código", onClick = type, leading = { KIcon(KdeIcons.DocumentEdit, null) }, trailing = { KIcon(KdeIcons.GoNext, null) })
+        KNavigationItem("Escribir el código", type, icon = KdeIcons.DocumentEdit)
         KSeparator()
-        KListItem("Mostrar mi código", subtitle = "Para vincular otro teléfono", onClick = show, leading = { KIcon(KdeIcons.ViewBarcodeQr, null) }, trailing = { KIcon(KdeIcons.GoNext, null) })
+        KNavigationItem("Mostrar mi código", show, subtitle = "Para vincular otro teléfono", icon = KdeIcons.ViewBarcodeQr)
     }
 }
 
@@ -164,17 +163,6 @@ private fun OwnCode(read: () -> Unit) = Column(
     KText("Léelo desde Vincular en el otro teléfono.", align = TextAlign.Center)
     InventedCode(Modifier.widthIn(max = 340.dp).fillMaxWidth().clickable(onClickLabel = "Leer el código", onClick = read))
     KText("Demo: toca el código, como si el otro lo leyera", style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor, align = TextAlign.Center)
-}
-
-@Composable
-private fun CodeSheet(close: () -> Unit, join: () -> Unit) = KSheet(close, title = "Escribir el código") {
-    var code by remember { mutableStateOf("") }
-    var checked by remember { mutableStateOf(false) }
-    val form = rememberKFormState()
-    KForm({ checked = true; if (code.isNotBlank()) join() }, Modifier.imePadding().padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Touch.pageMargin), form) {
-        KTextField(code, { code = it }, "Código", error = if (checked && code.isBlank()) "Cópialo del otro dispositivo" else null, monospace = true, autoCorrect = false)
-        KButton("Conectar", form::submit, Modifier.align(Alignment.End), style = KButtonStyle.Primary)
-    }
 }
 
 /** Both devices stay in sight all the way, and what is between them tells how it goes. */

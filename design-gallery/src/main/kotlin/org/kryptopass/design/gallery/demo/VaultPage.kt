@@ -1,7 +1,5 @@
 package org.kryptopass.design.gallery.demo
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,8 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -73,9 +69,9 @@ internal fun VaultPage(demo: Demo, now: Long, scope: CoroutineScope, avatar: @Co
                     fun rows(all: List<Item>) = items(all, key = { it.id }) { item ->
                         ItemRow(item, demo, now, Modifier.animateItem(), avatar(item), { open(item) }, { actions = item })
                     }
-                    if (starred.isNotEmpty()) { item("starred") { ListSection("Favoritos") }; rows(starred); item("all") { ListSection("Todo lo demás") } }
+                    if (starred.isNotEmpty()) { item("starred") { KListSection("Favoritos") }; rows(starred); item("all") { KListSection("Todo lo demás") } }
                     if (byName) rows(others)
-                    else others.groupBy { stretch(it.changed, now) }.forEach { (title, group) -> item(title) { ListSection(title) }; rows(group) }
+                    else others.groupBy { stretch(it.changed, now) }.forEach { (title, group) -> item(title) { KListSection(title) }; rows(group) }
                 }
             }
         }
@@ -121,12 +117,6 @@ private fun ArrangeSheet(demo: Demo, close: () -> Unit) = KSheet(close) {
         KButton("Quitar todo", demo::rearrange, Modifier.fillMaxWidth().padding(horizontal = Kirigami.Touch.pageMargin), KdeIcons.EditClear, enabled = demo.arranged)
     }
 }
-
-@Composable
-internal fun ListSection(title: String) = KText(
-    title, Modifier.padding(horizontal = Kirigami.Touch.pageMargin).padding(top = Kirigami.Units.largeSpacing, bottom = Kirigami.Units.smallSpacing),
-    Kirigami.Fonts.smallFont, Kirigami.Theme.secondaryTextColor,
-)
 
 /** The same actions from the list, holding a row, and from the menu of the item. */
 @Composable
@@ -191,7 +181,7 @@ private fun ItemRow(item: Item, demo: Demo, now: Long, modifier: Modifier, avata
             onDoubleClick = if (tap != null) enter else null,
             onLongClick = more, onLongClickLabel = "Más acciones",
             // Only what a tap copies jumps: the rest already moves the row.
-            leading = { MarkedIcon(mark, 36.dp, { it == tap?.mark }) { KAvatar(item.initial, item.kind.icon, avatar) } },
+            leading = { KMarkedIcon(mark, size = 36.dp, jumps = { it == tap?.mark }) { KAvatar(item.initial, item.kind.icon, avatar) } },
             trailing = if (tap == null) null else ({
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Only when the code is the next step. The digits stay hidden, so the name keeps almost all the width.
@@ -208,12 +198,6 @@ private fun ItemRow(item: Item, demo: Demo, now: Long, modifier: Modifier, avata
 /** Copies the code. Around it, the time the code has left. */
 @Composable
 private fun CodeButton(left: Float, onClick: () -> Unit) = Box(contentAlignment = Alignment.Center) {
-    val colors = Kirigami.Theme
-    val arc by animateFloatAsState(left, Kirigami.Motion.slow(), label = "left")
-    Canvas(Modifier.size(36.dp)) {
-        val line = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(colors.separatorColor, style = line)
-        drawArc(if (left <= 1f / 6) colors.neutralTextColor else colors.highlightColor, -90f, 360f * arc.coerceIn(0f, 1f), false, style = line)
-    }
-    KIconButton(KdeIcons.Clock, "Copiar código", onClick, tint = colors.highlightColor)
+    KTimeRing(left, size = 38.dp)
+    KIconButton(KdeIcons.Clock, "Copiar código", onClick, tint = Kirigami.Theme.highlightColor)
 }

@@ -126,6 +126,7 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
     val items = mutableStateListOf<Item>().apply { addAll(samples()) }
     val devices = mutableStateListOf<Device>().apply { addAll(sampleDevices()) }
     val keys = mutableStateListOf<Key>().apply { addAll(sampleKeys()) }
+    val settings = Settings()
     var ownName by mutableStateOf("Móvil de Ana")
     /** Which part of the bottom bar is open, kept while something else covers it. */
     var section by mutableIntStateOf(0)

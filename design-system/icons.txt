@@ -15,6 +15,7 @@ overflow-menu
 window-close
 
 # Actions
+auto-type
 configure
 document-edit
 document-export

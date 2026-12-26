@@ -42,13 +42,7 @@ internal fun ItemPage(demo: Demo, item: Item, now: Long, scope: CoroutineScope, 
             Modifier.fillMaxSize().pullDown(pull).verticalScroll(scroll).padding(padding).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing * 1.5f), verticalAlignment = Alignment.CenterVertically) {
-                KAvatar(item.initial, item.kind.icon, avatar, 56.dp)
-                Column {
-                    KHeading(item.title, level = 1, primary = true)
-                    KText(listOfNotNull(item.kind.title, item.folder).joinToString(" en "), style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
-                }
-            }
+            KPageHeader(item.title, subtitle = listOfNotNull(item.kind.title, item.folder).joinToString(" en ")) { KAvatar(item.initial, item.kind.icon, avatar, 56.dp) }
             val filled = item.fields.filter { it.value.isNotEmpty() }
             val main = filled.filter { it.type != Type.Site && !(it.type == Type.Long && it.label == "Notas") }
             Rows(main, item, demo, now, scope) { large = it }
@@ -84,7 +78,7 @@ private fun DataRow(field: Field, last: Copied?, now: Long, scope: CoroutineScop
     KFieldRow(
         field.label, "Copiar", copy, issue = field.issue,
         onLongClick = if (field.type == Type.Password || field.type == Type.Hidden) enlarge else null, onLongClickLabel = "Texto grande",
-        leading = { MarkedIcon(mark, Kirigami.Units.iconSizes.smallMedium) { KIcon(field.icon, null) } },
+        leading = { KMarkedIcon(mark) { KIcon(field.icon, null) } },
         trailing = when {
             field.secret -> ({ KIconButton(if (visible) KdeIcons.PasswordShowOff else KdeIcons.PasswordShowOn, if (visible) "Ocultar" else "Mostrar", { visible = !visible }) })
             field.type == Type.Site -> ({ KIconButton(KdeIcons.OpenLink, "Abrir sitio", { scope.launch { demo.notifications.show("Aquí se abrirá el navegador") } }) })

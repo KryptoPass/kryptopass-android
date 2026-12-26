@@ -13,7 +13,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -29,14 +28,17 @@ class DemoActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val system = isSystemInDarkTheme()
-            var dark by rememberSaveable { mutableStateOf(intent.getBooleanExtra("dark", system)) }
+            val asked = if (intent.hasExtra("dark")) if (intent.getBooleanExtra("dark", false)) Looks.Dark else Looks.Light else Looks.System
+            val looks = rememberSaveable { mutableStateOf(asked) }
+            val accent = rememberSaveable { mutableStateOf(false) }
+            val dark = when (looks.value) { Looks.System -> system; Looks.Light -> false; Looks.Dark -> true }
             SideEffect {
                 val transparent = Color.Transparent.toArgb()
                 val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
                 enableEdgeToEdge(style, style)
                 window.isNavigationBarContrastEnforced = false
             }
-            KirigamiTheme(dark) { DemoApp(dark, intent.getBooleanExtra("mute", false)) { dark = !dark } }
+            KirigamiTheme(dark, phoneAccent().takeIf { accent.value }) { DemoApp(intent.getBooleanExtra("mute", false), looks, accent) }
         }
     }
 }
@@ -49,11 +51,12 @@ private sealed interface Place {
     data class Linked(val id: Int) : Place
     data object Link : Place
     data class Certificate(val id: Int) : Place
+    data class Setting(val part: Part) : Place
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun DemoApp(dark: Boolean, mute: Boolean, toggleDark: () -> Unit) {
+private fun DemoApp(mute: Boolean, looks: MutableState<Looks>, accent: MutableState<Boolean>) {
     val context = LocalContext.current
     val haptics = rememberKHaptics()
     val notifications = rememberKNotifications()
@@ -98,11 +101,12 @@ private fun DemoApp(dark: Boolean, mute: Boolean, toggleDark: () -> Unit) {
             @Composable fun travelling(id: Int, what: String = "avatar"): Modifier =
                 if (id < 0) Modifier else Modifier.sharedElement(rememberSharedContentState("$what-$id"), visibility, boundsTransform = { _, _ -> Kirigami.Motion.slow() })
             when (val place = places.last()) {
-                Place.Home -> Home(demo, now, dark, toggleDark, { stack = stack + Place.Link }, recipe, { recipe = it }, { travelling(it.id) }, { stack = stack + Place.Detail(it.id) }, { stack = stack + Place.Edit(it) }, { stack = stack + Place.Certificate(it) }, { add -> KeysPage(demo, now, { travelling(it.id, "key") }, { stack = stack + Place.Certificate(it.id) }, add) }) {
+                Place.Home -> Home(demo, now, { stack = stack + Place.Link }, recipe, { recipe = it }, { travelling(it.id) }, { stack = stack + Place.Detail(it.id) }, { stack = stack + Place.Edit(it) }, { stack = stack + Place.Certificate(it) }, { add -> KeysPage(demo, now, { travelling(it.id, "key") }, { stack = stack + Place.Certificate(it.id) }, add) }, { SettingsPage(demo, now, looks.value) { stack = stack + Place.Setting(it) } }) {
                     DevicesPage(demo, now, { travelling(it.id, "device") }, { stack = stack + Place.Linked(it.id) }) { stack = stack + Place.Link }
                 }
                 is Place.Linked -> demo.devices.firstOrNull { it.id == place.id }?.let { DevicePage(demo, it, now, scope, travelling(it.id, "device"), ::back) }
                 is Place.Certificate -> demo.keys.firstOrNull { it.id == place.id }?.let { KeyPage(demo, it, now, scope, travelling(it.id, "key"), ::back) }
+                is Place.Setting -> SettingPage(demo, place.part, now, scope, looks, accent, { stack = stack + Place.Certificate(it) }, ::back)
                 Place.Link -> LinkPage(demo, scope, { travelling(it, "device") }, ::back)
                 is Place.Detail -> demo.item(place.id)?.let { item ->
                     ItemPage(demo, item, now, scope, travelling(item.id), ::back) { stack = stack + Place.Edit(item) }
@@ -123,9 +127,9 @@ private val sections = listOf(
 
 @Composable
 private fun Home(
-    demo: Demo, now: Long, dark: Boolean, toggleDark: () -> Unit, link: () -> Unit, recipe: Recipe, onRecipe: (Recipe) -> Unit,
+    demo: Demo, now: Long, link: () -> Unit, recipe: Recipe, onRecipe: (Recipe) -> Unit,
     avatar: @Composable (Item) -> Modifier, open: (Item) -> Unit, edit: (Item) -> Unit,
-    openKey: (Int) -> Unit, keys: @Composable (add: () -> Unit) -> Unit, devices: @Composable () -> Unit,
+    openKey: (Int) -> Unit, keys: @Composable (add: () -> Unit) -> Unit, settings: @Composable () -> Unit, devices: @Composable () -> Unit,
 ) {
     var section by demo::section
     val pull = rememberSyncPull(demo)
@@ -148,7 +152,6 @@ private fun Home(
                             KMenuItem("Generar contraseña", { menu = false; generating = true }, KdeIcons.PasswordGenerate)
                             KMenuItem("Sincronizar ahora", { menu = false; demo.syncNow() }, KdeIcons.FolderSync)
                             KMenuItem("Repetir pistas", { menu = false; demo.practice.clear() }, KdeIcons.HelpContextual)
-                            KMenuItem(if (dark) "Tema claro" else "Tema oscuro", { menu = false; toggleDark() }, KdeIcons.ColorPicker)
                         }
                     }
                 }
@@ -160,9 +163,9 @@ private fun Home(
         Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize().pullDown(pull)) {
             if (section == 0) VaultPage(demo, now, scope, avatar, open, edit)
             // On the same ground as the vault: every list looks alike.
-            else if (section == 1) KSurface(Modifier.fillMaxSize(), framed = false) { keys { adding = true } }
-            else if (section == 2) KSurface(Modifier.fillMaxSize(), framed = false) { devices() }
-            else KPlaceholderMessage("Sin diseñar todavía", icon = sections[section].icon)
+            else KSurface(Modifier.fillMaxSize(), framed = false) {
+                when (section) { 1 -> keys { adding = true }; 2 -> devices(); else -> settings() }
+            }
         }
     }
     if (creating) KindSheet({ creating = false }) { edit(blank(it, demo.folder, recipe)) }

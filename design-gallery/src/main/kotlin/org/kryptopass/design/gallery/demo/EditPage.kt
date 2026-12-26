@@ -106,7 +106,7 @@ internal fun EditPage(demo: Demo, original: Item, recipe: Recipe, onRecipe: (Rec
                     }
                 }
             }
-            KFormCard { KListItem("Carpeta", subtitle = draft.folder ?: "Ninguna", onClick = { choosing = true }, leading = { KIcon(KdeIcons.Folder, null) }, trailing = { KIcon(KdeIcons.GoNext, null) }) }
+            KFormCard { KNavigationItem("Carpeta", { choosing = true }, subtitle = draft.folder ?: "Ninguna", icon = KdeIcons.Folder) }
             if (draft.fields.any { it.label !in shown }) KButton("Añadir campo", { adding = true }, Modifier.fillMaxWidth(), KdeIcons.ListAdd)
         }
     }
@@ -114,11 +114,9 @@ internal fun EditPage(demo: Demo, original: Item, recipe: Recipe, onRecipe: (Rec
     if (adding) KSheet({ adding = false }, title = "Añadir campo") {
         draft.fields.filter { it.label !in shown }.forEach { field -> KListItem(field.label, onClick = { shown = shown + field.label; adding = false }, leading = { KIcon(field.icon, null) }) }
     }
-    if (choosing) KSheet({ choosing = false }, title = "Carpeta") {
-        (listOf(null) + demo.folders).forEach { folder -> KRadioItem(folder ?: "Ninguna", draft.folder == folder, { draft = draft.copy(folder = folder); choosing = false }) }
-    }
-    if (leaving) KDialog("Descartar cambios", { leaving = false }, buttons = {
-        KButton("Seguir editando", { leaving = false })
-        KButton("Descartar", { leaving = false; back() }, style = KButtonStyle.Danger)
-    }) { KText(if (isNew) "Este elemento no se ha guardado." else "Los cambios de «${original.title}» se perderán.") }
+    if (choosing) KOptionSheet("Carpeta", listOf(null) + demo.folders, draft.folder, { it ?: "Ninguna" }, { choosing = false }) { draft = draft.copy(folder = it) }
+    if (leaving) KPromptDialog(
+        "Descartar cambios", if (isNew) "Este elemento no se ha guardado." else "Los cambios de «${original.title}» se perderán.",
+        "Descartar", "Seguir editando", { leaving = false }, back,
+    )
 }

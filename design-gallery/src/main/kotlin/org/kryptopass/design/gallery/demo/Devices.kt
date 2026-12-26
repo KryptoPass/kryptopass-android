@@ -75,17 +75,14 @@ internal fun DevicesPage(demo: Demo, now: Long, avatar: @Composable (Device) -> 
                 action = KAction("Vincular", KdeIcons.ViewBarcodeQr, onClick = link),
             )
         } else {
-            ListSection("Vinculados")
+            KListSection("Vinculados")
             demo.devices.forEach { device ->
                 key(device.id) {
-                    KListItem(
-                        device.name, subtitle = device.status(demo.sync, now), onClick = { open(device) },
-                        leading = { DeviceAvatar(device, avatar(device)) }, trailing = { KIcon(KdeIcons.GoNext, null) },
-                    )
+                    KNavigationItem(device.name, { open(device) }, subtitle = device.status(demo.sync, now), leading = { DeviceAvatar(device, avatar(device)) })
                 }
             }
         }
-        ListSection("Este teléfono")
+        KListSection("Este teléfono")
         KListItem(
             demo.ownName, subtitle = "Así lo ven los demás", onClick = { renaming = true },
             leading = { KAvatar(null, KdeIcons.Smartphone) }, trailing = { KIcon(KdeIcons.EditRename, null) },
@@ -125,13 +122,7 @@ internal fun DevicePage(demo: Demo, device: Device, now: Long, scope: CoroutineS
             Modifier.fillMaxSize().pullDown(pull).verticalScroll(rememberScrollState()).padding(padding).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing * 1.5f), verticalAlignment = Alignment.CenterVertically) {
-                DeviceAvatar(device, avatar, 56.dp)
-                Column {
-                    KHeading(device.name, level = 1, primary = true)
-                    KText(device.status(demo.sync, now), style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
-                }
-            }
+            KPageHeader(device.name, subtitle = device.status(demo.sync, now)) { DeviceAvatar(device, avatar, 56.dp) }
             KFormCard { Sharing(demo, device, scope) }
             KFormCard {
                 KListItem("Conexión", subtitle = device.route ?: "Se conectará sola cuando lo encuentre", leading = { KIcon(KdeIcons.NetworkWireless, null) })
@@ -143,13 +134,11 @@ internal fun DevicePage(demo: Demo, device: Device, now: Long, scope: CoroutineS
         }
     }
     if (renaming) RenameSheet(device.name, { renaming = false }) { demo.update(device.copy(name = it)) }
-    if (unlinking) KDialog("¿Desvincular ${device.name}?", { unlinking = false }, buttons = {
-        KButton("Cancelar", { unlinking = false })
-        KButton("Desvincular", { unlinking = false; demo.identify("Desvincular ${device.name}") { back(); demo.devices.removeAll { it.id == device.id } } }, style = KButtonStyle.Danger)
-    }) {
-        KText("Dejará de recibir cambios. Lo que ya tiene guardado se queda allí.")
-        if (!device.connected) KText("Ahora no está conectado: desvincula también este teléfono desde ${device.name}.")
-    }
+    if (unlinking) KPromptDialog(
+        "¿Desvincular ${device.name}?",
+        "Dejará de recibir cambios. Lo que ya tiene guardado se queda allí." + if (device.connected) "" else "\n\nAhora no está conectado: desvincula también este teléfono desde ${device.name}.",
+        "Desvincular", "Cancelar", { unlinking = false }, { demo.identify("Desvincular ${device.name}") { back(); demo.devices.removeAll { it.id == device.id } } },
+    )
 }
 
 /** What the other device gets. The same in its page and right after linking it. */
@@ -167,12 +156,4 @@ internal fun Sharing(demo: Demo, device: Device, scope: CoroutineScope) {
 }
 
 @Composable
-private fun RenameSheet(name: String, close: () -> Unit, rename: (String) -> Unit) = KSheet(close, title = "Cambiar nombre") {
-    var text by remember { mutableStateOf(name) }
-    var checked by remember { mutableStateOf(false) }
-    val form = rememberKFormState()
-    KForm({ checked = true; if (text.isNotBlank()) { rename(text.trim()); close() } }, Modifier.imePadding().padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Touch.pageMargin), form) {
-        KTextField(text, { text = it }, "Nombre", error = if (checked && text.isBlank()) "Escribe un nombre" else null)
-        KButton("Guardar", form::submit, Modifier.align(Alignment.End), style = KButtonStyle.Primary)
-    }
-}
+private fun RenameSheet(name: String, close: () -> Unit, rename: (String) -> Unit) = KTextSheet("Cambiar nombre", "Nombre", "Guardar", "Escribe un nombre", close, rename, name)
