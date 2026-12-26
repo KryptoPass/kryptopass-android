@@ -4,12 +4,17 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.kryptopass.design.*
 
 // Invented data. No password, key or code here is real, and nothing leaves the memory of the process.
@@ -117,8 +122,38 @@ internal class Copied(val item: Int, val field: Field)
 
 /** Stands for the application layer: the screens only read it and ask it for things. */
 @Stable
-internal class Demo(private val context: Context, private val haptics: KHaptics, val notifications: KNotifications, private val mute: Boolean) {
+internal class Demo(private val context: Context, private val haptics: KHaptics, val notifications: KNotifications, private val mute: Boolean, val sync: Sync, private val scope: CoroutineScope) {
     val items = mutableStateListOf<Item>().apply { addAll(samples()) }
+    val devices = mutableStateListOf<Device>().apply { addAll(sampleDevices()) }
+    val keys = mutableStateListOf<Key>().apply { addAll(sampleKeys()) }
+    var ownName by mutableStateOf("Móvil de Ana")
+    /** Which part of the bottom bar is open, kept while something else covers it. */
+    var section by mutableIntStateOf(0)
+    fun update(device: Device) { val at = devices.indexOfFirst { it.id == device.id }; if (at >= 0) devices[at] = device }
+
+    fun update(key: Key) { val at = keys.indexOfFirst { it.id == key.id }; if (at >= 0) keys[at] = key }
+
+    fun confirm() = haptics.confirm()
+
+    /** The phone's own finger prompt, or its PIN. What lets somebody else in, or cannot be undone, waits for it. */
+    fun identify(reason: String, done: () -> Unit) {
+        if (mute) return done()
+        val prompt = BiometricPrompt.Builder(context).setTitle(reason)
+            .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL).build()
+        prompt.authenticate(CancellationSignal(), context.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done()
+            override fun onAuthenticationError(code: Int, message: CharSequence) {
+                // Closing it is an answer, not a failure.
+                if (code != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && code != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) scope.launch { notifications.show(message.toString()) }
+            }
+        })
+    }
+
+    fun syncNow() {
+        if (devices.any { it.connected && it.syncs }) sync.run()
+        else scope.launch { notifications.show("Ningún dispositivo conectado") }
+    }
+
     val folders get() = items.mapNotNull { it.folder }.distinct().sorted()
     var last by mutableStateOf<Copied?>(null)
     /** How many times each gesture was used. The real app would keep it between sessions. */
@@ -137,9 +172,11 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
     fun rearrange() { folder = null; order = Order.Name; onlyCode = false; onlyIssues = false }
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
-    fun update(id: Int, change: (Item) -> Item) { val at = items.indexOfFirst { it.id == id }; if (at >= 0) items[at] = change(items[at]) }
+    fun update(id: Int, change: (Item) -> Item) { val at = items.indexOfFirst { it.id == id }; if (at >= 0) { items[at] = change(items[at]); sync.run() } }
     fun save(item: Item): Int {
         val at = items.indexOfFirst { it.id == item.id }
+        // Editing «Banco» always meets a change from the other device, to be able to see that case.
+        sync.run(conflict = item.title.takeIf { at >= 0 && it == "Banco" })
         if (at >= 0) { items[at] = item.copy(changed = System.currentTimeMillis()); return item.id }
         return item.copy(id = nextId++).also { items += it }.id
     }
@@ -168,7 +205,7 @@ internal sealed interface Filter {
 
 internal enum class Order(val title: String) { Name("Nombre"), Newest("Último cambio"), Oldest("Cambio más antiguo") }
 
-private const val DAY = 86_400_000L
+internal const val DAY = 86_400_000L
 
 /** Only as precise as it is useful: nobody needs the hour of last year. */
 internal fun ago(moment: Long, now: Long): String {

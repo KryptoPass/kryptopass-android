@@ -24,6 +24,7 @@ document-open
 document-properties
 document-save
 document-send
+document-share
 edit-clear
 edit-copy
 edit-delete

@@ -63,8 +63,10 @@ internal fun EditPage(demo: Demo, original: Item, recipe: Recipe, onRecipe: (Rec
     BackHandler(draft != original) { leaving = true }
     KScaffold(
         topBar = {
-            KTopBar(if (isNew) draft.kind.title else "Editar", backLabel = "Volver", onBack = leave) {
-                KButton("Guardar", form::submit, Modifier.padding(end = Kirigami.Units.largeSpacing), style = KButtonStyle.Primary)
+            SyncHeader(demo.sync, interrupts = false) {
+                KTopBar(if (isNew) draft.kind.title else "Editar", backLabel = "Volver", onBack = leave) {
+                    KButton("Guardar", form::submit, Modifier.padding(end = Kirigami.Units.largeSpacing), style = KButtonStyle.Primary)
+                }
             }
         },
         notifications = demo.notifications,

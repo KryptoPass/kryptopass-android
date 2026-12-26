@@ -19,24 +19,27 @@ import org.kryptopass.design.*
 internal fun ItemPage(demo: Demo, item: Item, now: Long, scope: CoroutineScope, avatar: Modifier, back: () -> Unit, edit: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var large by remember { mutableStateOf<Field?>(null) }
+    val pull = rememberSyncPull(demo)
     val scroll = rememberScrollState()
     val header = with(LocalDensity.current) { 64.dp.roundToPx() }
     KScaffold(
         topBar = {
             // The name moves up here once the one in the page is out of sight.
-            KTopBar(if (scroll.value > header) item.title else "", backLabel = "Volver", onBack = back) {
-                KIconButton(
-                    if (item.favorite) KdeIcons.Starred else KdeIcons.NonStarred, if (item.favorite) "Quitar de favoritos" else "Añadir a favoritos",
-                    { demo.update(item.id) { it.copy(favorite = !it.favorite) } },
-                )
-                if (!item.trashed) KIconButton(KdeIcons.DocumentEdit, "Editar", edit)
-                KIconButton(KdeIcons.OverflowMenu, "Más acciones", { menu = true })
+            SyncHeader(demo.sync, pull = pull) {
+                KTopBar(if (scroll.value > header) item.title else "", backLabel = "Volver", onBack = back) {
+                    KIconButton(
+                        if (item.favorite) KdeIcons.Starred else KdeIcons.NonStarred, if (item.favorite) "Quitar de favoritos" else "Añadir a favoritos",
+                        { demo.update(item.id) { it.copy(favorite = !it.favorite) } },
+                    )
+                    if (!item.trashed) KIconButton(KdeIcons.DocumentEdit, "Editar", edit)
+                    KIconButton(KdeIcons.OverflowMenu, "Más acciones", { menu = true })
+                }
             }
         },
         notifications = demo.notifications,
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(padding).padding(Kirigami.Touch.pageMargin),
+            Modifier.fillMaxSize().pullDown(pull).verticalScroll(scroll).padding(padding).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing * 1.5f), verticalAlignment = Alignment.CenterVertically) {

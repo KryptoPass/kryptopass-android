@@ -73,9 +73,9 @@ internal fun VaultPage(demo: Demo, now: Long, scope: CoroutineScope, avatar: @Co
                     fun rows(all: List<Item>) = items(all, key = { it.id }) { item ->
                         ItemRow(item, demo, now, Modifier.animateItem(), avatar(item), { open(item) }, { actions = item })
                     }
-                    if (starred.isNotEmpty()) { item("starred") { Section("Favoritos") }; rows(starred); item("all") { Section("Todo lo demás") } }
+                    if (starred.isNotEmpty()) { item("starred") { ListSection("Favoritos") }; rows(starred); item("all") { ListSection("Todo lo demás") } }
                     if (byName) rows(others)
-                    else others.groupBy { stretch(it.changed, now) }.forEach { (title, group) -> item(title) { Section(title) }; rows(group) }
+                    else others.groupBy { stretch(it.changed, now) }.forEach { (title, group) -> item(title) { ListSection(title) }; rows(group) }
                 }
             }
         }
@@ -123,7 +123,7 @@ private fun ArrangeSheet(demo: Demo, close: () -> Unit) = KSheet(close) {
 }
 
 @Composable
-private fun Section(title: String) = KText(
+internal fun ListSection(title: String) = KText(
     title, Modifier.padding(horizontal = Kirigami.Touch.pageMargin).padding(top = Kirigami.Units.largeSpacing, bottom = Kirigami.Units.smallSpacing),
     Kirigami.Fonts.smallFont, Kirigami.Theme.secondaryTextColor,
 )
