@@ -1,7 +1,12 @@
 package org.kryptopass.design
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.InteractionSource
@@ -17,13 +22,20 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -118,5 +130,49 @@ fun KFormCard(modifier: Modifier = Modifier, title: String? = null, content: @Co
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(Kirigami.Units.largeSpacing)) {
         if (title != null) KHeading(title, Modifier.padding(horizontal = Kirigami.Units.smallSpacing), level = 4, primary = true)
         KSurface(Modifier.fillMaxWidth()) { Column(content = content) }
+    }
+}
+
+/**
+ * A row that leads somewhere, to another page or to a sheet: that is what its arrow says. One that acts at once is a
+ * plain [KListItem].
+ *
+ * @param subtitle how it is now, better than what it is for.
+ * @param badge something to look at in there. The words of the row must say it too.
+ * @param leading instead of [icon], when a drawing says more.
+ */
+@Composable
+fun KNavigationItem(
+    title: String, onClick: () -> Unit, modifier: Modifier = Modifier, subtitle: String? = null, icon: KdeIcon? = null, badge: KdeIcon? = null,
+    enabled: Boolean = true, leading: (@Composable () -> Unit)? = icon?.let { { KIcon(it, null) } },
+) = KListItem(title, modifier, subtitle, enabled = enabled, onClick = onClick, leading = leading, trailing = {
+    if (badge != null) KIcon(badge, null, size = Kirigami.Units.iconSizes.small)
+    KIcon(KdeIcons.GoNext, null)
+})
+
+/** The title of a stretch of a list (`Kirigami.ListSectionHeader`). TalkBack jumps from one to the next. */
+@Composable
+fun KListSection(title: String, modifier: Modifier = Modifier) = KText(
+    title, modifier.semantics { heading() }.padding(horizontal = Kirigami.Touch.pageMargin).padding(top = Kirigami.Units.largeSpacing, bottom = Kirigami.Units.smallSpacing),
+    Kirigami.Fonts.smallFont, Kirigami.Theme.secondaryTextColor,
+)
+
+/**
+ * A row that unfolds what is under it, for what few people look for. It starts folded, and Android itself says in
+ * TalkBack whether it can be unfolded. Put it in a [KFormCard]; between the rows of [content] go separators.
+ */
+@Composable
+fun KExpandableItem(title: String, modifier: Modifier = Modifier, icon: KdeIcon? = null, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 180f else 0f, Kirigami.Motion.turn(), label = "turn")
+    Column(modifier) {
+        KListItem(
+            title, Modifier.semantics { if (open) collapse { open = false; true } else expand { open = true; true } }, onClick = { open = !open },
+            leading = icon?.let { { KIcon(it, null) } }, trailing = { KIcon(KdeIcons.GoDown, null, Modifier.graphicsLayer { rotationZ = turn }) },
+        )
+        AnimatedVisibility(
+            open, enter = expandVertically(Kirigami.Motion.slow()) + fadeIn(Kirigami.Motion.medium()),
+            exit = shrinkVertically(Kirigami.Motion.medium()) + fadeOut(Kirigami.Motion.fast()),
+        ) { Column { KSeparator(); content() } }
     }
 }

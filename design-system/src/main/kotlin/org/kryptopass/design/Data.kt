@@ -111,3 +111,14 @@ fun KSecretText(secret: String, modifier: Modifier = Modifier, style: TextStyle 
         modifier, style = style,
     )
 }
+
+/** What a page is about, at its top: its face, its name and one line that places it. */
+@Composable
+fun KPageHeader(title: String, modifier: Modifier = Modifier, subtitle: String? = null, avatar: @Composable () -> Unit) =
+    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(Kirigami.Units.largeSpacing * 1.5f), Alignment.CenterVertically) {
+        avatar()
+        Column(Modifier.weight(1f)) {
+            KHeading(title, level = 1, primary = true)
+            if (!subtitle.isNullOrEmpty()) KText(subtitle, style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
+        }
+    }

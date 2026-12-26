@@ -1,7 +1,13 @@
 package org.kryptopass.design
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -11,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import kotlin.math.PI
@@ -176,3 +184,33 @@ private fun angle(direction: Int) = (direction * 2 * PI / DIRECTIONS).toFloat()
 private const val DIRECTIONS = 120
 private const val CENTRE_X = 0.5f
 private const val CENTRE_Y = 0.66f
+
+/** @param done false while the next action is on its way. */
+@Immutable
+data class KMark(val shape: KMarkShape, val done: Boolean)
+
+/**
+ * An icon that gives its place to a [KSuccessMark] for a moment. Another mark while there is one changes the figure
+ * inside instead of starting over.
+ *
+ * @param mark null shows the icon. Who gives it takes it away.
+ * @param jumps the mark arrives with a jump. Without it when something else already moves, as a row that is pulled.
+ */
+@Composable
+fun KMarkedIcon(mark: KMark?, modifier: Modifier = Modifier, size: Dp = Kirigami.Units.iconSizes.smallMedium, jumps: (KMarkShape) -> Boolean = { true }, icon: @Composable () -> Unit) {
+    // What it showed stays drawn while it leaves.
+    var shown by remember { mutableStateOf(KMark(KMarkShape.Person, false)) }
+    mark?.let { shown = it }
+    AnimatedContent(
+        mark != null, modifier, contentAlignment = Alignment.Center, label = "mark",
+        transitionSpec = { fadeIn(Kirigami.Motion.color()) + scaleIn(Kirigami.Motion.medium(), 0.8f) togetherWith fadeOut(Kirigami.Motion.color()) },
+    ) { marked ->
+        Box(Modifier.size(size), Alignment.Center) {
+            if (marked) {
+                val jump = remember { Animatable(if (jumps(shown.shape)) 1.7f else 1f) }
+                LaunchedEffect(Unit) { jump.animateTo(1f, Kirigami.Motion.elastic()) }
+                KSuccessMark(shown.shape, shown.done, Modifier.graphicsLayer { scaleX = jump.value; scaleY = jump.value })
+            } else icon()
+        }
+    }
+}

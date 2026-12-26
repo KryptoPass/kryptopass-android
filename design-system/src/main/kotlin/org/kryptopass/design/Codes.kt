@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -43,7 +44,6 @@ import androidx.compose.ui.unit.dp
 fun KOneTimeCode(code: String, left: Float, label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val colors = Kirigami.Theme
     val source = remember { MutableInteractionSource() }
-    val arc by animateFloatAsState(left.coerceIn(0f, 1f), Kirigami.Motion.slow(), label = "left")
     Row(
         modifier.then(
             if (onClick == null) Modifier.clearAndSetSemantics { contentDescription = label }
@@ -62,15 +62,28 @@ fun KOneTimeCode(code: String, left: Float, label: String, onClick: (() -> Unit)
                 }, label = "digit") { KText(it.toString(), style = Kirigami.Fonts.fixedWidthFont) }
             }
         }
-        Canvas(Modifier.size(18.dp)) {
-            val line = 2.5.dp.toPx()
-            val area = Size(size.width - line, size.height - line)
-            drawArc(colors.separatorColor, 0f, 360f, false, Offset(line / 2, line / 2), area, style = Stroke(line))
-            drawArc(
-                if (left <= ENDING) colors.neutralTextColor else colors.highlightColor,
-                -90f, 360f * arc.coerceIn(0f, 1f), false, Offset(line / 2, line / 2), area, style = Stroke(line, cap = StrokeCap.Round),
-            )
-        }
+        KTimeRing(left)
+    }
+}
+
+/**
+ * The time that something has left, as a ring that empties. Only a drawing: put the time in the words next to it.
+ *
+ * @param left from 1 to 0. It turns to the warning colour near the end.
+ */
+@Composable
+fun KTimeRing(left: Float, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    val colors = Kirigami.Theme
+    val arc by animateFloatAsState(left.coerceIn(0f, 1f), Kirigami.Motion.slow(), label = "left")
+    Canvas(modifier.size(size)) {
+        val line = 2.5.dp.toPx()
+        val corner = Offset(line / 2, line / 2)
+        val area = Size(this.size.width - line, this.size.height - line)
+        drawArc(colors.separatorColor, 0f, 360f, false, corner, area, style = Stroke(line))
+        drawArc(
+            if (left <= ENDING) colors.neutralTextColor else colors.highlightColor,
+            -90f, 360f * arc.coerceIn(0f, 1f), false, corner, area, style = Stroke(line, cap = StrokeCap.Round),
+        )
     }
 }
 

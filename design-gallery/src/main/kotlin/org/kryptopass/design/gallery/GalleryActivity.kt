@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.kryptopass.design.*
 
@@ -157,6 +158,10 @@ private fun ControlsPage() {
 private fun Buttons() {
     var dialog by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    var order by rememberSaveable { mutableStateOf("Nombre") }
+    var name by rememberSaveable { mutableStateOf("Móvil de Ana") }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing), verticalArrangement = Arrangement.spacedBy(Kirigami.Units.smallSpacing)) {
         KButton("Normal", {}, icon = KdeIcons.EditCopy)
         KButton("Principal", {}, icon = KdeIcons.DialogOk, style = KButtonStyle.Primary)
@@ -173,14 +178,40 @@ private fun Buttons() {
         KListItem("Acción rechazada", subtitle = "Contraseña incorrecta", onClick = haptics::reject)
     }
     KFormCard(title = "Ventanas") {
-        KListItem("Diálogo", onClick = { dialog = true }, trailing = { KIcon(KdeIcons.GoNext, null) })
+        KNavigationItem("Pregunta", { dialog = true })
         KSeparator()
-        KListItem("Hoja inferior", onClick = { sheet = true }, trailing = { KIcon(KdeIcons.GoNext, null) })
+        KNavigationItem("Hoja inferior", { sheet = true })
+        KSeparator()
+        KNavigationItem("Elegir una opción", { choosing = true }, subtitle = order, icon = KdeIcons.ViewSort)
+        KSeparator()
+        KNavigationItem("Escribir un nombre", { writing = true }, subtitle = name, icon = KdeIcons.EditRename, badge = KdeIcons.EmblemWarning.takeIf { name.length > 20 })
     }
-    if (dialog) KDialog("Eliminar elemento", { dialog = false }, buttons = {
-        KButton("Cancelar", { dialog = false })
-        KButton("Eliminar", { dialog = false }, icon = KdeIcons.EditDelete, style = KButtonStyle.Danger)
-    }) { KText("«Banco» se moverá a la papelera.") }
+    if (dialog) KPromptDialog("Eliminar elemento", "«Banco» se moverá a la papelera.", "Eliminar", "Cancelar", { dialog = false }, {})
+    if (choosing) KOptionSheet("Ordenar por", listOf("Nombre", "Último cambio", "Cambio más antiguo"), order, { it }, { choosing = false }) { order = it }
+    if (writing) KTextSheet("Cambiar nombre", "Nombre", "Guardar", "Escribe un nombre", { writing = false }, { name = it }, name)
+    KPageHeader("Una página con un nombre bastante largo", subtitle = "Lo que la sitúa") { KAvatar("U", KdeIcons.Folder, size = 56.dp) }
+    KFormCard {
+        KExpandableItem("Avanzado", icon = KdeIcons.Tools) {
+            KListItem("Tipo", subtitle = "Lo que pocos buscan")
+            KSeparator()
+            KNavigationItem("Otra página", {})
+        }
+    }
+    KListSection("Un tramo de una lista")
+    var tile by rememberSaveable { mutableStateOf("Cuadro") }
+    KChoiceTiles(listOf("Cuadro", "Círculo", "Nada"), tile, { it }, { tile = it }) { shown ->
+        KSurface(Modifier.fillMaxSize(), framed = false) {
+            Box(contentAlignment = Alignment.Center) { if (shown != "Nada") KIcon(if (shown == "Cuadro") KdeIcons.ObjectLocked else KdeIcons.Globe, null) }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.gridUnit), verticalAlignment = Alignment.CenterVertically) {
+        var mark by remember { mutableStateOf<KMark?>(null) }
+        LaunchedEffect(mark) { if (mark != null) { delay(1_400); mark = null } }
+        KMarkedIcon(mark) { KIcon(KdeIcons.ObjectLocked, null) }
+        KButton("Marcar", { mark = KMark(KMarkShape.Padlock, true) })
+        KTimeRing(0.6f, size = 32.dp)
+        KTimeRing(0.1f, size = 32.dp)
+    }
     if (sheet) KSheet({ sheet = false }, title = "Nuevo elemento") {
         KListItem("Inicio de sesión", onClick = { sheet = false }, leading = { KIcon(KdeIcons.UserIdentity, null) })
         KListItem("Nota", onClick = { sheet = false }, leading = { KIcon(KdeIcons.DocumentEdit, null) })

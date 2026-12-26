@@ -11,11 +11,17 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -202,3 +209,29 @@ fun KSlider(value: Int, onValueChange: (Int) -> Unit, range: IntRange, label: St
         },
     )
 }
+
+/**
+ * One of a few, chosen by how it looks, as the themes in Plasma's settings. Three at most fit across a phone.
+ *
+ * @param preview fills a tile, which gives it its shape and its frame.
+ */
+@Composable
+fun <T> KChoiceTiles(options: List<T>, selected: T, name: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier, preview: @Composable (T) -> Unit) =
+    Row(modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(Kirigami.Units.largeSpacing)) {
+        options.forEach { option ->
+            val own = option == selected
+            val source = remember { MutableInteractionSource() }
+            val edge by animateColorAsState(if (own) Kirigami.Theme.highlightColor else Kirigami.Theme.separatorColor, Kirigami.Motion.color(), label = "edge")
+            Column(
+                Modifier.weight(1f).sink(rememberPress(source)).focusRing(source).selectable(own, source, null, role = Role.RadioButton) { onSelect(option) }.padding(Kirigami.Units.smallSpacing),
+                Arrangement.spacedBy(Kirigami.Units.smallSpacing), Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.fillMaxWidth().aspectRatio(0.8f).clip(Kirigami.Shapes.card)) {
+                    preview(option)
+                    // Over the drawing, so that no drawing can cover it.
+                    Box(Modifier.matchParentSize().border(if (own) 2.dp else Kirigami.Units.border, edge, Kirigami.Shapes.card))
+                }
+                KText(name(option), style = if (own) Kirigami.Fonts.defaultFontBold else Kirigami.Fonts.defaultFont, maxLines = 1)
+            }
+        }
+    }
