@@ -60,7 +60,7 @@ Cada cosa tiene un solo sitio y un solo gesto. Una pantalla nueva no inventa otr
 | Decidir algo pendiente | la fila de aviso que baja de la línea |
 | Añadir | «+» en la barra superior |
 | Lo poco frecuente y lo que borra | menú de tres puntos |
-| Confirmar quién eres | la huella del sistema, al pulsar: vincular, desvincular, enviar la clave, guardar su copia, cambiar su caducidad, anularla o eliminarla |
+| Confirmar quién eres | la huella del sistema, al pulsar: vincular, desvincular, enviar la clave, guardar su copia, cambiar su caducidad, revocarla o eliminarla |
 | Volver | flecha o gesto del sistema |
 
 «Sincronizar ahora» queda además en el menú de la pantalla principal, para quien no puede hacer
@@ -162,15 +162,17 @@ Contraseña grande y coloreada, copiar y otra. Longitud con deslizador; el resto
 chips. Desde un campo, el botón es «Usar».
 
 ### Claves
-Dibujada en la demo; falta aprobarla.
+Dibujada y aprobada en la demo.
 
 - **Lista:** primero «Mías» y después «De otras personas». Cada fila lleva nombre, correo y, solo si
-  importa, el estado: «Abre tu bóveda», «Caduca en 12 días», «Caducada», «Sin comprobar».
+  importa, el estado: «Abre tu bóveda», «Caduca en 12 días», «Caducada», «Sin comprobar». El icono
+  de aviso es solo para lo revocado, lo caducado y lo que caduca en 30 días.
 - **Añadir**, en el «+»: crear, importar un archivo o buscar por correo. Lo que viene de fuera
   enseña nombre, correo y huella antes de añadirse.
-- **Detalle:** un solo aviso arriba, con su remedio. Debajo, compartir la pública, caducidad y copia
-  de seguridad; en las ajenas, comprobar la huella. Tipo, subclaves, huella y anular, en «Avanzado», plegado.
-- **La clave que abre la bóveda no se elimina ni se anula.**
+- **Detalle:** copiar y compartir la pública, en la barra. Un solo aviso arriba, con su remedio.
+  Debajo, huella, caducidad y copia de seguridad; en las ajenas, comprobar la huella. Tipo, subclaves
+  y revocar, en «Avanzado», plegado.
+- **La clave que abre la bóveda no se elimina ni se revoca.**
 - Falta dibujar: cambiar la frase, añadir otro correo y un buscador para listas largas.
 
 ### Dispositivos
@@ -189,9 +191,17 @@ Dibujada y aprobada en la demo.
 - **Conflicto:** la tarjeta de Sync enseña las dos versiones, ocultas o a la vista las dos a la vez.
 
 ### Ajustes
-Apartados con icono y una palabra: Seguridad, Autorrelleno, Apariencia, Sincronización,
-Copias de seguridad, Importar, Avanzado, Acerca de. Seguridad reúne desbloqueo, bloqueo
-automático, portapapeles y capturas de pantalla.
+Dibujada y aprobada en la demo.
+
+- **Lista:** Seguridad, Autorrelleno, Apariencia, Sincronización, Copias de seguridad, Importar,
+  Avanzado y Acerca de. Debajo de cada una, cómo está puesta ahora, no para qué sirve.
+- **Un cambio se aplica al tocarlo;** no hay «Guardar». Una lista de opciones sube desde abajo.
+- **Seguridad:** abrir con la huella, borrar lo copiado y capturas de pantalla. La bóveda se bloquea
+  siempre al salir, así que no hay ajuste para eso.
+- **Apariencia:** los tres temas se ven en miniatura.
+- **Sincronización:** con la app cerrada y los dos interruptores de VPN. Servidor, interfaz de red local
+  y desvincular todo, en Avanzado.
+- **Copias:** dicen qué clave las abre, y llevan a ella.
 
 ### Bienvenida
 Dos o tres láminas que siguen al dedo y se pueden saltar. Luego tres caminos: traer del
@@ -217,7 +227,11 @@ una lámina enseña dónde aparece la cuenta en el teclado.
 Hechos para la lista: `KPullRow` (deslizar), `KSuccessMark` (caja verde) y `KOneTimeCode`
 (código con anillo). Para el detalle y el generador: `KAvatar`, `KFieldRow`, `KSecretText` y
 `KSlider`. Para Sync: `KBusyHeader` (línea y aviso), `KPullDown` (tirar de la página) y
-`KRefreshArrows` (sus dos flechas, que nunca se tocan). La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Falta:
+`KRefreshArrows` (sus dos flechas, que nunca se tocan).
+Para no repetir en cada pantalla: `KNavigationItem` (fila que lleva a otro sitio), `KListSection`,
+`KPageHeader`, `KExpandableItem` («Avanzado»), `KPromptDialog`, `KOptionSheet`, `KTextSheet`,
+`KChoiceTiles` (elegir por el aspecto), `KTimeRing` y `KMarkedIcon`. Se quedan en la app las piezas
+de una sola pantalla: visor de la cámara, los siete puntos, los emojis y las miniaturas del tema. La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Falta:
 
 | Componente | Lo usa |
 | --- | --- |
