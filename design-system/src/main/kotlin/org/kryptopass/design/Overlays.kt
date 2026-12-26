@@ -1,0 +1,88 @@
+package org.kryptopass.design
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/** A question or a short form. Buttons go in reading order, with the main one last. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun KDialog(
+    title: String, onDismiss: () -> Unit, buttons: @Composable () -> Unit, modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) = BasicAlertDialog(onDismiss, modifier) {
+    KSurface(colorSet = ColorSet.Window, shape = Kirigami.Shapes.dialog) {
+        Column {
+            KHeading(title, Modifier.padding(Kirigami.Touch.pageMargin), level = 2, primary = true)
+            KSeparator()
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(Kirigami.Touch.pageMargin),
+                Arrangement.spacedBy(Kirigami.Units.largeSpacing), content = content,
+            )
+            KSeparator()
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = Kirigami.Units.largeSpacing, vertical = Kirigami.Units.smallSpacing),
+                Arrangement.spacedBy(Kirigami.Units.largeSpacing, Alignment.End),
+                Arrangement.spacedBy(Kirigami.Units.smallSpacing),
+            ) { buttons() }
+        }
+    }
+}
+
+/** Options or a form that rise from the bottom, within reach of the thumb. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: String? = null, content: @Composable ColumnScope.() -> Unit) =
+    KColorSet(ColorSet.Window) {
+        ModalBottomSheet(
+            onDismiss, modifier, shape = Kirigami.Shapes.sheet,
+            containerColor = Kirigami.Theme.backgroundColor, contentColor = Kirigami.Theme.textColor, tonalElevation = 0.dp,
+        ) {
+            if (title != null) KHeading(title, Modifier.padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Units.largeSpacing), level = 2, primary = true)
+            content()
+        }
+    }
+
+/** A menu anchored to the element that shares its parent `Box`. Fill it with [KMenuItem]. */
+@Composable
+fun KMenu(expanded: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, items: @Composable ColumnScope.() -> Unit) =
+    KColorSet(ColorSet.View) {
+        DropdownMenu(
+            expanded, onDismiss, modifier, shape = Kirigami.Shapes.card, containerColor = Kirigami.Theme.backgroundColor,
+            tonalElevation = 0.dp, border = BorderStroke(Kirigami.Units.border, Kirigami.Theme.separatorColor), content = items,
+        )
+    }
+
+@Composable
+fun KMenuItem(text: String, onClick: () -> Unit, icon: KdeIcon? = null, enabled: Boolean = true) =
+    KListItem(text, onClick = onClick, enabled = enabled, leading = icon?.let { { KIcon(it, null) } })
+
+/** Shows [text] on long press, or when a mouse rests on [content]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KTooltip(text: String, content: @Composable () -> Unit) = TooltipBox(
+    TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+    tooltip = {
+        KSurface(colorSet = ColorSet.Tooltip, shape = Kirigami.Shapes.corner) { KText(text, Modifier.padding(Kirigami.Units.largeSpacing), Kirigami.Fonts.smallFont) }
+    },
+    state = rememberTooltipState(), content = content,
+)

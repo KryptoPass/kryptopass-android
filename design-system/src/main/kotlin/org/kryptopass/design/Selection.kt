@@ -1,0 +1,158 @@
+package org.kryptopass.design
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlinx.coroutines.launch
+
+/*
+ * Drawn as qqc2-breeze-style does. Pass a null callback inside a row that already handles the tap:
+ * the control is then only a picture, and TalkBack reads the row once.
+ */
+
+@Composable
+fun KSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
+    val haptics = rememberKHaptics()
+    val change: ((Boolean) -> Unit)? = onCheckedChange?.let { { on -> haptics.toggle(on); it(on) } }
+    val touch = if (change == null) Modifier else Modifier.minimumInteractiveComponentSize()
+        .toggleable(checked, source, indication = null, enabled = enabled, role = Role.Switch, onValueChange = change)
+    SwitchHandle(checked, source, change, modifier.then(touch).alpha(if (enabled) 1f else DISABLED_ALPHA), enabled)
+}
+
+/**
+ * The drawing of a switch. Its handle grows while [source] is pressed and follows a sideways drag; taps
+ * and semantics belong to whoever owns [source], which can be a whole row.
+ */
+@Composable
+internal fun SwitchHandle(
+    checked: Boolean, source: MutableInteractionSource, onDragged: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier, enabled: Boolean = true,
+) = KColorSet(ColorSet.Button) {
+    val colors = Kirigami.Theme
+    val press = rememberPress(source)
+    val position = remember { Animatable(if (checked) 1f else 0f, FRACTION_THRESHOLD) }
+    val current by rememberUpdatedState(checked)
+    val scope = rememberCoroutineScope()
+    val travel = with(LocalDensity.current) { (switchWidth - switchHeight).toPx() }
+    LaunchedEffect(checked) { position.animateTo(if (checked) 1f else 0f, Kirigami.Motion.fast()) }
+    val drag = if (onDragged == null) Modifier else Modifier.draggable(
+        rememberDraggableState { delta -> scope.launch { position.snapTo((position.value + delta / travel).coerceIn(0f, 1f)) } },
+        Orientation.Horizontal, enabled, source, reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
+        onDragStopped = { velocity ->
+            val speed = velocity / travel
+            val on = if (abs(speed) > FLING) speed > 0 else position.value > 0.5f
+            if (on != current) onDragged(on)
+            position.animateTo(if (on) 1f else 0f, Kirigami.Motion.fast(), speed)
+            // Whoever owns the state may have refused the change.
+            if (on != current) position.animateTo(if (current) 1f else 0f, Kirigami.Motion.fast())
+        },
+    )
+    Canvas(modifier.then(drag).size(switchWidth, switchHeight)) {
+        val margin = size.height / 6
+        val groove = Size(size.width, size.height - margin * 2)
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val at = position.value.coerceIn(0f, 1f)
+        val stretch = 5.dp.toPx() * press.value.coerceAtLeast(0f)
+        val handle = Size(size.height + stretch, size.height)
+        // The handle grows towards the free side, so its outer edge never leaves the switch.
+        val left = (size.width - handle.width) * if (rtl) 1 - at else at
+        val centre = left + handle.width / 2
+        framedRect(Offset(0f, margin), groove, groove.height / 2, colors.backgroundColor, colors.separatorColor)
+        if (at > 0f) clipRect(left = if (rtl) centre else 0f, right = if (rtl) size.width else centre) {
+            framedRect(Offset(0f, margin), groove, groove.height / 2, colors.alternateBackgroundColor, colors.focusColor)
+        }
+        framedRect(
+            Offset(left, 0f), handle, size.height / 2, colors.backgroundColor,
+            lerp(colors.separatorColor, colors.focusColor, maxOf(at, press.value.coerceIn(0f, 1f))),
+        )
+    }
+}
+
+private val switchWidth = 46.dp
+private val switchHeight = 24.dp
+/** Widths of the switch per second from which a flick decides, whatever the position. */
+private const val FLING = 4f
+
+@Composable
+fun KCheckBox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    KColorSet(ColorSet.Button) {
+        val colors = Kirigami.Theme
+        val mark by animateFloatAsState(if (checked) 1f else 0f, Kirigami.Motion.fast(), label = "mark")
+        val fill by animateColorAsState(if (checked) colors.alternateBackgroundColor else colors.backgroundColor, Kirigami.Motion.color(), label = "fill")
+        val touch = if (onCheckedChange == null) Modifier else
+            Modifier.minimumInteractiveComponentSize().toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+        Canvas(modifier.then(touch).alpha(if (enabled) 1f else DISABLED_ALPHA).size(Kirigami.Units.iconSizes.smallMedium)) {
+            framedRect(Offset.Zero, size, Kirigami.Units.cornerRadius.toPx(), fill, if (checked) colors.focusColor else colors.separatorColor)
+            // The mark is uncovered from left to right, as in Breeze.
+            clipRect(right = size.width * mark.coerceIn(0f, 1f)) {
+                val path = Path().apply {
+                    moveTo(size.width * 0.26f, size.height * 0.52f)
+                    lineTo(size.width * 0.43f, size.height * 0.69f)
+                    lineTo(size.width * 0.74f, size.height * 0.34f)
+                }
+                drawPath(path, colors.textColor, style = Stroke(2.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter))
+            }
+        }
+    }
+
+@Composable
+fun KRadioButton(selected: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    KColorSet(ColorSet.Button) {
+        val colors = Kirigami.Theme
+        val dot by animateFloatAsState(if (selected) 1f else 0f, Kirigami.Motion.fast(), label = "dot")
+        val touch = if (onClick == null) Modifier else
+            Modifier.minimumInteractiveComponentSize().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+        Canvas(modifier.then(touch).alpha(if (enabled) 1f else DISABLED_ALPHA).size(Kirigami.Units.iconSizes.smallMedium)) {
+            framedRect(
+                Offset.Zero, size, size.height / 2,
+                if (selected) colors.alternateBackgroundColor else colors.backgroundColor,
+                if (selected) colors.focusColor else colors.separatorColor,
+            )
+            if (dot > 0f) drawCircle(colors.textColor, size.height * 0.2f * dot)
+        }
+    }
+
+/** A filled rounded rectangle whose frame stays inside its bounds. */
+private fun DrawScope.framedRect(at: Offset, area: Size, radius: Float, fill: Color, frame: Color) {
+    val line = Kirigami.Units.border.toPx()
+    drawRoundRect(fill, at, area, CornerRadius(radius))
+    drawRoundRect(
+        frame, at + Offset(line / 2, line / 2), Size(area.width - line, area.height - line),
+        CornerRadius(radius - line / 2), style = Stroke(line),
+    )
+}

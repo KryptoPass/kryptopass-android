@@ -10,6 +10,12 @@ prepare-synthetic-sync-fixture:
 build:
     ./gradlew assembleDebug
 
+# Galería del sistema de diseño (:design-system): app aparte, sin bóveda ni núcleo Rust.
+gallery device:
+    ./gradlew :design-gallery:assembleDebug
+    adb -s {{ quote(device) }} install -r design-gallery/build/outputs/apk/debug/design-gallery-debug.apk
+    adb -s {{ quote(device) }} shell am start -n org.kryptopass.design.gallery/.GalleryActivity
+
 # Núcleo Rust compartido (kp-ffi) y sus interfaces de Kotlin; solo arm64-v8a salvo que se pidan otras ABI.
 core-ffi abis="arm64-v8a":
     ./gradlew :core-ffi:assembleDebug -Pkp.ffi.abis={{ quote(abis) }}

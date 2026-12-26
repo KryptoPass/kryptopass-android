@@ -11,6 +11,13 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // KDE's icon theme, straight from its tagged source. :design-system packages only the icons it lists.
+        ivy("https://github.com/") {
+            name = "KdeSources"
+            patternLayout { artifact("[organisation]/[module]/archive/refs/tags/v[revision].[ext]") }
+            metadataSources { artifact() }
+            content { includeModule("KDE", "breeze-icons") }
+        }
     }
 }
 
@@ -26,3 +33,5 @@ include(":vault-core")
 include(":vault-store")
 include(":template-core")
 include(":core-ffi")
+include(":design-system")
+include(":design-gallery")

@@ -8,6 +8,7 @@ coreKtx = "1.19.1"
 composeMaterial3 = "1.4.0"
 androidMaterial = "1.14.0"
 uiTooling = "1.12.1"
+breezeIcons = "6.33.0"
 composeMaterialIcons = "1.7.8"
 wire = "7.1.0"
 bouncycastle = "1.86"
@@ -29,6 +30,8 @@ androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "a
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "composeMaterial3" }
+androidx-compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "uiTooling" }
+kde-breeze-icons = { module = "KDE:breeze-icons", version.ref = "breezeIcons" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview", version.ref = "uiTooling" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling", version.ref = "uiTooling" }
 google-android-material = { module = "com.google.android.material:material", version.ref = "androidMaterial" }
