@@ -48,6 +48,11 @@ class KHaptics internal constructor(private val feedback: HapticFeedback) {
     /** It was refused: wrong password, invalid data. Always next to a text that explains it. */
     fun reject() = feedback.performHapticFeedback(HapticFeedbackType.Reject)
 
+    /** A drag went past the point where letting go does something, or came back from it. */
+    internal fun threshold(passed: Boolean) = feedback.performHapticFeedback(
+        if (passed) HapticFeedbackType.GestureThresholdActivate else HapticFeedbackType.SegmentTick,
+    )
+
     internal fun toggle(on: Boolean) =
         feedback.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
 }

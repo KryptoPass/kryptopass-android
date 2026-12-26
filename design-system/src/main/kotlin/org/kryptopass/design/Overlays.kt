@@ -14,6 +14,7 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -58,6 +59,8 @@ fun KSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: String? 
     KColorSet(ColorSet.Window) {
         ModalBottomSheet(
             onDismiss, modifier, shape = Kirigami.Shapes.sheet,
+            // At once as tall as its content: half open, it would hide its last actions.
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Kirigami.Theme.backgroundColor, contentColor = Kirigami.Theme.textColor, tonalElevation = 0.dp,
         ) {
             if (title != null) KHeading(title, Modifier.padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Units.largeSpacing), level = 2, primary = true)

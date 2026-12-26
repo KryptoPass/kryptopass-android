@@ -5,13 +5,21 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -35,9 +45,12 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /*
@@ -159,5 +172,33 @@ private fun DrawScope.framedRect(at: Offset, area: Size, radius: Float, fill: Co
     drawRoundRect(
         frame, at + Offset(line / 2, line / 2), Size(area.width - line, area.height - line),
         CornerRadius(radius - line / 2), style = Stroke(line),
+    )
+}
+
+/** A number chosen by dragging. [label] names it for TalkBack; write the value next to it, on the screen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KSlider(value: Int, onValueChange: (Int) -> Unit, range: IntRange, label: String, modifier: Modifier = Modifier) = KColorSet(ColorSet.Button) {
+    val colors = Kirigami.Theme
+    val source = remember { MutableInteractionSource() }
+    val press = rememberPress(source)
+    val part = (value - range.first) / (range.last - range.first).toFloat()
+    Slider(
+        value.toFloat(), { onValueChange(it.roundToInt()) }, modifier.semantics { contentDescription = label },
+        valueRange = range.first.toFloat()..range.last.toFloat(), steps = range.last - range.first - 1, interactionSource = source,
+        thumb = {
+            Box(
+                Modifier.focusRing(source, corner = 11.dp).size(22.dp).sink(press).background(colors.backgroundColor, CircleShape)
+                    .border(Kirigami.Units.border, colors.focusColor, CircleShape),
+            )
+        },
+        track = {
+            Box(
+                Modifier.fillMaxWidth().height(Kirigami.Units.mediumSpacing).clip(CircleShape).background(colors.separatorColor).drawBehind {
+                    val width = size.width * part
+                    drawRect(colors.highlightColor, Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f, 0f), Size(width, size.height))
+                },
+            )
+        },
     )
 }

@@ -101,11 +101,14 @@ a medias, siguen desde la velocidad que llevan. Aquí no se copia a Breeze.
 | `Motion.fast()` | piezas pequeñas: pulsar, interruptor, casilla |
 | `Motion.medium()` | lo que cruza parte de la pantalla o crece |
 | `Motion.slow()` | pantallas completas |
+| `Motion.turn()` | un icono que gira y enseña su otra cara; `KIconButton` lo hace solo al cambiar de icono |
+| `Motion.elastic()` | lo que se estiró y se suelta: rebota un poco |
 | `Motion.color()` | color y opacidad, que no deben pasarse del final |
 
 - Cada animación explica algo: qué se pulsó, de dónde viene, qué cambió. Si no, sobra.
 - Nada espera a que termine una animación, y menos copiar o desbloquear.
 - Lo que se arrastra sigue al dedo y al soltar conserva su velocidad (`SwitchHandle`).
+- Lo que encaja se resiste antes, vibra al entrar y pide volver atrás para salir (`KPullRow`).
 - Una marca de selección viaja hasta el nuevo elemento (`SlidingSelection`).
 - **Un solo brillo por elemento.** Pulsación y selección se pintan juntas, en la misma
   capa. En dos capas se suman al soltar el dedo y ese destello parece un tirón.

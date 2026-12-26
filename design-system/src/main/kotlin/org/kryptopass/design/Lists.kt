@@ -32,17 +32,19 @@ import androidx.compose.ui.unit.dp
  * One row of a list. Rows are flat; the highlight is an inset rounded rectangle, as in Breeze.
  *
  * @param selected null when the list has no selection.
+ * @param onDoubleClick makes [onClick] wait a moment, to tell them apart. Offer the same action in a visible place too.
  */
 @Composable
 fun KListItem(
     title: String, modifier: Modifier = Modifier, subtitle: String? = null,
     selected: Boolean? = null, enabled: Boolean = true,
     onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null,
+    onDoubleClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val action = if (onClick == null) Modifier else
-        Modifier.combinedClickable(source, rowIndication(), enabled, role = Role.Button, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel, onClick = onClick)
+        Modifier.combinedClickable(source, rowIndication(), enabled, role = Role.Button, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel, onDoubleClick = onDoubleClick, onClick = onClick)
     RowFrame(
         title, subtitle, modifier, enabled, selected == true, source,
         (if (selected == null) Modifier else Modifier.semantics { this.selected = selected }).then(action), leading, trailing,

@@ -76,6 +76,10 @@ object Kirigami {
         fun <T> medium(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = 700f)
         /** Whole screens. */
         fun <T> slow(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 300f)
+        /** An icon that turns over to show its other side: slow enough to be seen turning. */
+        fun <T> turn(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 130f)
+        /** Something stretched that is let go: it goes past its place a little and comes back. */
+        fun <T> elastic(): SpringSpec<T> = spring(dampingRatio = 0.55f, stiffness = 420f)
         /** Colour and opacity, which must never go past their target. */
         fun <T> color(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 1600f)
     }

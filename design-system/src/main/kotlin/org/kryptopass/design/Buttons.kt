@@ -1,6 +1,7 @@
 package org.kryptopass.design
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,16 +16,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /** [Primary] is the one main action of a screen; [Flat] is for actions beside content. */
@@ -74,7 +83,11 @@ fun KButton(
     }
 }
 
-/** @param label read by TalkBack and shown on long press. */
+/**
+ * A new [icon] is the other side of the same button: it turns over like a coin.
+ *
+ * @param label read by TalkBack and shown on long press.
+ */
 @Composable
 fun KIconButton(
     icon: KdeIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -84,9 +97,33 @@ fun KIconButton(
     val press = rememberPress(source)
     Box(
         modifier.size(Kirigami.Touch.target).focusRing(source, INNER_RING).alpha(if (enabled) 1f else DISABLED_ALPHA).clip(Kirigami.Shapes.corner)
-            .clickable(source, LocalIndication.current, enabled, role = Role.Button, onClick = onClick),
+            .clickable(source, LocalIndication.current, enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
         Alignment.Center,
-    ) { KIcon(icon, label, Modifier.sink(press), tint = tint) }
+    ) {
+        val coin = remember { Coin(icon) }
+        LaunchedEffect(icon) { coin.show(icon) }
+        KIcon(coin.face, null, Modifier.sink(press).graphicsLayer { rotationY = coin.angle; cameraDistance = 16f }, tint = tint)
+    }
+}
+
+/** Two faces and one turn between them. Changing again halfway goes on from where it was. */
+@Stable
+private class Coin(first: KdeIcon) {
+    private var back by mutableStateOf(first)
+    private var front by mutableStateOf(first)
+    /** From 0, the back is in sight, to 180, the front is. */
+    private val turn = Animatable(180f)
+    private val turned by derivedStateOf { turn.value >= 90f }
+    val face get() = if (turned) front else back
+    val angle get() = if (turned) turn.value - 180f else turn.value
+
+    suspend fun show(icon: KdeIcon) {
+        if (icon == front) return
+        if (turned) { back = front; turn.snapTo(turn.value - 180f) }
+        front = icon
+        turn.animateTo(180f, Kirigami.Motion.turn())
+    }
 }
 
 /** A filter or tag that stays on or off (`Kirigami.Chip`). */
