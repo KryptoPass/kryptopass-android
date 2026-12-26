@@ -49,6 +49,23 @@ van en Ajustes. Dispositivos sube a la barra porque es lo que distingue a Krypto
 De la lista al detalle, el icono y el nombre viajan a su nuevo sitio. El gesto de volver
 los devuelve, siguiendo al dedo. Al regresar, la lista conserva posición, búsqueda y filtros.
 
+### Lo mismo en todas partes
+
+Cada cosa tiene un solo sitio y un solo gesto. Una pantalla nueva no inventa otro.
+
+| Para | Siempre |
+| --- | --- |
+| Sincronizar | deslizar hacia abajo: dos flechas se dibujan girando y la línea crece; completas, se ponen azules, dan media vuelta y se suelta (`KPullDown`) |
+| Saber cómo va | la línea bajo la barra superior; sin círculos ni botones de recargar |
+| Decidir algo pendiente | la fila de aviso que baja de la línea |
+| Añadir | «+» en la barra superior |
+| Lo poco frecuente y lo que borra | menú de tres puntos |
+| Confirmar quién eres | la huella del sistema, al pulsar: vincular, desvincular, enviar la clave, guardar su copia, cambiar su caducidad, anularla o eliminarla |
+| Volver | flecha o gesto del sistema |
+
+«Sincronizar ahora» queda además en el menú de la pantalla principal, para quien no puede hacer
+el gesto. Los formularios no tienen el gesto: ahí se está escribiendo.
+
 ## 4. Pantallas
 
 ### Bloqueo
@@ -101,14 +118,15 @@ gesto de Atrás con el pulgar, y si Samsung envía lo copiado a otros equipos.
 
 ### 4.2 Sincronización
 
-Elegida entre cuatro estilos probados en la demo. Se ensaya en su menú, «Laboratorio de Sync».
+Elegida entre cuatro estilos probados en la demo. Ahí sale al guardar, con «Sincronizar ahora»,
+y con su cajón al editar «Banco».
 
-- **Una línea fina** (`KBusyLine`) bajo la barra superior, en cualquier pantalla. No se toca.
+- **Una línea fina** (`KBusyHeader` alrededor de `KTopBar`) bajo la barra superior, en cualquier pantalla. No se toca.
 - **Si tarda, se transforma:** desliza, gotas, latido, ola, se apila, péndulo. Es siempre la
   misma línea, que pasa de una forma a otra sin cortes.
-- **Al acabar bien,** el verde la recorre y se va. Si no trajo cambios y fue un instante, no sale.
+- **Al acabar bien,** el verde la recorre y se va. Si dura menos de 0,3 s, no sale.
 - **Si hace falta la persona,** la recorre el naranja y baja una fila que dice qué pasa, con el
-  nombre del elemento. Se queda hasta resolverlo y abre la tarjeta para decidir.
+  nombre del elemento. Se queda hasta resolverlo y abre la tarjeta para decidir. Al editar, solo la línea.
 - **Que un dispositivo esté apagado no es un aviso:** se ve en Dispositivos.
 - Para lo largo que inicia la persona, como traer la bóveda, las Live Updates de Android 16.
 
@@ -144,14 +162,31 @@ Contraseña grande y coloreada, copiar y otra. Longitud con deslizador; el resto
 chips. Desde un campo, el botón es «Usar».
 
 ### Claves
-Una fila por clave: nombre, correo y estado en palabras. Primero las propias. En el
-detalle, lo cotidiano arriba (compartir la pública, caducidad) y huella, subclaves y
-operaciones expertas en «Avanzado».
+Dibujada en la demo; falta aprobarla.
+
+- **Lista:** primero «Mías» y después «De otras personas». Cada fila lleva nombre, correo y, solo si
+  importa, el estado: «Abre tu bóveda», «Caduca en 12 días», «Caducada», «Sin comprobar».
+- **Añadir**, en el «+»: crear, importar un archivo o buscar por correo. Lo que viene de fuera
+  enseña nombre, correo y huella antes de añadirse.
+- **Detalle:** un solo aviso arriba, con su remedio. Debajo, compartir la pública, caducidad y copia
+  de seguridad; en las ajenas, comprobar la huella. Tipo, subclaves, huella y anular, en «Avanzado», plegado.
+- **La clave que abre la bóveda no se elimina ni se anula.**
+- Falta dibujar: cambiar la frase, añadir otro correo y un buscador para listas largas.
 
 ### Dispositivos
-Una fila por dispositivo: nombre, conectado o última vez, y si está al día. Botón
-«Vincular». Al vincular, los símbolos que hay que comparar ocupan la pantalla y se
-pregunta si coinciden en los dos lados.
+Dibujada y aprobada en la demo.
+
+- **Lista:** una fila por dispositivo, con su estado en palabras: «Conectado, al día» o «Sin
+  conexión. Última vez: ayer». No se dice «apagado», porque desde aquí no se sabe. Debajo,
+  «Este teléfono» con el nombre que ven los demás. «Vincular» es el «+» de arriba.
+- **Vincular:** se abre la cámara. Debajo, escribir el código o mostrar el propio. No se listan
+  equipos detectados mientras el protocolo no lo permita con seguridad.
+- **Comparar:** siete puntos corren entre los dos aparatos, y después salen los siete emojis con
+  su nombre. Los botones esperan a que estén todos. Si no coinciden, no se vincula.
+- **Vinculado:** los dos aparatos se juntan. Ahí mismo se activa la sincronización y se envía la clave.
+- **Sin dispositivos:** este teléfono, los siete puntos apagados y un hueco punteado.
+- **Ficha:** sincronizar, clave, conexión y huella. Nombre, desconectar y desvincular, en el menú.
+- **Conflicto:** la tarjeta de Sync enseña las dos versiones, ocultas o a la vista las dos a la vez.
 
 ### Ajustes
 Apartados con icono y una palabra: Seguridad, Autorrelleno, Apariencia, Sincronización,
@@ -181,7 +216,8 @@ una lámina enseña dónde aparece la cuenta en el teclado.
 
 Hechos para la lista: `KPullRow` (deslizar), `KSuccessMark` (caja verde) y `KOneTimeCode`
 (código con anillo). Para el detalle y el generador: `KAvatar`, `KFieldRow`, `KSecretText` y
-`KSlider`. La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Falta:
+`KSlider`. Para Sync: `KBusyHeader` (línea y aviso), `KPullDown` (tirar de la página) y
+`KRefreshArrows` (sus dos flechas, que nunca se tocan). La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Falta:
 
 | Componente | Lo usa |
 | --- | --- |
