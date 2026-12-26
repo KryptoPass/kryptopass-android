@@ -27,6 +27,12 @@ de peticiones, en `docs/historial-peticiones.md`.
 - Conserva los cambios de UI existentes; no los sustituyas por versiones
   antiguas. Un estado de demostración no se presenta como bóveda protegida.
 
+## Interfaz
+
+- La UI nueva usa los componentes `K…` y los tokens `Kirigami.*` de
+  `design-system`, nunca Material directo ni medidas o colores sueltos. Si falta
+  un componente, se crea allí siguiendo `design-system/AGENTS.md`.
+
 ## Backend
 
 - Núcleo compartido en Rust vía UniFFI (`kp-ffi` en `../kryptopass-core`,
