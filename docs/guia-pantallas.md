@@ -69,9 +69,14 @@ el gesto. Los formularios no tienen el gesto: ahí se está escribiendo.
 ## 4. Pantallas
 
 ### Bloqueo
-Huella nada más abrir. Debajo, contraseña con el foco puesto si no hay huella; Enter
-desbloquea. Un error sacude el campo, vibra y dice qué pasó. Si se bloqueó sola, dice
-por qué en una línea.
+Aprobada.
+
+- **La huella sale sola** al abrir, una vez. Si se cancela o falla, queda la contraseña, sin abrir el
+  teclado. Con la huella apagada en Ajustes, solo hay contraseña. Enter desbloquea.
+- **Un error** sacude el candado y el campo, vibra y dice qué pasó.
+- **Al acertar,** el candado se abre y la bóveda sale de él hasta llenar la pantalla.
+- **Se bloquea siempre al salir,** y vuelve al mismo sitio al abrir. También a mano, en el menú.
+  Mientras está bloqueada no se dibuja nada de la bóveda debajo.
 
 ### Lista de la bóveda
 - **Arriba:** búsqueda fija. Los filtros van en una sola
@@ -230,7 +235,7 @@ Hechos para la lista: `KPullRow` (deslizar), `KSuccessMark` (caja verde) y `KOne
 `KRefreshArrows` (sus dos flechas, que nunca se tocan).
 Para no repetir en cada pantalla: `KNavigationItem` (fila que lleva a otro sitio), `KListSection`,
 `KPageHeader`, `KExpandableItem` («Avanzado»), `KPromptDialog`, `KOptionSheet`, `KTextSheet`,
-`KChoiceTiles` (elegir por el aspecto), `KTimeRing` y `KMarkedIcon`. Se quedan en la app las piezas
+`KChoiceTiles` (elegir por el aspecto), `KTimeRing` y `KMarkedIcon`. Para desbloquear: `KPadlock` y `Modifier.shake`. Se quedan en la app las piezas
 de una sola pantalla: visor de la cámara, los siete puntos, los emojis y las miniaturas del tema. La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Falta:
 
 | Componente | Lo usa |
