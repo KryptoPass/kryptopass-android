@@ -122,7 +122,7 @@ internal class Copied(val item: Int, val field: Field)
 
 /** Stands for the application layer: the screens only read it and ask it for things. */
 @Stable
-internal class Demo(private val context: Context, private val haptics: KHaptics, val notifications: KNotifications, private val mute: Boolean, val sync: Sync, private val scope: CoroutineScope) {
+internal class Demo(private val context: Context, private val haptics: KHaptics, val notifications: KNotifications, private val mute: () -> Boolean, val sync: Sync, private val scope: CoroutineScope, private val lock: Lock) {
     val items = mutableStateListOf<Item>().apply { addAll(samples()) }
     val devices = mutableStateListOf<Device>().apply { addAll(sampleDevices()) }
     val keys = mutableStateListOf<Key>().apply { addAll(sampleKeys()) }
@@ -136,14 +136,19 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
 
     fun confirm() = haptics.confirm()
 
-    /** The phone's own finger prompt, or its PIN. What lets somebody else in, or cannot be undone, waits for it. */
-    fun identify(reason: String, done: () -> Unit) {
-        if (mute) return done()
+    /** The phone's own finger prompt, or its PIN. What lets somebody else in, or cannot be undone, waits for it.
+     * @param refused it did not happen, whatever the reason. */
+    fun identify(reason: String, refused: () -> Unit = {}, done: () -> Unit) {
+        // Without a finger, only the password can open the vault.
+        if (mute()) return if (lock.closed) refused() else done()
+        lock.promptOpened()
         val prompt = BiometricPrompt.Builder(context).setTitle(reason)
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL).build()
         prompt.authenticate(CancellationSignal(), context.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done()
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.promptClosed(true, scope); done() }
             override fun onAuthenticationError(code: Int, message: CharSequence) {
+                lock.promptClosed(false, scope)
+                refused()
                 // Closing it is an answer, not a failure.
                 if (code != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && code != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) scope.launch { notifications.show(message.toString()) }
             }
@@ -188,7 +193,7 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
     }
 
     fun copy(text: String) {
-        if (mute) return
+        if (mute()) return
         val clip = ClipData.newPlainText("KryptoPass demo", text)
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)

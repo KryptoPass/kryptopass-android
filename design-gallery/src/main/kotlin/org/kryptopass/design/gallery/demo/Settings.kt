@@ -58,7 +58,7 @@ internal fun SettingsPage(demo: Demo, now: Long, looks: Looks, open: (Part) -> U
             KNavigationItem(
                 part.title, { open(part) }, icon = part.icon,
                 subtitle = when (part) {
-                    Part.Security -> if (set.finger) "Abre con la huella" else "Abre con la frase de la clave"
+                    Part.Security -> if (set.finger) "Abre con la huella" else "Abre con la contraseña"
                     Part.Autofill -> if (set.autofill) "Activado" else "Desactivado"
                     Part.Appearance -> if (looks == Looks.System) "Como el sistema" else "Tema ${looks.title.lowercase()}"
                     Part.Sync -> if (set.closed) "También con la app cerrada" else "Solo con la app abierta"

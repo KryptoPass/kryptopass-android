@@ -1,6 +1,7 @@
 package org.kryptopass.design.gallery.demo
 
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.PredictiveBackHandler
@@ -22,8 +23,16 @@ import kotlinx.coroutines.delay
 import org.kryptopass.design.*
 
 /** The app as it is being designed, with invented accounts. `--ez dark true` starts it dark; `--ez mute true` leaves the clipboard
- * alone and does not ask for the finger. */
+ * alone, does not ask for the finger and starts open; with `--ez locked true`, closed. */
 class DemoActivity : ComponentActivity() {
+    /** Only on a virtual display: the task remembers how it was started, and the person may open it later on the phone. */
+    private val mute get() = intent.getBooleanExtra("mute", false) && display?.displayId != Display.DEFAULT_DISPLAY
+    private val lock by lazy { Lock(intent.getBooleanExtra("locked", !mute)) }
+
+    override fun onResume() { super.onResume(); lock.resumed = true }
+    override fun onPause() { super.onPause(); lock.resumed = false }
+    override fun onStop() { super.onStop(); if (!mute) lock.close() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -38,7 +47,7 @@ class DemoActivity : ComponentActivity() {
                 enableEdgeToEdge(style, style)
                 window.isNavigationBarContrastEnforced = false
             }
-            KirigamiTheme(dark, phoneAccent().takeIf { accent.value }) { DemoApp(intent.getBooleanExtra("mute", false), looks, accent) }
+            KirigamiTheme(dark, phoneAccent().takeIf { accent.value }) { DemoApp({ mute }, lock, looks, accent) }
         }
     }
 }
@@ -56,12 +65,12 @@ private sealed interface Place {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun DemoApp(mute: Boolean, looks: MutableState<Looks>, accent: MutableState<Boolean>) {
+private fun DemoApp(mute: () -> Boolean, lock: Lock, looks: MutableState<Looks>, accent: MutableState<Boolean>) {
     val context = LocalContext.current
     val haptics = rememberKHaptics()
     val notifications = rememberKNotifications()
     val scope = rememberCoroutineScope()
-    val demo = remember { Demo(context, haptics, notifications, mute, Sync(scope), scope) }
+    val demo = remember { Demo(context, haptics, notifications, mute, Sync(scope), scope, lock) }
     var recipe by remember { mutableStateOf(Recipe()) }
     var stack by remember { mutableStateOf(listOf<Place>(Place.Home)) }
     val now by produceState(System.currentTimeMillis()) {
@@ -78,7 +87,7 @@ private fun DemoApp(mute: Boolean, looks: MutableState<Looks>, accent: MutableSt
     val seek = remember { SeekableTransitionState(stack) }
     LaunchedEffect(stack) { seek.animateTo(stack) }
     // The page follows the finger of the back gesture, and stays if the finger changes its mind.
-    PredictiveBackHandler(stack.size > 1) { progress ->
+    PredictiveBackHandler(stack.size > 1 && !lock.closed) { progress ->
         try {
             progress.collect { seek.seekTo(it.progress * 0.5f, stack.dropLast(1)) }
             back()
@@ -87,7 +96,8 @@ private fun DemoApp(mute: Boolean, looks: MutableState<Looks>, accent: MutableSt
             throw cancelled
         }
     }
-    SharedTransitionLayout {
+    if (!lock.covered) LockPage(demo, lock, scope)
+    if (!lock.closed) SharedTransitionLayout(with(lock) { Modifier.comingOut() }) {
         rememberTransition(seek, "places").AnimatedContent(
             contentKey = { it.last() },
             transitionSpec = {
@@ -101,7 +111,7 @@ private fun DemoApp(mute: Boolean, looks: MutableState<Looks>, accent: MutableSt
             @Composable fun travelling(id: Int, what: String = "avatar"): Modifier =
                 if (id < 0) Modifier else Modifier.sharedElement(rememberSharedContentState("$what-$id"), visibility, boundsTransform = { _, _ -> Kirigami.Motion.slow() })
             when (val place = places.last()) {
-                Place.Home -> Home(demo, now, { stack = stack + Place.Link }, recipe, { recipe = it }, { travelling(it.id) }, { stack = stack + Place.Detail(it.id) }, { stack = stack + Place.Edit(it) }, { stack = stack + Place.Certificate(it) }, { add -> KeysPage(demo, now, { travelling(it.id, "key") }, { stack = stack + Place.Certificate(it.id) }, add) }, { SettingsPage(demo, now, looks.value) { stack = stack + Place.Setting(it) } }) {
+                Place.Home -> Home(demo, now, lock::close, { stack = stack + Place.Link }, recipe, { recipe = it }, { travelling(it.id) }, { stack = stack + Place.Detail(it.id) }, { stack = stack + Place.Edit(it) }, { stack = stack + Place.Certificate(it) }, { add -> KeysPage(demo, now, { travelling(it.id, "key") }, { stack = stack + Place.Certificate(it.id) }, add) }, { SettingsPage(demo, now, looks.value) { stack = stack + Place.Setting(it) } }) {
                     DevicesPage(demo, now, { travelling(it.id, "device") }, { stack = stack + Place.Linked(it.id) }) { stack = stack + Place.Link }
                 }
                 is Place.Linked -> demo.devices.firstOrNull { it.id == place.id }?.let { DevicePage(demo, it, now, scope, travelling(it.id, "device"), ::back) }
@@ -115,7 +125,7 @@ private fun DemoApp(mute: Boolean, looks: MutableState<Looks>, accent: MutableSt
             }
         }
     }
-    if (demo.sync.card) SyncCard(demo, now)
+    if (demo.sync.card && !lock.closed) SyncCard(demo, now)
 }
 
 private class Section(val name: String, val icon: KdeIcon)
@@ -127,7 +137,7 @@ private val sections = listOf(
 
 @Composable
 private fun Home(
-    demo: Demo, now: Long, link: () -> Unit, recipe: Recipe, onRecipe: (Recipe) -> Unit,
+    demo: Demo, now: Long, close: () -> Unit, link: () -> Unit, recipe: Recipe, onRecipe: (Recipe) -> Unit,
     avatar: @Composable (Item) -> Modifier, open: (Item) -> Unit, edit: (Item) -> Unit,
     openKey: (Int) -> Unit, keys: @Composable (add: () -> Unit) -> Unit, settings: @Composable () -> Unit, devices: @Composable () -> Unit,
 ) {
@@ -151,6 +161,7 @@ private fun Home(
                         KMenu(menu, { menu = false }) {
                             KMenuItem("Generar contraseña", { menu = false; generating = true }, KdeIcons.PasswordGenerate)
                             KMenuItem("Sincronizar ahora", { menu = false; demo.syncNow() }, KdeIcons.FolderSync)
+                            KMenuItem("Bloquear", { menu = false; close() }, KdeIcons.ObjectLocked)
                             KMenuItem("Repetir pistas", { menu = false; demo.practice.clear() }, KdeIcons.HelpContextual)
                         }
                     }
