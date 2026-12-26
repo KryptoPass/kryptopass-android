@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 
 /**
  * One row of a list. Rows are flat; the highlight is an inset rounded rectangle, as in Breeze.
@@ -92,7 +93,7 @@ private fun RowFrame(
     val frame by animateColorAsState(colors.highlightColor.copy(alpha = if (highlighted) 1f else 0f), Kirigami.Motion.color(), label = "frame")
     Row(
         modifier.fillMaxWidth().padding(horizontal = Kirigami.Units.smallSpacing, vertical = Kirigami.Units.smallSpacing / 2)
-            .clip(Kirigami.Shapes.corner)
+            .focusRing(source, INNER_RING + 3.dp).clip(Kirigami.Shapes.corner)
             // One coat for press and selection: two would add up on release and flash.
             .drawBehind { drawRect(colors.highlightColor, alpha = maxOf(selection, press.value * 0.3f).coerceIn(0f, 1f)) }
             .border(Kirigami.Units.border, frame, Kirigami.Shapes.corner)

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -49,7 +50,7 @@ fun KSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: M
     val source = remember { MutableInteractionSource() }
     val haptics = rememberKHaptics()
     val change: ((Boolean) -> Unit)? = onCheckedChange?.let { { on -> haptics.toggle(on); it(on) } }
-    val touch = if (change == null) Modifier else Modifier.minimumInteractiveComponentSize()
+    val touch = if (change == null) Modifier else Modifier.minimumInteractiveComponentSize().focusRing(source, corner = switchHeight / 2)
         .toggleable(checked, source, indication = null, enabled = enabled, role = Role.Switch, onValueChange = change)
     SwitchHandle(checked, source, change, modifier.then(touch).alpha(if (enabled) 1f else DISABLED_ALPHA), enabled)
 }
@@ -112,10 +113,12 @@ private const val FLING = 4f
 fun KCheckBox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) =
     KColorSet(ColorSet.Button) {
         val colors = Kirigami.Theme
+        val source = remember { MutableInteractionSource() }
         val mark by animateFloatAsState(if (checked) 1f else 0f, Kirigami.Motion.fast(), label = "mark")
         val fill by animateColorAsState(if (checked) colors.alternateBackgroundColor else colors.backgroundColor, Kirigami.Motion.color(), label = "fill")
         val touch = if (onCheckedChange == null) Modifier else
-            Modifier.minimumInteractiveComponentSize().toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+            Modifier.minimumInteractiveComponentSize().focusRing(source)
+                .toggleable(checked, source, LocalIndication.current, enabled, Role.Checkbox, onCheckedChange)
         Canvas(modifier.then(touch).alpha(if (enabled) 1f else DISABLED_ALPHA).size(Kirigami.Units.iconSizes.smallMedium)) {
             framedRect(Offset.Zero, size, Kirigami.Units.cornerRadius.toPx(), fill, if (checked) colors.focusColor else colors.separatorColor)
             // The mark is uncovered from left to right, as in Breeze.
@@ -134,9 +137,11 @@ fun KCheckBox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier:
 fun KRadioButton(selected: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) =
     KColorSet(ColorSet.Button) {
         val colors = Kirigami.Theme
+        val source = remember { MutableInteractionSource() }
         val dot by animateFloatAsState(if (selected) 1f else 0f, Kirigami.Motion.fast(), label = "dot")
         val touch = if (onClick == null) Modifier else
-            Modifier.minimumInteractiveComponentSize().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            Modifier.minimumInteractiveComponentSize().focusRing(source, corner = Kirigami.Units.iconSizes.smallMedium / 2)
+                .selectable(selected, source, LocalIndication.current, enabled, Role.RadioButton, onClick)
         Canvas(modifier.then(touch).alpha(if (enabled) 1f else DISABLED_ALPHA).size(Kirigami.Units.iconSizes.smallMedium)) {
             framedRect(
                 Offset.Zero, size, size.height / 2,

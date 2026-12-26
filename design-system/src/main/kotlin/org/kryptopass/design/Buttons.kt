@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,6 +25,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 
 /** [Primary] is the one main action of a screen; [Flat] is for actions beside content. */
 enum class KButtonStyle { Normal, Primary, Flat, Danger }
@@ -40,7 +40,6 @@ fun KButton(
 ) = KColorSet(ColorSet.Button) {
     val source = remember { MutableInteractionSource() }
     val press = rememberPress(source)
-    val focused by source.collectIsFocusedAsState()
     val colors = Kirigami.Theme
     val rest = when (style) {
         KButtonStyle.Normal -> colors.backgroundColor
@@ -56,15 +55,15 @@ fun KButton(
     val frame by animateColorAsState(
         when {
             style == KButtonStyle.Danger -> colors.negativeTextColor
-            focused || style == KButtonStyle.Primary -> colors.focusColor
+            style == KButtonStyle.Primary -> colors.focusColor
             style == KButtonStyle.Flat -> Color.Transparent
             else -> colors.separatorColor
         }, Kirigami.Motion.color(), label = "frame",
     )
     Row(
-        modifier.minimumInteractiveComponentSize().sink(press).alpha(if (enabled) 1f else DISABLED_ALPHA)
+        modifier.minimumInteractiveComponentSize().sink(press).focusRing(source).alpha(if (enabled) 1f else DISABLED_ALPHA)
             .clip(Kirigami.Shapes.corner).drawBehind { drawRect(lerp(rest, down, press.value.coerceIn(0f, 1f))) }
-            .border(if (focused) Kirigami.Units.border * 2 else Kirigami.Units.border, frame, Kirigami.Shapes.corner)
+            .border(Kirigami.Units.border, frame, Kirigami.Shapes.corner)
             .clickable(source, indication = null, enabled = enabled && !busy, role = Role.Button, onClick = onClick)
             .defaultMinSize(minHeight = Kirigami.Touch.button)
             .padding(horizontal = Kirigami.Touch.pageMargin, vertical = Kirigami.Units.mediumSpacing),
@@ -84,7 +83,7 @@ fun KIconButton(
     val source = remember { MutableInteractionSource() }
     val press = rememberPress(source)
     Box(
-        modifier.size(Kirigami.Touch.target).alpha(if (enabled) 1f else DISABLED_ALPHA).clip(Kirigami.Shapes.corner)
+        modifier.size(Kirigami.Touch.target).focusRing(source, INNER_RING).alpha(if (enabled) 1f else DISABLED_ALPHA).clip(Kirigami.Shapes.corner)
             .clickable(source, LocalIndication.current, enabled, role = Role.Button, onClick = onClick),
         Alignment.Center,
     ) { KIcon(icon, label, Modifier.sink(press), tint = tint) }
@@ -106,7 +105,7 @@ fun KChip(
     val down = lerp(colors.backgroundColor, colors.highlightColor, 0.3f)
     val frame by animateColorAsState(if (checked) colors.highlightColor else colors.separatorColor, Kirigami.Motion.color(), label = "frame")
     Row(
-        modifier.minimumInteractiveComponentSize().sink(press).alpha(if (enabled) 1f else DISABLED_ALPHA)
+        modifier.minimumInteractiveComponentSize().sink(press).focusRing(source).alpha(if (enabled) 1f else DISABLED_ALPHA)
             .clip(Kirigami.Shapes.corner).drawBehind { drawRect(lerp(rest, down, press.value.coerceIn(0f, 1f))) }.border(Kirigami.Units.border, frame, Kirigami.Shapes.corner)
             .toggleable(checked, source, indication = null, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
             .defaultMinSize(minHeight = Kirigami.Units.iconSizes.medium)
@@ -124,7 +123,7 @@ fun KFloatingButton(icon: KdeIcon, label: String, onClick: () -> Unit, modifier:
     val colors = Kirigami.Theme
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(Kirigami.Units.gridUnit * 3).sink(rememberPress(source)).clip(Kirigami.Shapes.card).background(colors.alternateBackgroundColor)
+        modifier.size(Kirigami.Units.gridUnit * 3).sink(rememberPress(source)).focusRing(source, corner = 8.dp).clip(Kirigami.Shapes.card).background(colors.alternateBackgroundColor)
             .border(Kirigami.Units.border, colors.focusColor, Kirigami.Shapes.card)
             .clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick),
         Alignment.Center,

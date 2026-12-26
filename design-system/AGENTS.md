@@ -70,13 +70,13 @@ En un componente no se usan `MaterialTheme.colorScheme`, `Color(0x…)` ni
 | Reposo | fondo del conjunto, borde `separatorColor` |
 | Pulsado | `highlightColor` al 30 %, o `alternateBackgroundColor` en botones |
 | Seleccionado | `highlightColor` al 20 % y borde `highlightColor` |
-| Con foco | borde `focusColor` de 2 |
+| Con foco de teclado | `Modifier.focusRing(source)`: anillo de 2 dp en `focusRingColor`, separado del borde |
 | Error | borde `negativeTextColor`, icono y texto que lo explica |
 | Desactivado | `DISABLED_ALPHA` |
 | Ocupado | `KSpinner`, sin aceptar otra pulsación |
 
 Lo pulsable sin selección ni otro estado propio usa `clickable` normal: `KirigamiIndication` ya
-pinta pulsado y foco. Con `indication = null`, ambos corren por cuenta del componente.
+pinta el pulsado; con `indication = null` lo pinta el componente. El foco lo pone siempre `focusRing`.
 Botones, chips e iconos además se hunden con `rememberPress` y `Modifier.sink`. Las
 filas de lista no: se tocan demasiado para moverlas.
 
@@ -148,9 +148,49 @@ trae la suya. Nunca al navegar, desplazarse o pulsar un botón corriente.
 | `negativeTextColor` | 3,2 | 3,3 | bordes, fondos e iconos |
 | `positiveTextColor` | 2,2 | 4,9 | bordes, fondos e iconos |
 | `neutralTextColor` | 2,1 | 5,0 | bordes, fondos e iconos |
-| `focusColor` | 1,9 | 5,6 | bordes, con otra señal además del color |
+| `focusColor` | 1,9 | 5,6 | no usar para el foco: `focusRingColor` se oscurece hasta 3:1 |
 
-## 6. Escribir la API
+## 6. Respetar el camino del foco
+
+Con teclado, mando o acceso por interruptor se avanza elemento a elemento. Cada nivel
+resuelve lo que conoce:
+
+| Nivel | Responde de |
+| --- | --- |
+| Componente | rol, teclas, anillo y una sola parada |
+| `KScaffold` | cabecera, contenido, botón flotante, barra inferior |
+| `KDialog`, `KSheet` | con teclado, empezar dentro al abrirse |
+| `KForm` | qué hace Enter en cada campo y llevar al primer error |
+| Pantalla | escribir el contenido en el orden en que se lee, y qué hace `onSubmit` |
+
+| Tecla | Hace |
+| --- | --- |
+| Tab, Mayús+Tab | siguiente y anterior, también al salir de un texto de varias líneas |
+| Flechas | elemento más cercano en esa dirección |
+| Enter | activa; en un formulario avanza o envía; en varias líneas, salto de línea |
+| Atrás | cierra lo que esté encima |
+
+- El anillo sale solo al usar teclas (`InputMode.Keyboard`), nunca al tocar. Los campos
+  de texto marcan su borde siempre, porque ahí se escribe.
+- Foco y selección no se parecen: la selección rellena, el foco rodea.
+- Si el orden sale mal, se cambia el orden del código. `focusProperties` y
+  `traversalIndex` a mano son el último recurso y llevan un comentario con el motivo.
+- Nunca se mueve el foco sin que el usuario haya hecho algo, ni se vibra al moverlo.
+- Un elemento que desaparece con el foco puesto se lo deja a su vecino, no al principio.
+
+## 7. Escribir la API
+
+**Deducir o exigir.** Para cada propiedad, en este orden:
+
+1. **Se deduce del sitio o de otro dato:** no se pide. `KForm` sabe cuál es el último
+   campo; `minLines > 1` ya dice que Enter es del texto.
+2. **No se deduce y equivocarse perjudica a alguien:** obligatoria, sin valor por
+   defecto. `label` en `KIconButton`, `action` en un campo suelto, `onSubmit` en `KForm`.
+3. **Hay un valor correcto casi siempre:** opcional con ese valor.
+
+Un valor por defecto que «a veces está mal» es del caso 2. Si algo se deduce solo dentro
+de un contenedor, se ofrecen dos versiones: la del ámbito (`KFormScope.KTextField`) no lo
+pide y la suelta sí. El KDoc dice qué se dedujo y de dónde.
 
 - Nombre `K` + el de Kirigami si existe (`KInlineMessage`), en el archivo de su familia.
 - Orden: contenido obligatorio, acción, `modifier`, opciones con valor por defecto,
@@ -183,7 +223,7 @@ fun KStrengthMeter(strength: Float, verdict: String, modifier: Modifier = Modifi
 Usa solo tokens, el veredicto en palabras acompaña a la barra y TalkBack lee
 todo de una vez.
 
-## 7. Enseñarlo y comprobarlo
+## 8. Enseñarlo y comprobarlo
 
 1. Añadirlo a `:design-gallery` con todos sus estados y un texto largo. Datos inventados.
 2. `./gradlew :design-gallery:assembleDebug :design-system:lintDebug`, sin avisos nuevos.
@@ -199,6 +239,7 @@ Antes de darlo por terminado:
 - [ ] Todos los estados de la tabla que apliquen, también pulsado y con teclado físico.
 - [ ] Movimiento a cámara lenta (`adb shell settings put global animator_duration_scale 10`),
   interrumpido a medias y con las animaciones quitadas (`0`; volver a `1`).
+- [ ] Solo con Tab, flechas y Enter: se llega a todo, en orden, y siempre se ve dónde se está.
 - [ ] TalkBack: nombre, rol y estado, una sola parada por elemento.
 - [ ] Pantalla estrecha (320 dp), horizontal y de derecha a izquierda.
 - [ ] Sin `Color(0x…)`, tamaños de letra sueltos ni Material en la API.

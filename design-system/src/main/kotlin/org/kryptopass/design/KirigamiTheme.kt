@@ -1,5 +1,8 @@
 package org.kryptopass.design
 
+import android.app.UiModeManager
+import android.os.Build
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
@@ -20,14 +23,19 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -44,9 +52,10 @@ fun KirigamiTheme(
     accent: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val scheme = remember(darkTheme, accent) {
+    val contrast = rememberSystemContrast()
+    val scheme = remember(darkTheme, accent, contrast) {
         val base = if (darkTheme) KdeColorScheme.Dark else KdeColorScheme.Light
-        if (accent == null) base else base.withAccent(accent)
+        (if (accent == null) base else base.withAccent(accent)).withContrast(contrast)
     }
     MaterialTheme(colorScheme = remember(scheme) { scheme.toMaterial(darkTheme) }, shapes = materialShapes, typography = materialTypography) {
         CompositionLocalProvider(
@@ -59,6 +68,34 @@ fun KirigamiTheme(
     }
 }
 
+/** Android's contrast slider (14 and later) and its high contrast text (16 and later), as a value from 0 to 1. */
+@Composable
+private fun rememberSystemContrast(): Float {
+    val context = LocalContext.current
+    if (LocalInspectionMode.current || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return 0f
+    val modes = remember(context) { context.getSystemService(UiModeManager::class.java) }
+    val services = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    fun read(): Float {
+        val outlined = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && services.isHighContrastTextEnabled
+        return if (outlined) 1f else modes.contrast.coerceIn(0f, 1f)
+    }
+    var contrast by remember(context) { mutableFloatStateOf(read()) }
+    DisposableEffect(context) {
+        val slider = UiModeManager.ContrastChangeListener { contrast = read() }
+        modes.addContrastChangeListener(context.mainExecutor, slider)
+        val stopText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val text = AccessibilityManager.HighContrastTextStateChangeListener { contrast = read() }
+            services.addHighContrastTextStateChangeListener(context.mainExecutor, text);
+            { services.removeHighContrastTextStateChangeListener(text) }
+        } else null
+        onDispose {
+            modes.removeContrastChangeListener(slider)
+            stopText?.invoke()
+        }
+    }
+    return contrast
+}
+
 /** Uses the colours of [set] for [content], like `Kirigami.Theme.colorSet` with `inherit: false`. */
 @Composable
 fun KColorSet(set: ColorSet, content: @Composable () -> Unit) {
@@ -67,7 +104,7 @@ fun KColorSet(set: ColorSet, content: @Composable () -> Unit) {
 }
 
 /**
- * Pressed 0.3, hovered or focused 0.1 of the highlight colour: the values of Kirigami's cards.
+ * Pressed 0.3 and hovered 0.1 of the highlight colour: the values of Kirigami's cards. Focus is [focusRing].
  *
  * @param press false when the component paints its own press together with its selection.
  */
@@ -76,7 +113,6 @@ internal data class KirigamiIndication(private val color: Color, private val pre
 
     private class Node(private val interactions: InteractionSource, private val color: Color, private val showsPress: Boolean) : Modifier.Node(), DrawModifierNode {
         private val strength = Animatable(0f)
-        private var focused = false
         private var hovered = false
         private var press: Job? = null
 
@@ -90,8 +126,7 @@ internal data class KirigamiIndication(private val color: Color, private val pre
                             press = coroutineScope.launch { strength.animateTo(0.3f, Kirigami.Motion.color()) }
                             return@collect
                         }
-                        is FocusInteraction.Focus -> focused = true
-                        is FocusInteraction.Unfocus -> focused = false
+                        is FocusInteraction -> return@collect
                         is HoverInteraction.Enter -> hovered = true
                         is HoverInteraction.Exit -> hovered = false
                     }
@@ -99,7 +134,7 @@ internal data class KirigamiIndication(private val color: Color, private val pre
                     press = coroutineScope.launch {
                         // A quick tap still shows its press before fading.
                         if (interaction is PressInteraction.Release) running?.join() else running?.cancel()
-                        strength.animateTo(if (focused || hovered) 0.1f else 0f, Kirigami.Motion.color())
+                        strength.animateTo(if (hovered) 0.1f else 0f, Kirigami.Motion.color())
                     }
                 }
             }
@@ -110,7 +145,6 @@ internal data class KirigamiIndication(private val color: Color, private val pre
             // Behind the content, so a pressed row keeps the contrast of its text.
             if (strength.value > 0f) drawRoundRect(color, alpha = strength.value, cornerRadius = radius)
             drawContent()
-            if (focused) drawRoundRect(color, cornerRadius = radius, style = Stroke(Kirigami.Units.border.toPx() * 2))
         }
     }
 }

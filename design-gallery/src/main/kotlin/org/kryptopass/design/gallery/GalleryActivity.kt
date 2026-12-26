@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.launch
 import org.kryptopass.design.*
@@ -195,10 +196,16 @@ private fun Form() {
     var vpn by rememberSaveable { mutableStateOf(false) }
     var check by rememberSaveable { mutableStateOf(true) }
     var theme by rememberSaveable { mutableIntStateOf(0) }
-    KTextField(name, { name = it }, "Nombre")
-    KPasswordField(password, { password = it }, "Contraseña", "Mostrar contraseña", "Ocultar contraseña")
-    KTextField(url, { url = it }, "Sitio web", error = if ("." in url) null else "Escribe una dirección válida")
-    KTextField("", {}, "Notas", placeholder = "Opcional", singleLine = false, minLines = 3)
+    var notes by rememberSaveable { mutableStateOf("") }
+    var checked by rememberSaveable { mutableStateOf(false) }
+    val form = rememberKFormState()
+    KForm({ checked = true }, state = form) {
+        KTextField(name, { name = it }, "Nombre", error = if (checked && name.isBlank()) "Escribe un nombre" else null)
+        KPasswordField(password, { password = it }, "Contraseña", "Mostrar contraseña", "Ocultar contraseña")
+        KTextField(notes, { notes = it }, "Notas", placeholder = "Opcional", minLines = 3)
+        KTextField(url, { url = it }, "Sitio web", error = if ("." in url) null else "Escribe una dirección válida", keyboardType = KeyboardType.Uri, autoCorrect = false)
+        KButton("Guardar", form::submit, Modifier.fillMaxWidth(), KdeIcons.DocumentSave, KButtonStyle.Primary)
+    }
     KFormCard(title = "Sincronización") {
         KSwitchItem("Sincronizar", sync, { sync = it }, leading = { KIcon(KdeIcons.FolderSync, null) })
         KSeparator()

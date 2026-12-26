@@ -23,7 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** A question or a short form. Buttons go in reading order, with the main one last. */
+/**
+ * A question or a short form. Buttons go in reading order, with the main one last: with a keyboard the
+ * focus starts at the first element, so what cannot be undone is never the default.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun KDialog(
@@ -31,7 +34,7 @@ fun KDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) = BasicAlertDialog(onDismiss, modifier) {
     KSurface(colorSet = ColorSet.Window, shape = Kirigami.Shapes.dialog) {
-        Column {
+        Column(Modifier.focusOnOpen()) {
             KHeading(title, Modifier.padding(Kirigami.Touch.pageMargin), level = 2, primary = true)
             KSeparator()
             Column(
@@ -58,7 +61,7 @@ fun KSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, title: String? 
             containerColor = Kirigami.Theme.backgroundColor, contentColor = Kirigami.Theme.textColor, tonalElevation = 0.dp,
         ) {
             if (title != null) KHeading(title, Modifier.padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Units.largeSpacing), level = 2, primary = true)
-            content()
+            Column(Modifier.focusOnOpen(), content = content)
         }
     }
 
