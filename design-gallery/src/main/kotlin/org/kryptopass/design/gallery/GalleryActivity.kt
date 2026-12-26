@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.kryptopass.design.*
 
@@ -220,12 +221,29 @@ private fun Form() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Messages() {
     KInlineMessage("Hay una versión más reciente en otro dispositivo.")
     KInlineMessage("Copia de seguridad creada.", type = KMessageType.Positive, closeLabel = "Cerrar", onClose = {})
     KInlineMessage("Esta clave caduca en 5 días.", type = KMessageType.Warning)
     KInlineMessage("No se pudo conectar con el portátil.", type = KMessageType.Error, action = KAction("Reintentar", KdeIcons.ViewRefresh) {})
+    var busy by remember { mutableStateOf(KBusyState.Idle) }
+    KSurface(Modifier.fillMaxWidth()) {
+        KBusyHeader(busy, "Trabajo de ejemplo", notice = { KNoticeRow("Hace falta una decisión", { busy = KBusyState.Idle }) }) {
+            KHeading("Cabecera con trabajo de fondo", Modifier.padding(Kirigami.Touch.pageMargin), level = 4)
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing)) {
+        KButton("Trabajar", { busy = KBusyState.Working })
+        KButton("Terminar", { busy = KBusyState.Done })
+        KButton("Avisar", { busy = KBusyState.Attention })
+    }
+    var pulled by remember { mutableIntStateOf(70) }
+    Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.gridUnit), verticalAlignment = Alignment.CenterVertically) {
+        KRefreshArrows({ pulled / 100f }, pulled == 100, size = 48.dp)
+        KSlider(pulled, { pulled = it }, 0..100, "Cuánto se ha tirado", Modifier.weight(1f))
+    }
     KProgressBar(0.6f)
     KProgressBar(null)
     KSurface(Modifier.fillMaxWidth()) {

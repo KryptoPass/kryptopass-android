@@ -35,6 +35,23 @@ enum class KMessageType { Information, Positive, Warning, Error }
 /** A button offered by a message or an empty page. */
 class KAction(val text: String, val icon: KdeIcon? = null, val onClick: () -> Unit)
 
+private val KMessageType.icon get() = when (this) {
+    KMessageType.Information -> KdeIcons.EmblemInformation
+    KMessageType.Positive -> KdeIcons.EmblemSuccess
+    KMessageType.Warning -> KdeIcons.EmblemWarning
+    KMessageType.Error -> KdeIcons.EmblemError
+}
+
+/** One line across the page about something that needs the person. The whole row opens what solves it. */
+@Composable
+fun KNoticeRow(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, type: KMessageType = KMessageType.Warning) =
+    KSurface(modifier.fillMaxWidth(), ColorSet.Window, framed = false) {
+        Column {
+            KListItem(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, onClick = onClick, leading = { KIcon(type.icon, null) }, trailing = { KIcon(KdeIcons.GoNext, null) })
+            KSeparator()
+        }
+    }
+
 /** `Kirigami.InlineMessage`: stays while its cause lasts. The text keeps the normal colour so it can be read. */
 @Composable
 fun KInlineMessage(
@@ -42,11 +59,11 @@ fun KInlineMessage(
     action: KAction? = null, closeLabel: String? = null, onClose: (() -> Unit)? = null,
 ) = KColorSet(ColorSet.Window) {
     val colors = Kirigami.Theme
-    val (icon, tone) = when (type) {
-        KMessageType.Information -> KdeIcons.EmblemInformation to colors.activeTextColor
-        KMessageType.Positive -> KdeIcons.EmblemSuccess to colors.positiveTextColor
-        KMessageType.Warning -> KdeIcons.EmblemWarning to colors.neutralTextColor
-        KMessageType.Error -> KdeIcons.EmblemError to colors.negativeTextColor
+    val tone = when (type) {
+        KMessageType.Information -> colors.activeTextColor
+        KMessageType.Positive -> colors.positiveTextColor
+        KMessageType.Warning -> colors.neutralTextColor
+        KMessageType.Error -> colors.negativeTextColor
     }
     Column(
         modifier.fillMaxWidth().clip(Kirigami.Shapes.card).background(lerp(colors.backgroundColor, tone, 0.2f))
@@ -58,7 +75,7 @@ fun KInlineMessage(
                 Modifier.weight(1f).padding(Kirigami.Units.largeSpacing * 1.5f),
                 Arrangement.spacedBy(Kirigami.Units.largeSpacing), Alignment.CenterVertically,
             ) {
-                KIcon(icon, null)
+                KIcon(type.icon, null)
                 KText(text, Modifier.weight(1f))
             }
             if (onClose != null && closeLabel != null) KIconButton(KdeIcons.WindowClose, closeLabel, onClose)

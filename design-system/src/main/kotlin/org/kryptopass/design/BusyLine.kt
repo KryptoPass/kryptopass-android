@@ -1,18 +1,27 @@
 package org.kryptopass.design
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.CornerRadius
@@ -30,8 +39,36 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.round
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
+/** What is going on, as the app knows it. How long each thing is shown is up to [KBusyLine]. */
 enum class KBusyState { Idle, Working, Done, Attention }
+
+/**
+ * A header that tells what goes on behind the page: the line runs along its edge and, only when something needs the
+ * person, [notice] unfolds below it. Wrap any `KTopBar` with it.
+ *
+ * @param text the state in words, for TalkBack.
+ * @param notice what to do about it, usually a [KNoticeRow]. It is on the screen only during [KBusyState.Attention].
+ * Without it the line says it alone, for pages that must not be interrupted, such as a form.
+ * @param pull lets the person start the work by pulling the page down.
+ */
+@Composable
+fun KBusyHeader(
+    state: KBusyState, text: String, modifier: Modifier = Modifier,
+    notice: (@Composable () -> Unit)? = null, pull: KPullDown? = null, header: @Composable () -> Unit,
+) = Column(modifier) {
+    Box {
+        header()
+        KBusyLine(state, text, Modifier.align(Alignment.BottomCenter), pull = pull)
+    }
+    if (notice != null) AnimatedVisibility(
+        state == KBusyState.Attention,
+        enter = expandVertically(Kirigami.Motion.medium()) + fadeIn(Kirigami.Motion.medium()),
+        exit = shrinkVertically(Kirigami.Motion.medium()) + fadeOut(Kirigami.Motion.color()),
+    ) { notice() }
+    if (pull != null) PullArrows(pull)
+}
 
 /**
  * The ways in which a [KBusyLine] moves. All of them say how lit, wide and high each piece of the same line is, so
@@ -42,21 +79,41 @@ enum class KBusyFigure { Slide, Drops, Heart, Wave, Stack, Pendulum }
 /**
  * Something is going on that nobody has to wait for: a thin line at the lower edge of a header. The longer it takes,
  * the more it changes, because the same loop again and again makes a wait longer. It cannot be tapped: when
- * something needs the person, the screen shows a row that can.
+ * something needs the person, [KBusyHeader] shows a row that can.
+ *
+ * It runs by itself. Work that ends at once is not shown, the good result leaves after a moment even if [state] stays
+ * in `Done`, and `Attention` lasts until the state changes.
  *
  * @param text the state in words, for TalkBack.
  * @param only always this figure, instead of one after another.
  */
 @Composable
-fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, only: KBusyFigure? = null) {
+fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, only: KBusyFigure? = null, pull: KPullDown? = null) {
     val colors = Kirigami.Theme
-    val working = state == KBusyState.Working
+    // What the line shows, which goes a little behind what happens.
+    var shown by remember { mutableStateOf(if (state == KBusyState.Attention) state else KBusyState.Idle) }
+    LaunchedEffect(state) {
+        when (state) {
+            KBusyState.Working -> {
+                if (pull?.asked != true) delay(WORTH_SHOWING)
+                pull?.asked = false
+                shown = state
+            }
+            KBusyState.Done -> {
+                if (shown == KBusyState.Working) { shown = state; delay(RESULT_TIME) }
+                shown = KBusyState.Idle
+            }
+            else -> shown = state
+        }
+    }
+    val working = shown == KBusyState.Working
     // On its way out it still has the colour of what it said.
     var outcome by remember { mutableStateOf(KBusyState.Done) }
-    if (state == KBusyState.Done || state == KBusyState.Attention) outcome = state
-    val seen by animateFloatAsState(if (state == KBusyState.Idle) 0f else 1f, Kirigami.Motion.medium(), label = "seen")
+    if (shown == KBusyState.Done || shown == KBusyState.Attention) outcome = shown
+    val seen by animateFloatAsState(if (shown == KBusyState.Idle) 0f else 1f, Kirigami.Motion.medium(), label = "seen")
     // The result runs along the line and covers whatever it was doing.
-    val told = remember { Animatable(0f, FRACTION_THRESHOLD) }
+    // A page that opens with the notice already given does not give it again.
+    val told = remember { Animatable(if (shown == KBusyState.Attention) 1f else 0f, FRACTION_THRESHOLD) }
     LaunchedEffect(working) { if (working) told.snapTo(0f) else told.animateTo(1f, Kirigami.Motion.slow()) }
     var seconds by remember { mutableFloatStateOf(0f) }
     var still by remember { mutableStateOf(false) }
@@ -67,7 +124,8 @@ fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, on
         val start = withInfiniteAnimationFrameMillis { it }
         while (true) withInfiniteAnimationFrameMillis { seconds = (it - start) / 1000f }
     }
-    if (state == KBusyState.Idle && seen < 0.01f) return
+    val pulling by remember(pull) { derivedStateOf { (pull?.amount ?: 0f) > 0f } }
+    if (shown == KBusyState.Idle && seen < 0.01f && !pulling) return
     Canvas(modifier.fillMaxWidth().height(12.dp).clearAndSetSemantics { contentDescription = text; liveRegion = LiveRegionMode.Polite }) {
         val figures = KBusyFigure.entries
         val turn = floor(seconds / FIGURE_TIME).toInt()
@@ -80,7 +138,13 @@ fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, on
         val step = size.width / PIECES
         val base = size.height - thick / 2
         val result = if (outcome == KBusyState.Attention) colors.neutralTextColor else colors.positiveTextColor
-        for (index in 0 until PIECES) {
+        val pulled = pull?.amount ?: 0f
+        if (pull != null && pulled > 0f) {
+            // Let go, it does not shrink back: it fades where the work begins.
+            val width = size.width * if (pull.fired) 1f else pulled
+            drawRect(colors.highlightColor, Offset((size.width - width) / 2, base - thick / 2), Size(width, thick), alpha = if (pull.fired) pulled else 0.4f + 0.6f * pulled)
+        }
+        if (seen >= 0.01f) for (index in 0 until PIECES) {
             val x = (index + 0.5f) / PIECES
             val from = before.piece(x, seconds)
             val to = now.piece(x, seconds)
@@ -148,6 +212,9 @@ private fun bump(x: Float, centre: Float, reach: Float): Float = (1 - abs(x - ce
 
 private fun tail(place: Float) = place * place * place
 
+/** Milliseconds: a wait that nobody notices, and time to see how it ended. */
+private const val WORTH_SHOWING = 300L
+private const val RESULT_TIME = 1_600L
 private const val PIECES = 48
 private const val BLOCKS = 6
 private const val SLICES = 6
