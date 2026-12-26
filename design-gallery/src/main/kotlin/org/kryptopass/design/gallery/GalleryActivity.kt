@@ -197,6 +197,13 @@ private fun Buttons() {
             KNavigationItem("Otra página", {})
         }
     }
+    Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.gridUnit), verticalAlignment = Alignment.CenterVertically) {
+        var open by remember { mutableStateOf(false) }
+        var refused by remember { mutableIntStateOf(0) }
+        KPadlock(open, Modifier.shake(refused), 64.dp)
+        KButton(if (open) "Cerrar" else "Abrir", { open = !open })
+        KButton("Negar", { refused++; haptics.reject() })
+    }
     KListSection("Un tramo de una lista")
     var tile by rememberSaveable { mutableStateOf("Cuadro") }
     KChoiceTiles(listOf("Cuadro", "Círculo", "Nada"), tile, { it }, { tile = it }) { shown ->
