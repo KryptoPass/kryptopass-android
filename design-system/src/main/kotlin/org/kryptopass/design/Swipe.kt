@@ -27,6 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -36,8 +41,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -83,7 +90,7 @@ fun KPullRow(
     val haptics = rememberKHaptics()
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val row = remember(density) { with(density) { PullState(PullCurve(openWidth.toPx(), travel.toPx())) } }
+    val row = remember(density) { with(density) { PullState(PullCurve(boxWidth().toPx() + (EDGE + BESIDE).toPx(), travel.toPx())) } }
     val end by rememberUpdatedState(toEnd)
     val start by rememberUpdatedState(toStart)
     fun at(side: KPullSide) = if (side == KPullSide.ToEnd) end else start
@@ -115,11 +122,28 @@ fun KPullRow(
                 }
             },
         )
-        content(
-            Modifier.semantics { if (actions.isNotEmpty()) customActions = actions }
-                .graphicsLayer { translationX = row.offset * if (rtl) -1 else 1 },
-        )
+        Box(Modifier.fadeOut { row.offset * if (rtl) -1 else 1 }, propagateMinConstraints = true) {
+            content(
+                Modifier.semantics { if (actions.isNotEmpty()) customActions = actions }
+                    .graphicsLayer { translationX = row.offset * if (rtl) -1 else 1 },
+            )
+        }
     }
+}
+
+/** What leaves by one edge fades away there, instead of being cut. It comes in little by little with [shift], in pixels. */
+private fun Modifier.fadeOut(shift: () -> Float) = graphicsLayer {
+    // A layer of its own only while it moves: rows at rest cost nothing.
+    compositingStrategy = if (shift() == 0f) CompositingStrategy.Auto else CompositingStrategy.Offscreen
+}.drawWithContent {
+    drawContent()
+    val moved = shift()
+    if (moved == 0f) return@drawWithContent
+    val reach = FADE.toPx()
+    val edge = Color.Black.copy(alpha = 1 - (abs(moved) / reach).coerceIn(0f, 1f))
+    val brush = if (moved < 0f) Brush.horizontalGradient(listOf(edge, Color.Black), 0f, reach)
+    else Brush.horizontalGradient(listOf(Color.Black, edge), size.width - reach, size.width)
+    drawRect(brush, blendMode = BlendMode.DstIn)
 }
 
 /**
@@ -273,7 +297,10 @@ private fun PulledOut(pull: KPull, row: PullState, modifier: Modifier) {
     val ready by animateFloatAsState(if (whole) 1f else 0f, Kirigami.Motion.color(), label = "ready")
     Box(
         modifier.clearAndSetSemantics {}
-            .padding(horizontal = Kirigami.Units.smallSpacing, vertical = Kirigami.Units.smallSpacing / 2)
+            .padding(
+                start = if (row.side == KPullSide.ToEnd) EDGE else BESIDE, end = if (row.side == KPullSide.ToEnd) BESIDE else EDGE,
+                top = Kirigami.Units.smallSpacing / 2, bottom = Kirigami.Units.smallSpacing / 2,
+            )
             .clip(Kirigami.Shapes.corner)
             .drawBehind { drawRect(colors.highlightColor, alpha = (0.12f + 0.28f * ready).coerceIn(0f, 1f)) }
             .border(Kirigami.Units.border, colors.highlightColor.copy(alpha = ready.coerceIn(0f, 1f)), Kirigami.Shapes.corner),
@@ -282,7 +309,7 @@ private fun PulledOut(pull: KPull, row: PullState, modifier: Modifier) {
             // Already in its final place, by the edge of the screen: the row uncovers it, it does not follow the row.
             Modifier.layout { measurable, constraints ->
                 val placeable = measurable.measure(Constraints())
-                val width = maxOf(constraints.maxWidth, (openWidth - Kirigami.Units.smallSpacing * 2).roundToPx())
+                val width = maxOf(constraints.maxWidth, boxWidth().roundToPx())
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val inset = (width - placeable.width) / 2
                     placeable.placeRelative(
@@ -311,7 +338,12 @@ private fun PulledOut(pull: KPull, row: PullState, modifier: Modifier) {
     }
 }
 
-/** How far the row opens: enough for a code and its name. */
-private val openWidth = 84.dp
+/** Enough for a code and its name with air around them. It grows with the size of the letters. */
+private fun Density.boxWidth() = 70.sp.toDp() + 24.dp
+/** What separates the box from the edge of the screen, and from the row. */
+private val EDGE = 8.dp
+private val BESIDE = 4.dp
+/** How much of the row is fading at the edge it leaves by. */
+private val FADE = 40.dp
 /** How far the finger goes until the row locks: the strength of the gesture. Google's examples use 56 dp. */
 private val travel = 60.dp
