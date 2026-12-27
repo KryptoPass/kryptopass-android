@@ -57,6 +57,7 @@ Cada cosa tiene un solo sitio y un solo gesto. Una pantalla nueva no inventa otr
 | --- | --- |
 | Sincronizar | deslizar hacia abajo: dos flechas se dibujan girando y la línea crece; completas, se ponen azules, dan media vuelta y se suelta (`KPullDown`) |
 | Saber cómo va | la línea bajo la barra superior; sin círculos ni botones de recargar |
+| Saber que falló | la línea se pone roja y se va; el motivo sale en un aviso solo si la persona lo había pedido |
 | Decidir algo pendiente | la fila de aviso que baja de la línea |
 | Añadir | «+» en la barra superior |
 | Lo poco frecuente y lo que borra | menú de tres puntos |
@@ -190,6 +191,7 @@ Dibujada y aprobada en la demo.
   equipos detectados mientras el protocolo no lo permita con seguridad.
 - **Comparar:** siete puntos corren entre los dos aparatos, y después salen los siete emojis con
   su nombre. Los botones esperan a que estén todos. Si no coinciden, no se vincula.
+- **Si se corta:** los aparatos se separan, se dice el motivo y queda «Intentar de nuevo».
 - **Vinculado:** los dos aparatos se juntan. Ahí mismo se activa la sincronización y se envía la clave.
 - **Sin dispositivos:** este teléfono, los siete puntos apagados y un hueco punteado.
 - **Ficha:** sincronizar, clave, conexión y huella. Nombre, desconectar y desvincular, en el menú.
@@ -259,15 +261,9 @@ de una sola pantalla: visor de la cámara, los siete puntos, los emojis y las mi
 
 ## 7. Frontera con la lógica
 
-Cada pantalla es una función: recibe un estado ya preparado y emite acciones.
-
-    VaultListScreen(state: VaultListState, onAction: (VaultListAction) -> Unit)
-
-- La pantalla no conoce `LocalVaultController`, Sync, Android Keystore ni archivos.
-- El estado de una lista **no lleva secretos**: copiar es una acción con el identificador,
-  y el secreto no pasa por la interfaz. Mostrarlo es una petición aparte.
-- Bloquear al salir, recargar y conectar con Sync pasan a la capa de aplicación.
-- La galería usa estas mismas pantallas con estados inventados.
+Las pantallas están en `:screens` y solo conocen `org.kryptopass.screens.api`. La app implementa
+esas interfaces sobre la bóveda real; la demo, con datos inventados. Reglas, estado y lo que falta
+en el núcleo: `screens/README.md`.
 
 ## 8. Orden
 
