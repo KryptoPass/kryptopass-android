@@ -1,4 +1,4 @@
-package org.kryptopass.design.gallery.demo
+package org.kryptopass.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,50 +12,28 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.kryptopass.design.*
+import org.kryptopass.screens.api.*
 
-/**
- * @param own the private part is here too.
- * @param vault it opens the vault, so it cannot be deleted.
- * @param verified the person compared the fingerprint with its owner.
- * @param saved when its backup was made. Only for own keys.
- */
-internal data class Key(
-    val id: Int, val name: String, val email: String, val fingerprint: String, val own: Boolean = false, val vault: Boolean = false,
-    val expires: Long? = null, val verified: Boolean = false, val saved: Long? = null, val created: Long, val revoked: Boolean = false,
-) {
-    val block get() = "CLAVE PÚBLICA DE EJEMPLO\n$fingerprint"
-    fun expired(now: Long) = expires != null && expires <= now
-    fun endsSoon(now: Long) = expires != null && !expired(now) && expires - now < 30 * DAY
+internal fun Key.expired(now: Long) = expires?.let { it <= now } == true
+internal fun Key.endsSoon(now: Long) = expires?.let { it > now && it - now < 30 * DAY } == true
 
-    /** It no longer works, or is about to stop. Nothing else warns: a warning that never leaves is not seen. */
-    fun warns(now: Long) = revoked || expired(now) || endsSoon(now)
+/** It no longer works, or is about to stop. Nothing else warns: a warning that never leaves is not seen. */
+internal fun Key.warns(now: Long) = revoked || expired(now) || endsSoon(now)
 
-    /** Only what is worth knowing before opening it: a verified key of somebody says nothing. */
-    fun status(now: Long): String? = when {
-        revoked -> "Revocada"
-        expired(now) -> "Caducada"
-        endsSoon(now) -> "Caduca " + soon(expires!!, now)
-        !own && !verified -> "Sin comprobar"
-        vault -> "Abre tu bóveda"
-        else -> null
-    }
+/** Only what is worth knowing before opening it: a verified key of somebody says nothing. */
+internal fun Key.status(now: Long): String? = when {
+    revoked -> "Revocada"
+    expired(now) -> "Caducada"
+    endsSoon(now) -> "Caduca " + soon(expires!!, now)
+    !own && !verified -> "Sin comprobar"
+    vault -> "Abre tu bóveda"
+    else -> null
 }
 
 private fun soon(moment: Long, now: Long) = when (val days = ((moment - now + DAY - 1) / DAY).toInt()) { 0, 1 -> "mañana"; else -> "en $days días" }
-
 private val dates = DateTimeFormatter.ofPattern("d 'de' MMMM 'de' yyyy", Locale.forLanguageTag("es"))
 private fun date(moment: Long): String = dates.format(Instant.ofEpochMilli(moment).atZone(ZoneId.systemDefault()))
-
-internal fun sampleKeys(now: Long = System.currentTimeMillis()) = listOf(
-    Key(0, "Ana Martínez", "ana@example.test", "A1B2 0000 1111 2222 3333 4444 5555 6666 7777 8888", own = true, vault = true, saved = now - 62 * DAY, created = now - 700 * DAY),
-    Key(1, "Ana, trabajo", "amartinez@trabajo.example.test", "B2C3 1111 2222 3333 4444 5555 6666 7777 8888 9999", own = true, expires = now + 12 * DAY, created = now - 353 * DAY),
-    Key(2, "Julia Ruiz", "julia@example.test", "C3D4 2222 3333 4444 5555 6666 7777 8888 9999 0000", verified = true, created = now - 500 * DAY),
-    Key(3, "Marcos Gil", "marcos@example.test", "D4E5 3333 4444 5555 6666 7777 8888 9999 0000 1111", verified = true, expires = now - 90 * DAY, created = now - 820 * DAY),
-    Key(4, "Soporte de la compañía eléctrica", "soporte@luz.example.test", "E5F6 4444 5555 6666 7777 8888 9999 0000 1111 2222", created = now - 30 * DAY),
-)
 
 @Composable
 internal fun KeyAvatar(key: Key, modifier: Modifier = Modifier, large: Boolean = false) =
@@ -63,11 +41,12 @@ internal fun KeyAvatar(key: Key, modifier: Modifier = Modifier, large: Boolean =
 
 /** Own keys first: there are few of them, and they are the ones that matter. */
 @Composable
-internal fun KeysPage(demo: Demo, now: Long, avatar: @Composable (Key) -> Modifier, open: (Key) -> Unit, add: () -> Unit) =
+internal fun KeysPage(app: Shell, now: Long, avatar: @Composable (Key) -> Modifier, open: (Key) -> Unit, add: () -> Unit) =
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = Kirigami.Units.largeSpacing)) {
-        val (own, others) = demo.keys.partition { it.own }
+        val keys by app.keys.all.collectAsState()
+        val (own, others) = keys.partition { it.own }
         @Composable fun rows(keys: List<Key>) = keys.forEach { key ->
-            key(key.id) {
+            key(key.id.value) {
                 KNavigationItem(
                     key.name, { open(key) }, subtitle = listOfNotNull(key.email, key.status(now)).joinToString("\n"),
                     badge = KdeIcons.EmblemWarning.takeIf { key.warns(now) }, leading = { KeyAvatar(key, avatar(key)) },
@@ -88,29 +67,29 @@ private enum class KeySheet { Share, Expiry, Compare }
 private enum class KeyDialog { Delete, Mismatch, Revoke }
 
 @Composable
-internal fun KeyPage(demo: Demo, key: Key, now: Long, scope: CoroutineScope, avatar: Modifier, back: () -> Unit) {
+internal fun KeyPage(app: Shell, key: Key, now: Long, avatar: Modifier, back: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<KeySheet?>(null) }
     var dialog by remember { mutableStateOf<KeyDialog?>(null) }
-    val pull = rememberSyncPull(demo)
-    fun say(text: String) { scope.launch { demo.notifications.show(text) } }
+    val pull = rememberSyncPull(app)
+    val devices by app.devices.linked.collectAsState()
     KScaffold(
         topBar = {
-            SyncHeader(demo.sync, pull = pull) {
+            SyncHeader(app, pull = pull) {
                 KTopBar("", backLabel = "Volver", onBack = back) {
-                    KIconButton(KdeIcons.EditCopy, "Copiar clave pública", { demo.copy(key.block) })
+                    KIconButton(KdeIcons.EditCopy, "Copiar clave pública", { app.copy(key.block) })
                     KIconButton(KdeIcons.DocumentShare, "Compartir clave pública", { sheet = KeySheet.Share })
                     Box {
                         KIconButton(KdeIcons.OverflowMenu, "Más acciones", { menu = true })
                         KMenu(menu, { menu = false }) {
-                            KMenuItem("Copiar correo", { menu = false; demo.copy(key.email) }, KdeIcons.EditCopy)
+                            KMenuItem("Copiar correo", { menu = false; app.copy(key.email) }, KdeIcons.EditCopy)
                             KMenuItem("Eliminar", { menu = false; dialog = KeyDialog.Delete }, KdeIcons.EditDelete)
                         }
                     }
                 }
             }
         },
-        notifications = demo.notifications,
+        notifications = app.notifications,
     ) { padding ->
         Column(
             Modifier.fillMaxSize().pullDown(pull).verticalScroll(rememberScrollState()).padding(padding).padding(Kirigami.Touch.pageMargin),
@@ -119,7 +98,7 @@ internal fun KeyPage(demo: Demo, key: Key, now: Long, scope: CoroutineScope, ava
             KPageHeader(key.name, subtitle = key.email) { KeyAvatar(key, avatar, large = true) }
             Warning(key, now) { sheet = KeySheet.Expiry }
             KFormCard {
-                KFieldRow("Huella", "Copiar", { demo.copy(key.fingerprint) }, leading = { KIcon(KdeIcons.Fingerprint, null) }) { KText(key.fingerprint, style = Kirigami.Fonts.fixedWidthFont) }
+                KFieldRow("Huella", "Copiar", { app.copy(key.fingerprint) }, leading = { KIcon(KdeIcons.Fingerprint, null) }) { KText(key.fingerprint, style = Kirigami.Fonts.fixedWidthFont) }
                 KSeparator()
                 val until = if (key.expires == null) "Nunca" else date(key.expires)
                 KListItem(
@@ -128,14 +107,14 @@ internal fun KeyPage(demo: Demo, key: Key, now: Long, scope: CoroutineScope, ava
                 )
                 KSeparator()
                 if (key.own) KNavigationItem(
-                    "Copia de seguridad", { demo.identify("Guardar una copia de la clave") { demo.update(key.copy(saved = now)); say("Copia guardada") } },
+                    "Copia de seguridad", { app.ask({ app.keys.backUp(key.id) }) { app.say("Copia guardada") } },
                     subtitle = key.saved?.let { ago(it, now) } ?: "Sin hacer", icon = KdeIcons.DocumentSave,
                 ) else KListItem(
                     if (key.verified) "Huella comprobada" else "Comprobar la huella", subtitle = if (key.verified) "Es de ${key.name}" else "Compárala con la que te lea su dueño",
                     onClick = { sheet = KeySheet.Compare },
                     leading = { KIcon(KdeIcons.UserIdentity, null) }, trailing = { KIcon(if (key.verified) KdeIcons.EmblemSuccess else KdeIcons.GoNext, null) },
                 )
-                val holders = demo.devices.filter { it.hasKey }
+                val holders = devices.filter { it.key != null }
                 if (key.vault && holders.isNotEmpty()) {
                     KSeparator()
                     KListItem("También en", subtitle = holders.joinToString { it.name }, leading = { KIcon(KdeIcons.ComputerLaptop, null) })
@@ -145,26 +124,26 @@ internal fun KeyPage(demo: Demo, key: Key, now: Long, scope: CoroutineScope, ava
         }
     }
     when (sheet) {
-        KeySheet.Share -> ShareSheet(demo, key, { sheet = null }, ::say)
+        KeySheet.Share -> ShareSheet(app, key) { sheet = null }
         KeySheet.Expiry -> ExpirySheet({ sheet = null }) { term ->
-            demo.identify("Cambiar la caducidad") { demo.update(key.copy(expires = term.from(now))); demo.sync.run() }
+            app.ask({ app.keys.renew(key.id, term.from(now)) })
         }
-        KeySheet.Compare -> CompareSheet(key, { sheet = null }, { dialog = KeyDialog.Mismatch }) { demo.update(key.copy(verified = true)); demo.confirm() }
+        KeySheet.Compare -> CompareSheet(key, { sheet = null }, { dialog = KeyDialog.Mismatch }) { app.ask({ app.keys.verify(key.id) }) { app.haptics.confirm() } }
         null -> Unit
     }
     val close = { dialog = null }
-    val delete = { demo.keys.removeAll { it.id == key.id }; Unit }
+    val delete = { app.ask({ app.keys.delete(key.id) }) { back() }; Unit }
     when (dialog) {
         KeyDialog.Delete -> if (key.vault) KDialog("No se puede eliminar", close, buttons = { KButton("Entendido", close, style = KButtonStyle.Primary) }) {
             KText("Esta clave abre tu bóveda. Sin ella no podrías volver a entrar.")
         } else KPromptDialog(
             "¿Eliminar la clave de ${key.name}?",
             if (key.own) "Lo que esté cifrado para ella no se podrá abrir nunca más, salvo con una copia de seguridad." else "Podrás importarla otra vez.",
-            "Eliminar", "Cancelar", close, { if (key.own) demo.identify("Eliminar la clave") { back(); delete() } else { back(); delete() } },
+            "Eliminar", "Cancelar", close, delete,
         )
-        KeyDialog.Mismatch -> KPromptDialog("No la uses", "Si la huella no coincide, la clave no es de ${key.name}. Pídesela de nuevo.", "Eliminar", "Cancelar", close, { back(); delete() })
+        KeyDialog.Mismatch -> KPromptDialog("No la uses", "Si la huella no coincide, la clave no es de ${key.name}. Pídesela de nuevo.", "Eliminar", "Cancelar", close, delete)
         KeyDialog.Revoke -> KPromptDialog("¿Revocar esta clave?", "Avisa a los demás de que no deben usarla. No se puede deshacer.", "Revocar", "Cancelar", close, {
-            demo.identify("Revocar la clave") { demo.update(key.copy(revoked = true)); demo.sync.run() }
+            app.ask({ app.keys.revoke(key.id) })
         })
         null -> Unit
     }
@@ -184,9 +163,9 @@ private fun Warning(key: Key, now: Long, renew: () -> Unit) = when {
 @Composable
 private fun Advanced(key: Key, revoke: () -> Unit) = KFormCard {
     KExpandableItem("Avanzado", icon = KdeIcons.Tools) {
-        KListItem("Tipo", subtitle = "Ed25519, creada el ${date(key.created)}", leading = { KIcon(KdeIcons.DocumentProperties, null) })
+        KListItem("Tipo", subtitle = "${key.kind}, creada el ${date(key.created)}", leading = { KIcon(KdeIcons.DocumentProperties, null) })
         KSeparator()
-        KListItem("Subclaves", subtitle = "Una para firmar y otra para cifrar", leading = { KIcon(KdeIcons.ViewListDetails, null) })
+        KListItem("Subclaves", subtitle = key.subkeys, leading = { KIcon(KdeIcons.ViewListDetails, null) })
         if (key.own && !key.revoked && !key.vault) {
             KSeparator()
             KNavigationItem("Revocar", revoke, subtitle = "Si la perdiste o alguien más la tiene", icon = KdeIcons.DialogCancel)
@@ -195,15 +174,15 @@ private fun Advanced(key: Key, revoke: () -> Unit) = KFormCard {
 }
 
 @Composable
-private fun ShareSheet(demo: Demo, key: Key, close: () -> Unit, say: (String) -> Unit) = KSheet(close, title = "Clave pública de ${key.name}") {
+private fun ShareSheet(app: Shell, key: Key, close: () -> Unit) = KSheet(close, title = "Clave pública de ${key.name}") {
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Touch.pageMargin),
         Arrangement.spacedBy(Kirigami.Units.gridUnit), Alignment.CenterHorizontally,
     ) {
-        InventedCode(Modifier.widthIn(max = 240.dp).fillMaxWidth())
+        Code(remember(key.block) { app.tools.qr(key.block) }, Modifier.widthIn(max = 240.dp).fillMaxWidth())
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(Kirigami.Units.largeSpacing)) {
-            KButton("Copiar", { demo.copy(key.block); close() }, Modifier.weight(1f), KdeIcons.EditCopy)
-            KButton("Enviar", { close(); say("Aquí se abrirá Compartir de Android") }, Modifier.weight(1f), KdeIcons.DocumentShare, style = KButtonStyle.Primary)
+            KButton("Copiar", { app.copy(key.block); close() }, Modifier.weight(1f), KdeIcons.EditCopy)
+            KButton("Enviar", { close(); app.keys.share(key.id) }, Modifier.weight(1f), KdeIcons.DocumentShare, style = KButtonStyle.Primary)
         }
     }
 }
@@ -249,13 +228,14 @@ private enum class Way { Create, Search }
 
 /** @param open shows the key that was just added. */
 @Composable
-internal fun AddKeySheet(demo: Demo, close: () -> Unit, open: (Int) -> Unit) {
+internal fun AddKeySheet(app: Shell, close: () -> Unit, open: (KeyId) -> Unit) {
     var way by remember { mutableStateOf<Way?>(null) }
     var found by remember { mutableStateOf<Key?>(null) }
-    val id = remember { (demo.keys.maxOfOrNull { it.id } ?: -1) + 1 }
     val now = remember { System.currentTimeMillis() }
-    fun add(key: Key) { demo.keys += key; close(); demo.sync.run(); open(key.id) }
-    fun stranger(name: String, email: String) = Key(id, name, email, "F6A7 5555 6666 7777 8888 9999 0000 1111 2222 3333", created = now - 200 * DAY)
+    var busy by remember { mutableStateOf(false) }
+    // The sheet stays until there is an answer, and what it asked for is not asked twice.
+    fun <T> once(work: suspend () -> Outcome<T>, then: (T) -> Unit) { if (!busy) { busy = true; app.ask({ work().also { busy = false } }, then = then) } }
+    fun added(id: KeyId) { close(); open(id) }
     KSheet(close, title = if (found != null) "¿Es esta?" else when (way) { null -> "Añadir clave"; Way.Create -> "Crear una clave"; Way.Search -> "Buscar por correo" }) {
         val key = found
         val inside = Modifier.imePadding().padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Touch.pageMargin)
@@ -265,11 +245,11 @@ internal fun AddKeySheet(demo: Demo, close: () -> Unit, open: (Int) -> Unit) {
                 KSeparator()
                 KListItem("Huella", subtitle = key.fingerprint, leading = { KIcon(KdeIcons.Fingerprint, null) })
             }
-            KButton("Añadir", { add(key) }, Modifier.align(Alignment.End), style = KButtonStyle.Primary)
+            KButton("Añadir", { once({ app.keys.add(key) }, ::added) }, Modifier.align(Alignment.End), style = KButtonStyle.Primary)
         } else when (way) {
             null -> {
                 KListItem("Crear una clave", subtitle = "Una nueva para ti", onClick = { way = Way.Create }, leading = { KIcon(KdeIcons.ListAdd, null) })
-                KListItem("Importar un archivo", subtitle = "Tuya o de otra persona", onClick = { found = stranger("Leo Sanz", "leo@example.test") }, leading = { KIcon(KdeIcons.DocumentImport, null) })
+                KListItem("Importar un archivo", subtitle = "Tuya o de otra persona", onClick = { once(app.keys::choose) { found = it } }, leading = { KIcon(KdeIcons.DocumentImport, null) })
                 KListItem("Buscar por correo", subtitle = "En el servidor de claves", onClick = { way = Way.Search }, leading = { KIcon(KdeIcons.EditFind, null) })
                 Spacer(Modifier.height(Kirigami.Units.largeSpacing))
             }
@@ -281,21 +261,21 @@ internal fun AddKeySheet(demo: Demo, close: () -> Unit, open: (Int) -> Unit) {
                 val form = rememberKFormState()
                 KForm({
                     checked = true
-                    if (name.isNotBlank() && email.looksRight()) add(Key(id, name.trim(), email.trim(), "9F8E 6666 7777 8888 9999 0000 1111 2222 3333 4444", own = true, expires = term.from(now), created = now))
+                    if (name.isNotBlank() && email.looksRight()) once({ app.keys.create(name.trim(), email.trim(), term.from(now)) }, ::added)
                 }, inside.verticalScroll(rememberScrollState()), form) {
                     KTextField(name, { name = it }, "Nombre", error = if (checked && name.isBlank()) "Escribe un nombre" else null)
                     KTextField(email, { email = it }, "Correo", error = if (checked && !email.looksRight()) "Escribe un correo" else null, autoCorrect = false)
                     KFormCard(title = "Caduca") { Terms(term) { term = it } }
-                    KButton("Crear", form::submit, Modifier.align(Alignment.End), style = KButtonStyle.Primary)
+                    KButton("Crear", form::submit, Modifier.align(Alignment.End), style = KButtonStyle.Primary, busy = busy)
                 }
             }
             Way.Search -> {
                 var email by remember { mutableStateOf("") }
                 var checked by remember { mutableStateOf(false) }
                 val form = rememberKFormState()
-                KForm({ checked = true; if (email.looksRight()) found = stranger(email.substringBefore("@").replaceFirstChar(Char::uppercase), email.trim()) }, inside, form) {
+                KForm({ checked = true; if (email.looksRight()) once({ app.keys.search(email.trim()) }) { found = it } }, inside, form) {
                     KTextField(email, { email = it }, "Correo", error = if (checked && !email.looksRight()) "Escribe un correo" else null, autoCorrect = false)
-                    KButton("Buscar", form::submit, Modifier.align(Alignment.End), style = KButtonStyle.Primary)
+                    KButton("Buscar", form::submit, Modifier.align(Alignment.End), style = KButtonStyle.Primary, busy = busy)
                 }
             }
         }

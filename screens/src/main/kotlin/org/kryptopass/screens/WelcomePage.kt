@@ -1,4 +1,4 @@
-package org.kryptopass.design.gallery.demo
+package org.kryptopass.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -21,23 +21,21 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.kryptopass.design.*
+import org.kryptopass.screens.api.*
 
 private enum class Stage { Start, Bring, Create, Key, Ready }
 
 /** The first time. Three ways in, always in sight, and all of them end in the padlock that opens. */
 @Composable
-internal fun WelcomePage(demo: Demo, lock: Lock, scope: CoroutineScope) {
+internal fun WelcomePage(app: Shell, lock: Lock) {
     var stage by remember { mutableStateOf(Stage.Start) }
     // The key of the person: from the computer or from a file, it needs its password just the same.
-    var sender by remember { mutableStateOf<String?>(null) }
-    val haptics = rememberKHaptics()
+    var sender by remember { mutableStateOf<Device?>(null) }
     val focus = LocalFocusManager.current
     val back = { stage = Stage.Start }
-    val ready = { focus.clearFocus(force = true); haptics.confirm(); stage = Stage.Ready }
+    val ready = { focus.clearFocus(force = true); app.haptics.confirm(); stage = Stage.Ready }
     BackHandler(stage != Stage.Start && stage != Stage.Ready, back)
     AnimatedContent(
         stage, label = "stage",
@@ -49,10 +47,10 @@ internal fun WelcomePage(demo: Demo, lock: Lock, scope: CoroutineScope) {
     ) { at ->
         when (at) {
             Stage.Start -> Start({ stage = Stage.Bring }, { stage = Stage.Create }) { sender = null; stage = Stage.Key }
-            Stage.Bring -> LinkPage(demo, scope, { Modifier }, back) { name -> sender = name; stage = Stage.Key }
-            Stage.Create -> Create(scope, back, ready)
-            Stage.Key -> OwnKey(demo, sender, scope, back, ready)
-            Stage.Ready -> Ready(demo, lock, scope)
+            Stage.Bring -> LinkPage(app, { Modifier }, back) { device -> sender = device; stage = Stage.Key }
+            Stage.Create -> Create(app, back, ready)
+            Stage.Key -> OwnKey(app, sender, back, ready)
+            Stage.Ready -> Ready(app, lock)
         }
     }
 }
@@ -114,7 +112,7 @@ private fun PullingRow(current: Boolean) {
 }
 
 @Composable
-private fun Form(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = KScaffold(topBar = { KTopBar(title, backLabel = "Volver", onBack = back) }) { padding ->
+private fun Form(app: Shell, title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = KScaffold(topBar = { KTopBar(title, backLabel = "Volver", onBack = back) }, notifications = app.notifications) { padding ->
     Column(
         Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().verticalScroll(rememberScrollState()).padding(Kirigami.Touch.pageMargin),
         Arrangement.spacedBy(Kirigami.Units.gridUnit), content = content,
@@ -122,7 +120,7 @@ private fun Form(title: String, back: () -> Unit, content: @Composable ColumnSco
 }
 
 @Composable
-private fun Create(scope: CoroutineScope, back: () -> Unit, done: () -> Unit) = Form("Crear una bóveda", back) {
+private fun Create(app: Shell, back: () -> Unit, done: () -> Unit) = Form(app, "Crear una bóveda", back) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -134,7 +132,7 @@ private fun Create(scope: CoroutineScope, back: () -> Unit, done: () -> Unit) = 
         checked = true
         if (!busy && name.isNotBlank() && email.looksRight() && password.length >= SHORTEST && again == password) {
             busy = true
-            scope.launch { delay(900); done() }
+            app.ask({ app.access.create(name.trim(), email.trim(), password.toCharArray()).also { busy = false } }) { done() }
         }
     }, state = form) {
         KTextField(name, { name = it }, "Nombre", error = if (checked && name.isBlank()) "Escribe un nombre" else null)
@@ -148,30 +146,39 @@ private fun Create(scope: CoroutineScope, back: () -> Unit, done: () -> Unit) = 
 
 /** @param sender the device that sent the key; null, it comes from a file. */
 @Composable
-private fun OwnKey(demo: Demo, sender: String?, scope: CoroutineScope, back: () -> Unit, done: () -> Unit) = Form(if (sender == null) "Importar mi clave" else "Traer mi bóveda", back) {
-    val haptics = rememberKHaptics()
+private fun OwnKey(app: Shell, sender: Device?, back: () -> Unit, done: () -> Unit) = Form(app, if (sender == null) "Importar mi clave" else "Traer mi bóveda", back) {
     val keyboard = LocalSoftwareKeyboardController.current
-    var chosen by remember { mutableStateOf(sender != null) }
+    var owner by remember { mutableStateOf<Owner?>(null) }
+    // Each try waits again. Null while there is something to wait for.
+    var attempt by remember { mutableIntStateOf(0) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(sender, attempt) {
+        if (sender == null) return@LaunchedEffect
+        when (val outcome = app.access.receiveKey(sender.id)) {
+            is Outcome.Done -> owner = outcome.value
+            is Outcome.Failed -> { app.haptics.reject(); problem = outcome.reason }
+            Outcome.Cancelled -> back()
+        }
+    }
     var password by remember { mutableStateOf("") }
-    var wrong by remember { mutableStateOf(false) }
+    var wrong by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     fun send() {
         if (busy || password.isEmpty()) return
         busy = true
-        scope.launch {
-            delay(900)
-            busy = false
-            if (password == DEMO_PASSWORD) done() else { wrong = true; refused++; haptics.reject(); keyboard?.show() }
-        }
+        app.ask({ app.access.begin(password.toCharArray()).also { busy = false } }, { wrong = it; refused++; keyboard?.show() }) { done() }
     }
-    val key = demo.keys.first { it.own }
-    if (!chosen) KFormCard { KNavigationItem("Elegir el archivo", { chosen = true }, subtitle = "La clave privada, .asc o .gpg", icon = KdeIcons.DocumentOpen) }
-    else {
-        KFormCard(title = sender?.let { "Recibida de $it" }) { KListItem(key.name, subtitle = key.email, leading = { KeyAvatar(key) }) }
+    val key = owner
+    if (key == null) KFormCard {
+        if (problem != null) KNavigationItem("Intentar de nuevo", { problem = null; attempt++ }, subtitle = problem, icon = KdeIcons.ViewRefresh)
+        else if (sender != null) KListItem("Esperando tu clave", subtitle = "Envíala desde ${sender.name}", leading = { KIcon(KdeIcons.ViewCertificate, null) })
+        else KNavigationItem("Elegir el archivo", { app.ask(app.access::chooseKey) { owner = it } }, subtitle = "La clave privada, .asc o .gpg", icon = KdeIcons.DocumentOpen)
+    } else {
+        KFormCard(title = sender?.let { "Recibida de ${it.name}" }) { KListItem(key.name, subtitle = key.email, leading = { KAvatar(null, KdeIcons.ViewCertificate) }) }
         KPasswordField(
-            password, { password = it; wrong = false }, "Contraseña de la clave", KFieldAction.Submit(::send), "Mostrar", "Ocultar",
-            Modifier.shake(refused), error = if (wrong) "Contraseña incorrecta. En esta demo es «$DEMO_PASSWORD»" else null,
+            password, { password = it; wrong = null }, "Contraseña de la clave", KFieldAction.Submit(::send), "Mostrar", "Ocultar",
+            Modifier.shake(refused), error = wrong,
         )
         KButton("Seguir", ::send, Modifier.fillMaxWidth(), style = KButtonStyle.Primary, enabled = password.isNotEmpty(), busy = busy)
     }
@@ -179,9 +186,8 @@ private fun OwnKey(demo: Demo, sender: String?, scope: CoroutineScope, back: () 
 
 /** What makes it comfortable, asked for once and here. Both can be left for later. */
 @Composable
-private fun Ready(demo: Demo, lock: Lock, scope: CoroutineScope) = KScaffold(notifications = demo.notifications) { padding ->
-    val haptics = rememberKHaptics()
-    val set = demo.settings
+private fun Ready(app: Shell, lock: Lock) = KScaffold(notifications = app.notifications) { padding ->
+    val set by app.settings.choices.collectAsState()
     Column(
         Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(Kirigami.Touch.pageMargin),
         Arrangement.spacedBy(Kirigami.Units.gridUnit * 2, Alignment.CenterVertically), Alignment.CenterHorizontally,
@@ -190,9 +196,9 @@ private fun Ready(demo: Demo, lock: Lock, scope: CoroutineScope) = KScaffold(not
         KPadlock(lock.opening, Modifier.onGloballyPositioned { corner = it.positionInRoot() }) { lock.placed(it.translate(corner)) }
         KHeading("Tu bóveda está lista", level = 1, primary = true)
         KFormCard(Modifier.widthIn(max = 480.dp)) {
-            KSwitchItem("Abrir con la huella", set.finger, { on -> if (on) demo.identify("Abrir con la huella") { set.finger = true } else set.finger = false }, leading = { KIcon(KdeIcons.Fingerprint, null) })
+            KSwitchItem("Abrir con la huella", set.finger, { on -> app.ask({ app.settings.finger(on) }) }, leading = { KIcon(KdeIcons.Fingerprint, null) })
             KSeparator()
-            KSwitchItem("Rellenar en otras apps", set.autofill, { set.autofill = it }, leading = { KIcon(KdeIcons.AutoType, null) })
+            KSwitchItem("Rellenar en otras apps", set.autofill, { on -> app.ask({ app.settings.autofill(on) }) }, leading = { KIcon(KdeIcons.AutoType, null) })
             AnimatedVisibility(set.autofill) {
                 Column(Modifier.padding(Kirigami.Units.gridUnit), Arrangement.spacedBy(Kirigami.Units.largeSpacing), Alignment.CenterHorizontally) {
                     Keyboard()
@@ -200,7 +206,7 @@ private fun Ready(demo: Demo, lock: Lock, scope: CoroutineScope) = KScaffold(not
                 }
             }
         }
-        KButton("Abrir la bóveda", { haptics.confirm(); lock.open(scope) }, Modifier.widthIn(max = 480.dp).fillMaxWidth(), style = KButtonStyle.Primary, enabled = !lock.opening)
+        KButton("Abrir la bóveda", { app.haptics.confirm(); lock.open(app.scope) }, Modifier.widthIn(max = 480.dp).fillMaxWidth(), style = KButtonStyle.Primary, enabled = !lock.opening)
     }
 }
 

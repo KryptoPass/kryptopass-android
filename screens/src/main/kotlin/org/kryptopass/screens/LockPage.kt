@@ -1,7 +1,8 @@
-package org.kryptopass.design.gallery.demo
+package org.kryptopass.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -12,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -25,16 +27,20 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.kryptopass.design.*
+import org.kryptopass.screens.api.*
 
-/** Whether the vault can be seen. It lives in the activity, which closes it when the person leaves. */
+/** How the vault comes out of its padlock. Whether it may be seen is for [Access] to say; this only follows it. */
 @Stable
 internal class Lock(closed: Boolean) {
     /** Nothing of the vault is even composed while it is closed. */
@@ -43,12 +49,8 @@ internal class Lock(closed: Boolean) {
     /** The padlock is open and the vault is coming out of it. */
     var opening by mutableStateOf(false)
         private set
-    var resumed by mutableStateOf(false)
     /** The finger was already asked for, since it closed. */
     var asked by mutableStateOf(false)
-    /** The prompt of the system is in front: its PIN page counts as leaving, and must not close anything. */
-    private var prompting = false
-    private var left = false
     private val out = Animatable(if (closed) 0f else 1f)
     private var body = Rect.Zero
     private var way: Job? = null
@@ -57,18 +59,8 @@ internal class Lock(closed: Boolean) {
     val covered get() = !closed && !opening
 
     fun close() {
-        if (prompting) { left = true; return }
         way?.cancel()
         closed = true; opening = false; asked = false
-    }
-
-    fun promptOpened() { prompting = true; left = false }
-
-    fun promptClosed(done: Boolean, scope: CoroutineScope) {
-        prompting = false
-        // Without an answer, whoever went away may have gone for good: coming back from the PIN page takes a moment.
-        if (left && !done) scope.launch { delay(700); if (!resumed) close() }
-        left = false
     }
 
     fun open(scope: CoroutineScope) {
@@ -105,51 +97,56 @@ internal class Lock(closed: Boolean) {
 
 /** The finger is asked for at once. If it is not there or does not work, the password waits below. */
 @Composable
-internal fun LockPage(demo: Demo, lock: Lock, scope: CoroutineScope) {
-    val haptics = rememberKHaptics()
+internal fun LockPage(app: Shell, lock: Lock) {
+    val choices by app.settings.choices.collectAsState()
+    val access by app.access.state.collectAsState()
+    // Not known yet whether there is a vault: only the padlock, in its place.
+    val loading = access == Access.State.Loading
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val resumed = lifecycle == Lifecycle.State.RESUMED
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var typing by remember { mutableStateOf(!demo.settings.finger) }
+    var typing by remember { mutableStateOf(!choices.finger) }
     var password by remember { mutableStateOf("") }
     var refused by remember { mutableIntStateOf(0) }
-    var wrong by remember { mutableStateOf(false) }
+    var wrong by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     // The keyboard goes with the page: otherwise the search of the vault would inherit it.
-    fun enter() { focus.clearFocus(force = true); haptics.confirm(); lock.open(scope) }
-    fun finger() = demo.identify("Abrir la bóveda", refused = { typing = true }) { enter() }
+    fun enter() { focus.clearFocus(force = true); app.haptics.confirm() }
+    fun finger() { if (!loading) app.ask(app.access::openWithFinger, cancelled = { typing = true }, failed = { typing = true; app.say(it) }) { enter() } }
     fun send() {
-        if (busy || lock.opening) return
-        scope.launch {
-            busy = true
-            delay(600)
-            busy = false
-            if (password == DEMO_PASSWORD) { password = ""; enter() } else { wrong = true; refused++; haptics.reject(); keyboard?.show() }
-        }
+        if (busy || loading || lock.opening) return
+        busy = true
+        app.ask({ app.access.open(password.toCharArray()).also { busy = false } }, { wrong = it; refused++; keyboard?.show() }) { password = ""; enter() }
     }
     // Only in front of the person, and once: whoever closes the prompt does not want it again.
-    LaunchedEffect(lock.resumed, lock.asked) {
-        if (lock.resumed && !lock.asked && lock.closed && demo.settings.finger) { lock.asked = true; finger() }
+    LaunchedEffect(resumed, lock.asked, access) {
+        if (resumed && access == Access.State.Closed && !lock.asked && lock.closed && choices.finger) { lock.asked = true; finger() }
     }
-    KScaffold(notifications = demo.notifications) { padding ->
+    // It takes its place from the start, so that nothing moves the padlock.
+    val rest by animateFloatAsState(if (loading) 0f else 1f, Kirigami.Motion.medium(), label = "rest")
+    val coming = Modifier.graphicsLayer { alpha = rest.coerceIn(0f, 1f); translationY = (1 - rest) * 12.dp.toPx() }
+        .then(if (loading) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier)
+    KScaffold(notifications = app.notifications) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().verticalScroll(rememberScrollState()).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit * 2, Alignment.CenterVertically), Alignment.CenterHorizontally,
         ) {
             var corner by remember { mutableStateOf(Offset.Zero) }
-            KPadlock(lock.opening, Modifier.shake(refused).onGloballyPositioned { corner = it.positionInRoot() }) { lock.placed(it.translate(corner)) }
-            KHeading("Bóveda bloqueada", level = 1, primary = true)
+            KPadlock(lock.opening, Modifier.shake(refused).onGloballyPositioned { corner = it.positionInRoot() }, loading = loading) { lock.placed(it.translate(corner)) }
+            KHeading("Bóveda bloqueada", coming, level = 1, primary = true)
             AnimatedContent(
-                typing, Modifier.widthIn(max = 400.dp).fillMaxWidth(), contentAlignment = Alignment.TopCenter, label = "way",
+                typing, coming.widthIn(max = 400.dp).fillMaxWidth(), contentAlignment = Alignment.TopCenter, label = "way",
                 transitionSpec = { slideInVertically(Kirigami.Motion.slow()) { it / 6 } + fadeIn(Kirigami.Motion.medium()) togetherWith fadeOut(Kirigami.Motion.color()) },
             ) { written ->
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Kirigami.Units.largeSpacing), Alignment.CenterHorizontally) {
                     if (written) {
                         KPasswordField(
-                            password, { password = it; wrong = false }, "Contraseña", KFieldAction.Submit(::send), "Mostrar", "Ocultar",
-                            Modifier.shake(refused), error = if (wrong) "Contraseña incorrecta. En esta demo es «$DEMO_PASSWORD»" else null,
+                            password, { password = it; wrong = null }, "Contraseña", KFieldAction.Submit(::send), "Mostrar", "Ocultar",
+                            Modifier.shake(refused), error = wrong,
                         )
                         KButton("Desbloquear", ::send, Modifier.fillMaxWidth(), KdeIcons.ObjectUnlocked, KButtonStyle.Primary, enabled = password.isNotEmpty(), busy = busy)
-                        if (demo.settings.finger) KButton("Usar la huella", { finger() }, Modifier.fillMaxWidth(), KdeIcons.Fingerprint, KButtonStyle.Flat)
+                        if (choices.finger) KButton("Usar la huella", { finger() }, Modifier.fillMaxWidth(), KdeIcons.Fingerprint, KButtonStyle.Flat)
                     } else {
                         KButton("Usar la huella", { finger() }, Modifier.fillMaxWidth(), KdeIcons.Fingerprint, KButtonStyle.Primary)
                         KButton("Escribir la contraseña", { typing = true }, Modifier.fillMaxWidth(), style = KButtonStyle.Flat)
@@ -160,4 +157,3 @@ internal fun LockPage(demo: Demo, lock: Lock, scope: CoroutineScope) {
     }
 }
 
-internal const val DEMO_PASSWORD = "demo"

@@ -27,5 +27,6 @@ kotlin {
 
 dependencies {
     implementation(project(":design-system"))
+    implementation(project(":screens"))
     implementation(libs.androidx.activity.compose)
 }

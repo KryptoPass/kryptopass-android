@@ -1,4 +1,4 @@
-package org.kryptopass.design.gallery.demo
+package org.kryptopass.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -16,33 +16,20 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.kryptopass.design.*
+import org.kryptopass.screens.api.*
 
-/** @param route how it is reached now, in words. Null while there is no connection: why, nobody can know from here. */
-internal data class Device(
-    val id: Int, val name: String, val icon: KdeIcon, val route: String?, val last: Long,
-    val syncs: Boolean = true, val hasKey: Boolean = true, val fingerprint: String = "0000 1111 2222 3333 4444 5555",
-) {
-    val connected get() = route != null
-    fun status(sync: Sync, now: Long) = when {
-        !connected -> "Sin conexión. Última vez: ${ago(last, now).lowercase()}"
-        !syncs -> "Conectado, sin sincronizar"
-        sync.state == KBusyState.Working -> "Conectado, sincronizando"
-        else -> "Conectado, al día"
-    }
+internal fun Device.status(sync: KBusyState, now: Long) = when {
+    !connected -> "Sin conexión. Última vez: ${ago(last, now).lowercase()}"
+    !syncs -> "Conectado, sin sincronizar"
+    sync == KBusyState.Working -> "Conectado, sincronizando"
+    else -> "Conectado, al día"
 }
-
-internal fun sampleDevices(now: Long = System.currentTimeMillis()) = listOf(
-    Device(0, "Portátil de Ana", KdeIcons.ComputerLaptop, "Por la red de casa", now),
-    Device(1, "PC de casa", KdeIcons.Computer, null, now - 86_400_000L - 1),
-)
 
 /** The green dot repeats what the text says, for a quick look. */
 @Composable
 internal fun DeviceAvatar(device: Device, modifier: Modifier = Modifier, size: Dp = 36.dp) = Box(modifier) {
-    KAvatar(null, device.icon, size = size)
+    KAvatar(null, device.kind.icon, size = size)
     if (device.connected) Box(
         Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(size / 3).background(Kirigami.Theme.backgroundColor, CircleShape)
             .padding(2.dp).background(Kirigami.Theme.positiveTextColor, CircleShape),
@@ -65,10 +52,13 @@ private fun Waiting(modifier: Modifier) = Row(modifier, verticalAlignment = Alig
 }
 
 @Composable
-internal fun DevicesPage(demo: Demo, now: Long, avatar: @Composable (Device) -> Modifier, open: (Device) -> Unit, link: () -> Unit) {
+internal fun DevicesPage(app: Shell, now: Long, avatar: @Composable (Device) -> Modifier, open: (Device) -> Unit, link: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
+    val devices by app.devices.linked.collectAsState()
+    val ownName by app.devices.ownName.collectAsState()
+    val sync = app.busy()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = Kirigami.Units.largeSpacing)) {
-        if (demo.devices.isEmpty()) {
+        if (devices.isEmpty()) {
             Waiting(Modifier.align(Alignment.CenterHorizontally).padding(top = Kirigami.Units.gridUnit * 2))
             KPlaceholderMessage(
                 "Ningún dispositivo", explanation = "Vincula tu PC u otro teléfono para tener la misma bóveda en los dos.",
@@ -76,30 +66,30 @@ internal fun DevicesPage(demo: Demo, now: Long, avatar: @Composable (Device) -> 
             )
         } else {
             KListSection("Vinculados")
-            demo.devices.forEach { device ->
+            devices.forEach { device ->
                 key(device.id) {
-                    KNavigationItem(device.name, { open(device) }, subtitle = device.status(demo.sync, now), leading = { DeviceAvatar(device, avatar(device)) })
+                    KNavigationItem(device.name, { open(device) }, subtitle = device.status(sync, now), leading = { DeviceAvatar(device, avatar(device)) })
                 }
             }
         }
         KListSection("Este teléfono")
         KListItem(
-            demo.ownName, subtitle = "Así lo ven los demás", onClick = { renaming = true },
+            ownName, subtitle = "Así lo ven los demás", onClick = { renaming = true },
             leading = { KAvatar(null, KdeIcons.Smartphone) }, trailing = { KIcon(KdeIcons.EditRename, null) },
         )
     }
-    if (renaming) RenameSheet(demo.ownName, { renaming = false }) { demo.ownName = it }
+    if (renaming) RenameSheet(ownName, { renaming = false }) { name -> app.ask({ app.devices.renameSelf(name) }) }
 }
 
 @Composable
-internal fun DevicePage(demo: Demo, device: Device, now: Long, scope: CoroutineScope, avatar: Modifier, back: () -> Unit) {
+internal fun DevicePage(app: Shell, device: Device, now: Long, avatar: Modifier, back: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var unlinking by remember { mutableStateOf(false) }
-    val pull = rememberSyncPull(demo)
+    val pull = rememberSyncPull(app)
     KScaffold(
         topBar = {
-            SyncHeader(demo.sync, pull = pull) {
+            SyncHeader(app, pull = pull) {
                 KTopBar("", backLabel = "Volver", onBack = back) {
                     Box {
                         KIconButton(KdeIcons.OverflowMenu, "Más acciones", { menu = true })
@@ -107,7 +97,7 @@ internal fun DevicePage(demo: Demo, device: Device, now: Long, scope: CoroutineS
                             KMenuItem("Cambiar nombre", { menu = false; renaming = true }, KdeIcons.EditRename)
                             KMenuItem(
                                 if (device.connected) "Desconectar" else "Volver a conectar",
-                                { menu = false; demo.update(device.copy(route = if (device.connected) null else "Por la red de casa", last = now)) },
+                                { menu = false; app.ask({ app.devices.connect(device.id, !device.connected) }) },
                                 if (device.connected) KdeIcons.NetworkDisconnect else KdeIcons.NetworkConnect,
                             )
                             KMenuItem("Desvincular", { menu = false; unlinking = true }, KdeIcons.EditDelete)
@@ -116,42 +106,42 @@ internal fun DevicePage(demo: Demo, device: Device, now: Long, scope: CoroutineS
                 }
             }
         },
-        notifications = demo.notifications,
+        notifications = app.notifications,
     ) { padding ->
         Column(
             Modifier.fillMaxSize().pullDown(pull).verticalScroll(rememberScrollState()).padding(padding).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit),
         ) {
-            KPageHeader(device.name, subtitle = device.status(demo.sync, now)) { DeviceAvatar(device, avatar, 56.dp) }
-            KFormCard { Sharing(demo, device, scope) }
+            KPageHeader(device.name, subtitle = device.status(app.busy(), now)) { DeviceAvatar(device, avatar, 56.dp) }
+            KFormCard { Sharing(app, device) }
             KFormCard {
                 KListItem("Conexión", subtitle = device.route ?: "Se conectará sola cuando lo encuentre", leading = { KIcon(KdeIcons.NetworkWireless, null) })
                 KSeparator()
-                KFieldRow("Huella", "Copiar", { demo.copy(device.fingerprint) }, leading = { KIcon(KdeIcons.Fingerprint, null) }) {
+                KFieldRow("Huella", "Copiar", { app.copy(device.fingerprint) }, leading = { KIcon(KdeIcons.Fingerprint, null) }) {
                     KText(device.fingerprint, style = Kirigami.Fonts.fixedWidthFont)
                 }
             }
         }
     }
-    if (renaming) RenameSheet(device.name, { renaming = false }) { demo.update(device.copy(name = it)) }
+    if (renaming) RenameSheet(device.name, { renaming = false }) { name -> app.ask({ app.devices.rename(device.id, name) }) }
     if (unlinking) KPromptDialog(
         "¿Desvincular ${device.name}?",
         "Dejará de recibir cambios. Lo que ya tiene guardado se queda allí." + if (device.connected) "" else "\n\nAhora no está conectado: desvincula también este teléfono desde ${device.name}.",
-        "Desvincular", "Cancelar", { unlinking = false }, { demo.identify("Desvincular ${device.name}") { back(); demo.devices.removeAll { it.id == device.id } } },
+        "Desvincular", "Cancelar", { unlinking = false }, { app.ask({ app.devices.unlink(device.id) }) { back() } },
     )
 }
 
 /** What the other device gets. The same in its page and right after linking it. */
 @Composable
-internal fun Sharing(demo: Demo, device: Device, scope: CoroutineScope) {
-    KSwitchItem("Sincronizar la bóveda", device.syncs, { demo.update(device.copy(syncs = it)); if (it && device.connected) demo.sync.run() }, leading = { KIcon(KdeIcons.FolderSync, null) })
+internal fun Sharing(app: Shell, device: Device) {
+    KSwitchItem("Sincronizar la bóveda", device.syncs, { on -> app.ask({ app.devices.sync(device.id, on) }) }, leading = { KIcon(KdeIcons.FolderSync, null) })
     KSeparator()
     KListItem(
-        if (device.hasKey) "Tiene tu clave" else "Enviarle tu clave", enabled = device.hasKey || device.connected,
-        subtitle = if (device.hasKey) "ana@example.test" else if (device.connected) "Sin ella no puede abrir la bóveda" else "Cuando se conecte",
-        onClick = if (device.hasKey) null else ({ demo.identify("Enviar tu clave") { demo.update(device.copy(hasKey = true)); scope.launch { demo.notifications.show("Clave enviada") } } }),
+        if (device.key != null) "Tiene tu clave" else "Enviarle tu clave", enabled = device.key != null || device.connected,
+        subtitle = device.key ?: if (device.connected) "Sin ella no puede abrir la bóveda" else "Cuando se conecte",
+        onClick = if (device.key != null) null else ({ app.ask({ app.devices.sendKey(device.id) }) { app.say("Clave enviada") } }),
         leading = { KIcon(KdeIcons.ViewCertificate, null) },
-        trailing = { KIcon(if (device.hasKey) KdeIcons.EmblemSuccess else KdeIcons.DocumentSend, null) },
+        trailing = { KIcon(if (device.key != null) KdeIcons.EmblemSuccess else KdeIcons.DocumentSend, null) },
     )
 }
 

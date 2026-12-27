@@ -1,0 +1,8 @@
+<resources>
+    <style name="Gallery" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:windowSplashScreenBackground">@color/window</item>
+        <!-- No icon: the page draws its own padlock at once, elsewhere. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

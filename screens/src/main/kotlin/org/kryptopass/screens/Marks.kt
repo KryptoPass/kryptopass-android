@@ -1,4 +1,4 @@
-package org.kryptopass.design.gallery.demo
+package org.kryptopass.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import kotlinx.coroutines.delay
 import org.kryptopass.design.*
+import org.kryptopass.screens.api.*
 
 /** Says «done» and leaves. */
 @Composable
@@ -16,7 +17,7 @@ internal fun rememberMark(last: Copied?): MutableState<KMark?> {
     val mark = remember { mutableStateOf<KMark?>(null) }
     var seen by remember { mutableStateOf(last) }
     // What was copied before this row came into sight is no news.
-    LaunchedEffect(last) { if (last !== seen) { seen = last; mark.value = last?.let { KMark(it.field.mark, done = true) } } }
+    LaunchedEffect(last) { if (last !== seen) { seen = last; mark.value = last?.let { KMark(it.field.type.mark, done = true) } } }
     LaunchedEffect(mark.value) { if (mark.value != null) { delay(1_400); mark.value = null } }
     return mark
 }
