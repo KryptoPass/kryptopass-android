@@ -62,6 +62,7 @@ private sealed interface Place {
     data object Link : Place
     data class Certificate(val id: Int) : Place
     data class Setting(val part: Part) : Place
+    data class Merge(val conflict: Conflict) : Place
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -85,6 +86,7 @@ private fun DemoApp(mute: () -> Boolean, lock: Lock, first: Boolean, looks: Muta
         demo.last = null
     }
 
+    SideEffect { demo.sync.decide = { demo.sync.conflict?.let { stack = stack.filter { place -> place !is Place.Merge } + Place.Merge(it) } } }
     fun greet() {
         demo.settings.finger = false
         demo.settings.autofill = false
@@ -129,6 +131,7 @@ private fun DemoApp(mute: () -> Boolean, lock: Lock, first: Boolean, looks: Muta
                 is Place.Linked -> demo.devices.firstOrNull { it.id == place.id }?.let { DevicePage(demo, it, now, scope, travelling(it.id, "device"), ::back) }
                 is Place.Certificate -> demo.keys.firstOrNull { it.id == place.id }?.let { KeyPage(demo, it, now, scope, travelling(it.id, "key"), ::back) }
                 is Place.Setting -> SettingPage(demo, place.part, now, scope, looks, accent, { stack = stack + Place.Certificate(it) }, ::back)
+                is Place.Merge -> MergePage(demo, place.conflict, scope, ::back)
                 Place.Link -> LinkPage(demo, scope, { travelling(it, "device") }, ::back)
                 is Place.Detail -> demo.item(place.id)?.let { item ->
                     ItemPage(demo, item, now, scope, travelling(item.id), ::back) { stack = stack + Place.Edit(item) }
@@ -174,6 +177,7 @@ private fun Home(
                             KMenuItem("Generar contraseña", { menu = false; generating = true }, KdeIcons.PasswordGenerate)
                             KMenuItem("Sincronizar ahora", { menu = false; demo.syncNow() }, KdeIcons.FolderSync)
                             KMenuItem("Bloquear", { menu = false; close() }, KdeIcons.ObjectLocked)
+                            KMenuItem("Ver un conflicto", { menu = false; demo.items.firstOrNull { it.title == "Banco" }?.let { demo.sync.run(900, sampleConflict(it)) } }, KdeIcons.EmblemWarning)
                             KMenuItem("Ver la bienvenida", { menu = false; greet() }, KdeIcons.HelpAbout)
                             KMenuItem("Repetir pistas", { menu = false; demo.practice.clear() }, KdeIcons.HelpContextual)
                         }

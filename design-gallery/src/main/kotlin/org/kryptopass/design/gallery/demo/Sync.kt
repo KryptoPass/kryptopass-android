@@ -25,13 +25,15 @@ import org.kryptopass.design.*
 internal class Sync(private val scope: CoroutineScope) {
     var state by mutableStateOf(KBusyState.Idle)
         private set
-    /** Name of the item that changed in two places. */
-    var conflict by mutableStateOf<String?>(null)
+    /** The item that changed in two places. */
+    var conflict by mutableStateOf<Conflict?>(null)
         private set
     var card by mutableStateOf(false)
+    /** Opens the page where the conflict is decided. */
+    var decide: () -> Unit = {}
     private var running: Job? = null
 
-    fun run(lasts: Long = 2_400, conflict: String? = null) {
+    fun run(lasts: Long = 2_400, conflict: Conflict? = null) {
         running?.cancel()
         if (conflict != null) this.conflict = null
         running = scope.launch {
@@ -49,7 +51,7 @@ internal class Sync(private val scope: CoroutineScope) {
 @Composable
 internal fun SyncHeader(sync: Sync, interrupts: Boolean = true, pull: KPullDown? = null, header: @Composable () -> Unit) = KBusyHeader(
     sync.state, when (sync.state) { KBusyState.Working -> "Sincronizando"; KBusyState.Attention -> "Hay un conflicto"; else -> "Al día" },
-    notice = if (interrupts) ({ KNoticeRow("«${sync.conflict.orEmpty()}» cambió en dos sitios", { sync.card = true }) }) else null, pull = pull, header = header,
+    notice = if (interrupts) ({ KNoticeRow("«${sync.conflict?.title.orEmpty()}» cambió en dos sitios", sync.decide) }) else null, pull = pull, header = header,
 )
 
 /** The same pull in every page that shows what is in the vault or who has it. */
@@ -86,21 +88,7 @@ internal fun SyncCard(demo: Demo, now: Long) = KSheet({ demo.sync.card = false }
                 KText(if (syncing) "Con " + demo.devices.filter { it.connected && it.syncs }.joinToString { it.name } else "Última vez: ahora", style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
             }
         }
-        sync.conflict?.let { title -> KFormCard {
-            var visible by remember { mutableStateOf(false) }
-            Column(Modifier.padding(Kirigami.Touch.pageMargin), Arrangement.spacedBy(Kirigami.Units.smallSpacing)) {
-                KText("«$title» cambió en dos sitios", style = Kirigami.Fonts.defaultFontBold)
-                KText("Elige qué contraseña se queda. La otra pasa al historial.", style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
-            }
-            // Both are hidden or shown at once, because the point is to compare them.
-            Version("En este teléfono, ahora", "Otono-Ficus-81-Lagarto", KdeIcons.Smartphone, visible, sync::resolve)
-            KSeparator()
-            Version("En Portátil de Ana, hace 5 minutos", "Nieve-Tejo-40-Marea", KdeIcons.ComputerLaptop, visible, sync::resolve)
-            KSeparator()
-            Row(Modifier.fillMaxWidth(), Arrangement.End) {
-                KButton(if (visible) "Ocultar" else "Mostrar", { visible = !visible }, icon = if (visible) KdeIcons.PasswordShowOff else KdeIcons.PasswordShowOn, style = KButtonStyle.Flat)
-            }
-        } }
+        sync.conflict?.let { KFormCard { KNavigationItem("«${it.title}» cambió en dos sitios", { sync.card = false; sync.decide() }, icon = KdeIcons.EmblemWarning) } }
         KFormCard {
             demo.devices.forEachIndexed { index, device ->
                 if (index > 0) KSeparator()
@@ -109,14 +97,3 @@ internal fun SyncCard(demo: Demo, now: Long) = KSheet({ demo.sync.card = false }
         }
     }
 }
-
-@Composable
-private fun Version(where: String, password: String, icon: KdeIcon, visible: Boolean, keep: () -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(Kirigami.Touch.pageMargin, Kirigami.Units.largeSpacing), Arrangement.spacedBy(Kirigami.Units.largeSpacing * 1.5f), Alignment.CenterVertically) {
-        KIcon(icon, null)
-        Column(Modifier.weight(1f)) {
-            KText(where, style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
-            if (visible) KSecretText(password) else KText(CONCEALED, Modifier.clearAndSetSemantics { contentDescription = "Oculta" }, Kirigami.Fonts.fixedWidthFont)
-        }
-        KButton("Usar", keep)
-    }

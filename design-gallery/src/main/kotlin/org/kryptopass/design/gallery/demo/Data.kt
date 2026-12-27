@@ -179,10 +179,22 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
     fun update(id: Int, change: (Item) -> Item) { val at = items.indexOfFirst { it.id == id }; if (at >= 0) { items[at] = change(items[at]); sync.run() } }
+    fun merge(conflict: Conflict, chosen: Map<String, Side>) {
+        val at = items.indexOfFirst { it.id == conflict.item }
+        if (at >= 0) items[at] = items[at].let { item ->
+            item.copy(favorite = true, changed = System.currentTimeMillis(), fields = item.fields.map { field ->
+                val clash = conflict.clashes.firstOrNull { it.field.label == field.label }
+                val joined = conflict.joined.firstOrNull { it.label == field.label }
+                if (clash != null) field.copy(value = clash.value(chosen.getValue(field.label))) else if (joined != null) field.copy(value = joined.value) else field
+            })
+        }
+        sync.resolve()
+    }
+
     fun save(item: Item): Int {
         val at = items.indexOfFirst { it.id == item.id }
         // Editing «Banco» always meets a change from the other device, to be able to see that case.
-        sync.run(conflict = item.title.takeIf { at >= 0 && it == "Banco" })
+        sync.run(conflict = item.takeIf { at >= 0 && it.title == "Banco" }?.let(::sampleConflict))
         if (at >= 0) { items[at] = item.copy(changed = System.currentTimeMillis()); return item.id }
         return item.copy(id = nextId++).also { items += it }.id
     }
