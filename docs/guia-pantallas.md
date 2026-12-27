@@ -193,7 +193,10 @@ Dibujada y aprobada en la demo.
 - **Vinculado:** los dos aparatos se juntan. Ahí mismo se activa la sincronización y se envía la clave.
 - **Sin dispositivos:** este teléfono, los siete puntos apagados y un hueco punteado.
 - **Ficha:** sincronizar, clave, conexión y huella. Nombre, desconectar y desvincular, en el menú.
-- **Conflicto:** la tarjeta de Sync enseña las dos versiones, ocultas o a la vista las dos a la vez.
+- **Conflicto** (dibujado y aprobado; menú, «Ver un conflicto»): el aviso abre su propia página.
+  Dos caminos salen de la versión común, pasan por cada dispositivo y se juntan. Solo se pregunta por
+  el dato que cambió en los dos; el resto ya está unido y se puede mirar. Un secreto nunca viene
+  elegido: se comparan los dos a la vez y se copian para probarlos. Lo descartado queda en el historial.
 
 ### Ajustes
 Dibujada y aprobada en la demo.
