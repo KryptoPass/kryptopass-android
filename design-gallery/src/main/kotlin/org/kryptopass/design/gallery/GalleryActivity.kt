@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -203,6 +204,9 @@ private fun Buttons() {
         KPadlock(open, Modifier.shake(refused), 64.dp)
         KButton(if (open) "Cerrar" else "Abrir", { open = !open })
         KButton("Negar", { refused++; haptics.reject() })
+    }
+    KPager(3, { "Lámina ${it + 1} de 3" }) { index, _, offset ->
+        KText("Lámina ${index + 1}", Modifier.fillMaxWidth().graphicsLayer { translationX = offset() * 60.dp.toPx() }, align = TextAlign.Center)
     }
     KListSection("Un tramo de una lista")
     var tile by rememberSaveable { mutableStateOf("Cuadro") }
