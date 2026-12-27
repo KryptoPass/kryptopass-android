@@ -197,6 +197,15 @@ Dibujada y aprobada en la demo.
   Dos caminos salen de la versión común, pasan por cada dispositivo y se juntan. Solo se pregunta por
   el dato que cambió en los dos; el resto ya está unido y se puede mirar. Un secreto nunca viene
   elegido: se comparan los dos a la vez y se copian para probarlos. Lo descartado queda en el historial.
+  Lo que no choca se une solo, sin preguntar.
+- **Conflicto de tres** (dibujado y aprobado): tres caminos y una sola elección. Dos dispositivos con el mismo
+  valor son una opción.
+- **Conflicto con borrado** (dibujado y aprobado): «Conservar» o «Borrar», sin nada elegido. El camino de quien
+  borró va a trazos. Borrar es ir a la papelera. Si además cambió en otros dos, al elegir «Conservar» se abre
+  la elección entre sus cambios.
+- **Historial** (dibujado y aprobado; en la ficha de cada registro): las versiones de arriba abajo, con los
+  caminos que se separaron y volvieron. Cada una dice qué cambió, dónde y cuándo. Dentro, primero lo distinto de
+  ahora; un toque copia, como en la ficha. Recuperar escribe una versión nueva: nada se borra.
 
 ### Ajustes
 Dibujada y aprobada en la demo.
