@@ -209,9 +209,15 @@ Dibujada y aprobada en la demo.
 - **Copias:** dicen qué clave las abre, y llevan a ella.
 
 ### Bienvenida
-Dos o tres láminas que siguen al dedo y se pueden saltar. Luego tres caminos: traer del
-escritorio con un QR, importar una clave, crear una nueva. Tras activar el autorrelleno,
-una lámina enseña dónde aparece la cuenta en el teclado.
+Aprobada. En la demo: menú, «Ver la bienvenida».
+
+- **Una sola pantalla:** tres láminas arriba, que siguen al dedo, y debajo los tres caminos, siempre a
+  la vista. Así no hace falta botón de saltar.
+- **Traer del PC:** la pantalla de Vincular; al acabar, la contraseña de la clave recibida.
+- **Crear:** nombre, correo y contraseña dos veces. Avisa de que nadie puede recuperarla.
+- **Importar:** el archivo y su contraseña.
+- **Final común:** abrir con la huella y rellenar en otras apps, con un dibujo de dónde sale la cuenta.
+  «Abrir la bóveda» abre el mismo candado que el desbloqueo.
 
 ## 5. Lo que no hacemos
 
@@ -236,11 +242,8 @@ Hechos para la lista: `KPullRow` (deslizar), `KSuccessMark` (caja verde) y `KOne
 Para no repetir en cada pantalla: `KNavigationItem` (fila que lleva a otro sitio), `KListSection`,
 `KPageHeader`, `KExpandableItem` («Avanzado»), `KPromptDialog`, `KOptionSheet`, `KTextSheet`,
 `KChoiceTiles` (elegir por el aspecto), `KTimeRing` y `KMarkedIcon`. Para desbloquear: `KPadlock` y `Modifier.shake`. Se quedan en la app las piezas
-de una sola pantalla: visor de la cámara, los siete puntos, los emojis y las miniaturas del tema. La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Falta:
-
-| Componente | Lo usa |
-| --- | --- |
-| `KPager`: láminas que siguen al dedo | bienvenida, al final |
+de una sola pantalla: visor de la cámara, los siete puntos, los emojis y las miniaturas del tema. La hoja de acciones, los tipos y los filtros se componen con lo que ya había. Para la bienvenida:
+`KPager`, láminas que siguen al dedo.
 
 ## 7. Frontera con la lógica
 
@@ -256,7 +259,7 @@ Cada pantalla es una función: recibe un estado ya preparado y emite acciones.
 
 ## 8. Orden
 
-1. Componentes del punto 6, salvo `KPager`.
+1. Componentes del punto 6.
 2. Lista, detalle y crear en la galería. Probar en el teléfono y corregir.
 3. Capa de aplicación para la bóveda, y conectar esas tres pantallas.
 4. Bloqueo y búsqueda; después Claves, Dispositivos y Ajustes.
