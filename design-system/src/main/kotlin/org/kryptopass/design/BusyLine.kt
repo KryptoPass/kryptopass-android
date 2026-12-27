@@ -42,7 +42,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 /** What is going on, as the app knows it. How long each thing is shown is up to [KBusyLine]. */
-enum class KBusyState { Idle, Working, Done, Attention }
+enum class KBusyState { Idle, Working, Done, Failed, Attention }
 
 /**
  * A header that tells what goes on behind the page: the line runs along its edge and, only when something needs the
@@ -81,8 +81,8 @@ enum class KBusyFigure { Slide, Drops, Heart, Wave, Stack, Pendulum }
  * the more it changes, because the same loop again and again makes a wait longer. It cannot be tapped: when
  * something needs the person, [KBusyHeader] shows a row that can.
  *
- * It runs by itself. Work that ends at once is not shown, the good result leaves after a moment even if [state] stays
- * in `Done`, and `Attention` lasts until the state changes.
+ * It runs by itself. Work that ends at once is not shown, the result leaves after a moment even if [state] stays
+ * in `Done` or `Failed`, and `Attention` lasts until the state changes.
  *
  * @param text the state in words, for TalkBack.
  * @param only always this figure, instead of one after another.
@@ -99,7 +99,7 @@ fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, on
                 pull?.asked = false
                 shown = state
             }
-            KBusyState.Done -> {
+            KBusyState.Done, KBusyState.Failed -> {
                 if (shown == KBusyState.Working) { shown = state; delay(RESULT_TIME) }
                 shown = KBusyState.Idle
             }
@@ -109,7 +109,7 @@ fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, on
     val working = shown == KBusyState.Working
     // On its way out it still has the colour of what it said.
     var outcome by remember { mutableStateOf(KBusyState.Done) }
-    if (shown == KBusyState.Done || shown == KBusyState.Attention) outcome = shown
+    if (shown != KBusyState.Idle && shown != KBusyState.Working) outcome = shown
     val seen by animateFloatAsState(if (shown == KBusyState.Idle) 0f else 1f, Kirigami.Motion.medium(), label = "seen")
     // The result runs along the line and covers whatever it was doing.
     // A page that opens with the notice already given does not give it again.
@@ -137,7 +137,7 @@ fun KBusyLine(state: KBusyState, text: String, modifier: Modifier = Modifier, on
         val thick = 3.dp.toPx()
         val step = size.width / PIECES
         val base = size.height - thick / 2
-        val result = if (outcome == KBusyState.Attention) colors.neutralTextColor else colors.positiveTextColor
+        val result = when (outcome) { KBusyState.Attention -> colors.neutralTextColor; KBusyState.Failed -> colors.negativeTextColor; else -> colors.positiveTextColor }
         val pulled = pull?.amount ?: 0f
         if (pull != null && pulled > 0f) {
             // Let go, it does not shrink back: it fades where the work begins.

@@ -201,9 +201,12 @@ private fun Buttons() {
     Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.gridUnit), verticalAlignment = Alignment.CenterVertically) {
         var open by remember { mutableStateOf(false) }
         var refused by remember { mutableIntStateOf(0) }
-        KPadlock(open, Modifier.shake(refused), 64.dp)
+        var loading by remember { mutableStateOf(false) }
+        LaunchedEffect(loading) { if (loading) { delay(1_500); loading = false } }
+        KPadlock(open, Modifier.shake(refused), 64.dp, loading)
         KButton(if (open) "Cerrar" else "Abrir", { open = !open })
         KButton("Negar", { refused++; haptics.reject() })
+        KButton("Cargar", { open = false; loading = true })
     }
     KPager(3, { "Lámina ${it + 1} de 3" }) { index, _, offset ->
         KText("Lámina ${index + 1}", Modifier.fillMaxWidth().graphicsLayer { translationX = offset() * 60.dp.toPx() }, align = TextAlign.Center)
@@ -279,6 +282,7 @@ private fun Messages() {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing)) {
         KButton("Trabajar", { busy = KBusyState.Working })
         KButton("Terminar", { busy = KBusyState.Done })
+        KButton("Fallar", { busy = KBusyState.Failed })
         KButton("Avisar", { busy = KBusyState.Attention })
     }
     var pulled by remember { mutableIntStateOf(70) }
