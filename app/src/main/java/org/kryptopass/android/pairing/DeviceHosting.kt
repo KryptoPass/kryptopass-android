@@ -10,6 +10,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
@@ -48,8 +49,15 @@ internal class HostedRoomStore(context: Context, profileName: String) {
     fun clear(): Boolean = preferences.edit().clear().commit()
 }
 
-/** The host's signaling connection to a relay room, as a blocking socket. */
-internal class RelayHostSocket(client: OkHttpClient, url: String) : SignalingSocket {
+/**
+ * The host's signaling connection to a relay room, as a blocking socket. A long wait ends as soon
+ * as [keepWaiting], asked every few seconds, says the room is no longer wanted.
+ */
+internal class RelayHostSocket(
+    client: OkHttpClient,
+    url: String,
+    private val keepWaiting: () -> Boolean = { true },
+) : SignalingSocket {
     private val LOG_TAG = DeviceHosting.LOG_TAG
     private val incoming = LinkedBlockingQueue<String>()
     private val closed = AtomicBoolean(false)
@@ -88,8 +96,17 @@ internal class RelayHostSocket(client: OkHttpClient, url: String) : SignalingSoc
     override fun receiveText(timeoutMillis: Long): String? {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         while (true) {
-            incoming.poll(POLL_MILLIS, TimeUnit.MILLISECONDS)?.let { return it }
-            if (closed.get() || System.nanoTime() >= deadline) return null
+            val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (left <= 0) return null
+            val text = incoming.poll(left.coerceAtMost(KEEP_CHECK_MILLIS), TimeUnit.MILLISECONDS)
+            when {
+                text === CLOSED -> {
+                    incoming.put(CLOSED)
+                    return null
+                }
+                text != null -> return text
+                !keepWaiting() -> return null
+            }
         }
     }
 
@@ -98,13 +115,19 @@ internal class RelayHostSocket(client: OkHttpClient, url: String) : SignalingSoc
     }
 
     override fun close() {
-        if (closed.compareAndSet(false, true)) socket.cancel()
+        if (closed.compareAndSet(false, true)) {
+            socket.cancel()
+            incoming.put(CLOSED)
+        }
     }
 
     private companion object {
         const val MAX_MESSAGE_CHARS = 256 * 1024
         const val MAX_QUEUED = 8
-        const val POLL_MILLIS = 200L
+        const val KEEP_CHECK_MILLIS = 5_000L
+
+        /** Wakes the reader when the socket closes; told apart by identity, never by content. */
+        val CLOSED = String(charArrayOf('c'))
     }
 }
 
@@ -283,11 +306,19 @@ internal class DeviceHosting(
                 run.pause(IDLE_RETRY_MILLIS)
                 continue
             }
-            val socket = RelayHostSocket(relayClient(capture.network), hostUrl(room))
+            val socket = RelayHostSocket(relayClient(capture.network), hostUrl(room)) {
+                !run.stop.get() && privacy.isCurrent(capture)
+            }
             run.closers += socket
+            // Closing before it was listed would have missed it.
+            if (run.stop.get()) socket.close()
             val negotiation = HostNegotiation(socket)
+            val started = System.nanoTime()
+            var paired = false
             val outcome = runCatching {
-                val device = negotiation.awaitRelayGuest(ROOM_WAIT_MILLIS) { candidate ->
+                negotiation.awaitReady(ROOM_WAIT_MILLIS + randomUpTo(ROOM_WAIT_SPREAD_MILLIS))
+                paired = true
+                val device = negotiation.receiveRequest(REQUEST_WAIT_MILLIS) { candidate ->
                     candidate.toLowerHex() == room.peerIdHex && guests.acceptsResume(candidate)
                 }
                 Log.i(LOG_TAG, "Hosting relay resume accepted")
@@ -295,9 +326,23 @@ internal class DeviceHosting(
             }
             runCatching { negotiation.close() }
             run.closers.remove(socket)
-            failures = if (outcome.isSuccess) 0 else failures + 1
-            // A quiet room is normal, so only back off gently; the relay also rate-limits.
-            run.pause((ROOM_RETRY_MILLIS * (1L shl failures.coerceAtMost(4))).coerceAtMost(ROOM_RETRY_MAX_MILLIS))
+            if (run.stop.get()) break
+            val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            val networkChanged = !privacy.isCurrent(capture)
+            // Nobody coming is normal, and a wait that lasted proves the relay works.
+            val quiet = !paired && (networkChanged || waited >= QUIET_WAIT_MILLIS)
+            failures = if (outcome.isSuccess || quiet) 0 else failures + 1
+            Log.i(
+                LOG_TAG,
+                "Hosting room ended paired=$paired quiet=$quiet network_changed=$networkChanged " +
+                    "waited_s=${waited / 1_000} failures=$failures reason=${outcome.exceptionOrNull()?.message?.take(40)}",
+            )
+            if (quiet && !networkChanged) {
+                // A restarting relay drops every device at once; they return over this time.
+                run.pause(ROOM_RETRY_MILLIS + randomUpTo(ROOM_RETURN_SPREAD_MILLIS))
+            } else {
+                run.pause((ROOM_RETRY_MILLIS * (1L shl failures.coerceAtMost(5))).coerceAtMost(ROOM_RETRY_MAX_MILLIS))
+            }
         }
     }
 
@@ -307,7 +352,13 @@ internal class DeviceHosting(
         private const val POLL_MILLIS = 100L
         private const val IDLE_RETRY_MILLIS = 5_000L
         private const val ACCEPT_SLICE_MILLIS = 5_000L
-        private const val ROOM_WAIT_MILLIS = 60_000L
+
+        /** One stay in a room, plus a random part. The relay ends any stay at six hours. */
+        private const val ROOM_WAIT_MILLIS = 3 * 60 * 60_000L
+        private const val ROOM_WAIT_SPREAD_MILLIS = 2 * 60 * 60_000L
+        private const val REQUEST_WAIT_MILLIS = 30_000L
+        private const val QUIET_WAIT_MILLIS = 60_000L
+        private const val ROOM_RETURN_SPREAD_MILLIS = 10_000L
         private const val ROOM_RETRY_MILLIS = 2_000L
         private const val ROOM_RETRY_MAX_MILLIS = 60_000L
         private const val ATTEMPT_LIMIT_MILLIS = 150_000L
@@ -320,8 +371,11 @@ internal class DeviceHosting(
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
+            // Proxies drop a connection that stays silent for about 100 seconds.
+            .pingInterval(45, TimeUnit.SECONDS)
             .build()
+
+        private fun randomUpTo(millis: Long): Long = ThreadLocalRandom.current().nextLong(millis + 1)
 
         /** The device's private IPv4 address on [network], the one peers there can reach. */
         fun localLanAddress(context: Context, network: Network): InetAddress? =

@@ -23,8 +23,20 @@ class HostNegotiation(private val socket: SignalingSocket) : AutoCloseable {
      */
     fun awaitRelayGuest(timeoutMillis: Long, authorize: (ByteArray) -> Boolean): ByteArray {
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        awaitReady(timeoutMillis)
+        return receiveRequest((deadline - System.nanoTime()) / 1_000_000L, authorize)
+    }
+
+    /** On a relay: waits for the relay to pair us. It may take hours; nothing exists yet. */
+    fun awaitReady(timeoutMillis: Long) {
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
         val ready = FlatJson.parse(next(deadline)) ?: throw IOException("signal_malformed")
         if (ready != READY) throw IOException("signal_not_ready")
+    }
+
+    /** Once paired: the guest names itself, and [authorize] decides whether to go on. */
+    fun receiveRequest(timeoutMillis: Long, authorize: (ByteArray) -> Boolean): ByteArray {
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
         val request = FlatJson.parse(next(deadline)) ?: throw IOException("signal_malformed")
         if (request.keys != REQUEST_FIELDS || request["v"] != 1 || request["type"] != "request") {
             throw IOException("signal_not_request")

@@ -65,7 +65,7 @@ internal class TurnIceServer internal constructor(
     override fun toString(): String = "TurnIceServer([redacted])"
 }
 
-/** Signed v1 HTTPS client for the independent TURN credential broker. */
+/** Signed v2 HTTPS client for the independent TURN credential broker. */
 internal object TurnCredentialClient {
     private const val ENDPOINT = "/kp/turn/v1/credentials"
     private const val MAX_REQUEST_BYTES = 2_048
@@ -77,7 +77,7 @@ internal object TurnCredentialClient {
     private const val CACHE_EARLY_REFRESH_SECONDS = 120L
     private const val CACHE_MAX_ENTRIES = 64
     private val JSON_MEDIA_TYPE = "application/json".toMediaType()
-    private val SIGNING_DOMAIN = "KryptoPass TURN credentials v1\u0000".toByteArray(StandardCharsets.US_ASCII)
+    private val SIGNING_DOMAIN = "KryptoPass TURN credentials v2\u0000".toByteArray(StandardCharsets.US_ASCII)
     private val secureRandom = java.security.SecureRandom()
     private val cacheLock = Any()
     private val cache = LinkedHashMap<String, CachedCredentials>(16, 0.75f, true)
@@ -106,7 +106,7 @@ internal object TurnCredentialClient {
         }
         if (cancelled()) return FetchResult.Cancelled
 
-        var deviceId: ByteArray? = null
+        var signingKey: ByteArray? = null
         var originBytes: ByteArray? = null
         var nonce: ByteArray? = null
         var signature: ByteArray? = null
@@ -114,12 +114,12 @@ internal object TurnCredentialClient {
         var requestBytes: ByteArray? = null
         var call: Call? = null
         try {
-            deviceId = identity.publicIdentity().deviceId()
-            if (deviceId.size != DEVICE_ID_BYTES || deviceId.all { it == 0.toByte() }) {
+            signingKey = identity.publicIdentity().signingPublicKey()
+            if (signingKey.size != SIGNING_KEY_BYTES || signingKey.all { it == 0.toByte() }) {
                 return FetchResult.Unavailable
             }
-            val deviceHex = toLowerHex(deviceId)
-            val cacheKey = "$origin|$deviceHex"
+            val keyHex = toLowerHex(signingKey)
+            val cacheKey = "$origin|$keyHex"
             val nowSeconds = System.currentTimeMillis() / 1_000L
             cachedBundle(cacheKey, nowSeconds, settings.relayOnly)?.let {
                 return if (cancelled()) FetchResult.Cancelled else FetchResult.Available(it)
@@ -130,10 +130,10 @@ internal object TurnCredentialClient {
             if (originBytes.size > 512) return FetchResult.Unavailable
             nonce = randomNonce()
             val timestamp = System.currentTimeMillis() / 1_000L
-            signingMessage = makeSigningMessage(originBytes, deviceId, timestamp, nonce)
+            signingMessage = makeSigningMessage(originBytes, signingKey, timestamp, nonce)
             signature = identity.sign(signingMessage)
             if (signature.size != SIGNATURE_BYTES) return FetchResult.Unavailable
-            requestBytes = encodeRequest(deviceHex, timestamp, nonce, signature)
+            requestBytes = encodeRequest(keyHex, timestamp, nonce, signature)
             if (requestBytes.size > MAX_REQUEST_BYTES) return FetchResult.Unavailable
             if (cancelled()) return FetchResult.Cancelled
 
@@ -209,7 +209,7 @@ internal object TurnCredentialClient {
             return if (cancelled()) FetchResult.Cancelled else FetchResult.Unavailable
         } finally {
             runCatching { onCall(null) }
-            deviceId?.fill(0)
+            signingKey?.fill(0)
             originBytes?.fill(0)
             nonce?.fill(0)
             signature?.fill(0)
@@ -412,28 +412,29 @@ internal object TurnCredentialClient {
 
     internal fun makeSigningMessage(
         origin: ByteArray,
-        deviceId: ByteArray,
+        signingKey: ByteArray,
         timestamp: Long,
         nonce: ByteArray,
     ): ByteArray {
-        val message = ByteBuffer.allocate(SIGNING_DOMAIN.size + 4 + origin.size + DEVICE_ID_BYTES + 8 + NONCE_BYTES)
+        val message = ByteBuffer.allocate(SIGNING_DOMAIN.size + 4 + origin.size + SIGNING_KEY_BYTES + 8 + NONCE_BYTES)
             .order(ByteOrder.BIG_ENDIAN)
         message.put(SIGNING_DOMAIN)
         message.putInt(origin.size)
         message.put(origin)
-        message.put(deviceId)
+        message.put(signingKey)
         message.putLong(timestamp)
         message.put(nonce)
         return message.array()
     }
 
-    private fun encodeRequest(deviceHex: String, timestamp: Long, nonce: ByteArray, signature: ByteArray): ByteArray {
+    /** Names the public signing key: the server derives the device id from it, so it needs no list. */
+    private fun encodeRequest(keyHex: String, timestamp: Long, nonce: ByteArray, signature: ByteArray): ByteArray {
         val output = StringWriter()
         JsonWriter(output).use { writer ->
             writer.isLenient = false
             writer.beginObject()
-                .name("v").value(1)
-                .name("device").value(deviceHex)
+                .name("v").value(2)
+                .name("key").value(keyHex)
                 .name("timestamp").value(timestamp)
                 .name("nonce").value(toLowerHex(nonce))
                 .name("signature").value(toLowerHex(signature))
@@ -489,7 +490,7 @@ internal object TurnCredentialClient {
         "turns:turn.cloudflare.com:443?transport=tcp",
     )
     private val UNSIGNED_INTEGER = Regex("(?:0|[1-9][0-9]{0,18})")
-    private const val DEVICE_ID_BYTES = 32
+    private const val SIGNING_KEY_BYTES = 32
     private const val SIGNATURE_BYTES = 64
     private const val NONCE_BYTES = 32
     private const val MIN_REMAINING_SECONDS = 30L

@@ -43,6 +43,15 @@ class HostNegotiationTest {
     }
 
     @Test
+    fun waitingForTheRelayAndReadingTheGuestAreSeparateSteps() {
+        val negotiation = HostNegotiation(ScriptedSocket(ready, request))
+        negotiation.awaitReady(1_000)
+        assertArrayEquals(ByteArray(32) { 0xab.toByte() }, negotiation.receiveRequest(1_000) { true })
+
+        assertThrows(IOException::class.java) { HostNegotiation(ScriptedSocket(request)).awaitReady(1_000) }
+    }
+
+    @Test
     fun anUnauthorizedGuestStopsBeforeAnythingIsSent() {
         val socket = ScriptedSocket(ready, request)
         assertThrows(IOException::class.java) {

@@ -13,16 +13,16 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TurnCredentialClientTest {
     @Test
-    fun signingMessageMatchesTheFixedV1ByteVector() {
+    fun signingMessageMatchesTheFixedV2ByteVector() {
         val origin = ORIGIN.toByteArray(StandardCharsets.US_ASCII)
-        val device = ByteArray(32) { it.toByte() }
+        val signingKey = ByteArray(32) { it.toByte() }
         val nonce = ByteArray(32) { (0xa0 + it).toByte() }
-        val message = TurnCredentialClient.makeSigningMessage(origin, device, 1_792_340_000L, nonce)
+        val message = TurnCredentialClient.makeSigningMessage(origin, signingKey, 1_792_340_000L, nonce)
         try {
             assertEquals(SIGNING_MESSAGE_HEX, message.toLowerHex())
         } finally {
             origin.fill(0)
-            device.fill(0)
+            signingKey.fill(0)
             nonce.fill(0)
             message.fill(0)
         }
@@ -224,7 +224,7 @@ class TurnCredentialClientTest {
         const val USERNAME = "fixture-user"
         const val PASSWORD = "fixture-password"
         const val LOWER_HEX = "0123456789abcdef"
-        const val SIGNING_MESSAGE_HEX = "4b727970746f50617373205455524e2063726564656e7469616c73207631000000001d68747470733a2f2f7369676e616c2e6b727970746f706173732e6f7267000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006ad4f020a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+        const val SIGNING_MESSAGE_HEX = "4b727970746f50617373205455524e2063726564656e7469616c73207632000000001d68747470733a2f2f7369676e616c2e6b727970746f706173732e6f7267000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006ad4f020a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
         val OFFICIAL_URLS = listOf(
             "turn:turn.cloudflare.com:3478?transport=udp",
             "turn:turn.cloudflare.com:443?transport=udp",
