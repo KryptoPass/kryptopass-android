@@ -63,6 +63,8 @@ private sealed interface Place {
     data class Certificate(val id: Int) : Place
     data class Setting(val part: Part) : Place
     data class Merge(val conflict: Conflict) : Place
+    data class History(val id: Int) : Place
+    data class Past(val revision: Revision) : Place
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -132,9 +134,11 @@ private fun DemoApp(mute: () -> Boolean, lock: Lock, first: Boolean, looks: Muta
                 is Place.Certificate -> demo.keys.firstOrNull { it.id == place.id }?.let { KeyPage(demo, it, now, scope, travelling(it.id, "key"), ::back) }
                 is Place.Setting -> SettingPage(demo, place.part, now, scope, looks, accent, { stack = stack + Place.Certificate(it) }, ::back)
                 is Place.Merge -> MergePage(demo, place.conflict, scope, ::back)
+                is Place.History -> demo.item(place.id)?.let { HistoryPage(demo, it, now, ::back) { stack = stack + Place.Past(it) } }
+                is Place.Past -> demo.item(place.revision.item.id)?.let { PastPage(demo, it, place.revision, now, scope, ::back) }
                 Place.Link -> LinkPage(demo, scope, { travelling(it, "device") }, ::back)
                 is Place.Detail -> demo.item(place.id)?.let { item ->
-                    ItemPage(demo, item, now, scope, travelling(item.id), ::back) { stack = stack + Place.Edit(item) }
+                    ItemPage(demo, item, now, scope, travelling(item.id), ::back, { stack = stack + Place.History(item.id) }) { stack = stack + Place.Edit(item) }
                 }
                 is Place.Edit -> EditPage(demo, place.item, recipe, { recipe = it }, scope, travelling(place.item.id), ::back) { id -> stack = listOf(Place.Home, Place.Detail(id)) }
             }
@@ -177,7 +181,9 @@ private fun Home(
                             KMenuItem("Generar contraseña", { menu = false; generating = true }, KdeIcons.PasswordGenerate)
                             KMenuItem("Sincronizar ahora", { menu = false; demo.syncNow() }, KdeIcons.FolderSync)
                             KMenuItem("Bloquear", { menu = false; close() }, KdeIcons.ObjectLocked)
-                            KMenuItem("Ver un conflicto", { menu = false; demo.items.firstOrNull { it.title == "Banco" }?.let { demo.sync.run(900, sampleConflict(it)) } }, KdeIcons.EmblemWarning)
+                            Case.entries.forEach { case ->
+                                KMenuItem(case.title, { menu = false; demo.items.firstOrNull { it.title == "Banco" && !it.trashed }?.let { demo.sync.run(900, sampleConflict(it, case)) } }, KdeIcons.EmblemWarning)
+                            }
                             KMenuItem("Ver la bienvenida", { menu = false; greet() }, KdeIcons.HelpAbout)
                             KMenuItem("Repetir pistas", { menu = false; demo.practice.clear() }, KdeIcons.HelpContextual)
                         }

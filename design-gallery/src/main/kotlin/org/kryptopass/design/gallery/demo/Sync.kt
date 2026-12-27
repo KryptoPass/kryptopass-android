@@ -51,7 +51,7 @@ internal class Sync(private val scope: CoroutineScope) {
 @Composable
 internal fun SyncHeader(sync: Sync, interrupts: Boolean = true, pull: KPullDown? = null, header: @Composable () -> Unit) = KBusyHeader(
     sync.state, when (sync.state) { KBusyState.Working -> "Sincronizando"; KBusyState.Attention -> "Hay un conflicto"; else -> "Al día" },
-    notice = if (interrupts) ({ KNoticeRow("«${sync.conflict?.title.orEmpty()}» cambió en dos sitios", sync.decide) }) else null, pull = pull, header = header,
+    notice = if (interrupts) ({ KNoticeRow(sync.conflict?.headline.orEmpty(), sync.decide) }) else null, pull = pull, header = header,
 )
 
 /** The same pull in every page that shows what is in the vault or who has it. */
@@ -88,7 +88,7 @@ internal fun SyncCard(demo: Demo, now: Long) = KSheet({ demo.sync.card = false }
                 KText(if (syncing) "Con " + demo.devices.filter { it.connected && it.syncs }.joinToString { it.name } else "Última vez: ahora", style = Kirigami.Fonts.smallFont, color = Kirigami.Theme.secondaryTextColor)
             }
         }
-        sync.conflict?.let { KFormCard { KNavigationItem("«${it.title}» cambió en dos sitios", { sync.card = false; sync.decide() }, icon = KdeIcons.EmblemWarning) } }
+        sync.conflict?.let { KFormCard { KNavigationItem(it.headline, { sync.card = false; sync.decide() }, icon = KdeIcons.EmblemWarning) } }
         KFormCard {
             demo.devices.forEachIndexed { index, device ->
                 if (index > 0) KSeparator()

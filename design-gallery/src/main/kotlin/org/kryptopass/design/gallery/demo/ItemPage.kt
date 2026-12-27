@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import org.kryptopass.design.*
 
 @Composable
-internal fun ItemPage(demo: Demo, item: Item, now: Long, scope: CoroutineScope, avatar: Modifier, back: () -> Unit, edit: () -> Unit) {
+internal fun ItemPage(demo: Demo, item: Item, now: Long, scope: CoroutineScope, avatar: Modifier, back: () -> Unit, past: () -> Unit, edit: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var large by remember { mutableStateOf<Field?>(null) }
     val pull = rememberSyncPull(demo)
@@ -48,7 +48,7 @@ internal fun ItemPage(demo: Demo, item: Item, now: Long, scope: CoroutineScope, 
             Rows(main, item, demo, now, scope) { large = it }
             Rows(filled - main.toSet(), item, demo, now, scope) { large = it }
             KFormCard {
-                KListItem("Cambiado", subtitle = ago(item.changed, now), leading = { KIcon(KdeIcons.ViewHistory, null) })
+                KNavigationItem("Historial", past, subtitle = "Último cambio: " + ago(item.changed, now).lowercase(), icon = KdeIcons.ViewHistory)
                 if (item.sharedWith != null) { KSeparator(); KListItem("También en", subtitle = item.sharedWith, leading = { KIcon(KdeIcons.ComputerLaptop, null) }) }
             }
         }
@@ -60,14 +60,14 @@ internal fun ItemPage(demo: Demo, item: Item, now: Long, scope: CoroutineScope, 
 @Composable
 private fun Rows(fields: List<Field>, item: Item, demo: Demo, now: Long, scope: CoroutineScope, enlarge: (Field) -> Unit) {
     if (fields.isEmpty()) return
-    KSurface(Modifier.fillMaxWidth()) {
-        Column {
-            fields.forEachIndexed { index, field ->
-                if (index > 0) KSeparator()
-                key(field.label) { DataRow(field, demo.last?.takeIf { it.item == item.id && it.field.label == field.label }, now, scope, demo, { enlarge(field) }) { demo.copy(item, field) } }
-            }
-        }
-    }
+    KSurface(Modifier.fillMaxWidth()) { Column { FieldRows(fields, item, demo, now, scope, enlarge) } }
+}
+
+/** Each datum with its tap to copy, the same in the item as in one of its old versions. */
+@Composable
+internal fun FieldRows(fields: List<Field>, item: Item, demo: Demo, now: Long, scope: CoroutineScope, enlarge: (Field) -> Unit) = fields.forEachIndexed { index, field ->
+    if (index > 0) KSeparator()
+    key(field.label) { DataRow(field, demo.last?.takeIf { it.item == item.id && it.field == field }, now, scope, demo, { enlarge(field) }) { demo.copy(item, field) } }
 }
 
 @Composable
@@ -104,7 +104,7 @@ private fun DataRow(field: Field, last: Copied?, now: Long, scope: CoroutineScop
 /** One character per box, numbered, to type it on another device without losing the place. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LargeText(field: Field, close: () -> Unit) = KSheet(close, title = field.label) {
+internal fun LargeText(field: Field, close: () -> Unit) = KSheet(close, title = field.label) {
     FlowRow(
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Kirigami.Touch.pageMargin).padding(bottom = Kirigami.Touch.pageMargin),
         Arrangement.spacedBy(Kirigami.Units.smallSpacing), Arrangement.spacedBy(Kirigami.Units.smallSpacing),

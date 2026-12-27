@@ -178,15 +178,35 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
     fun rearrange() { folder = null; order = Order.Name; onlyCode = false; onlyIssues = false }
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
-    fun update(id: Int, change: (Item) -> Item) { val at = items.indexOfFirst { it.id == id }; if (at >= 0) { items[at] = change(items[at]); sync.run() } }
-    fun merge(conflict: Conflict, chosen: Map<String, Side>) {
+    fun update(id: Int, change: (Item) -> Item) { val at = items.indexOfFirst { it.id == id }; if (at >= 0) { write(at, change(items[at])); sync.run() } }
+
+    /** Every version of each item, the newest first. */
+    val history = mutableStateMapOf<Int, List<Revision>>().apply { items.forEach { put(it.id, sampleHistory(it)) } }
+
+    /** Nothing is written over: each change is one more version. */
+    private fun write(at: Int, item: Item, what: String? = null) {
+        if (item == items[at]) return
+        items[at] = item
+        history[item.id] = listOf(Revision(item, System.currentTimeMillis(), what = what)) + history[item.id].orEmpty()
+    }
+
+    fun recover(revision: Revision) {
+        val at = items.indexOfFirst { it.id == revision.item.id }
+        if (at < 0) return
+        write(at, revision.item.copy(changed = System.currentTimeMillis(), trashed = false), "Versión recuperada")
+        sync.run()
+        haptics.confirm()
+    }
+
+    fun merge(conflict: Conflict, chosen: Map<String, Int>, deleting: Boolean) {
         val at = items.indexOfFirst { it.id == conflict.item }
-        if (at >= 0) items[at] = items[at].let { item ->
-            item.copy(favorite = true, changed = System.currentTimeMillis(), fields = item.fields.map { field ->
-                val clash = conflict.clashes.firstOrNull { it.field.label == field.label }
-                val joined = conflict.joined.firstOrNull { it.label == field.label }
-                if (clash != null) field.copy(value = clash.value(chosen.getValue(field.label))) else if (joined != null) field.copy(value = joined.value) else field
-            })
+        if (at >= 0) {
+            val now = System.currentTimeMillis()
+            val item = items[at]
+            val joined = item.with(if (deleting) emptyMap() else conflict.joined.associate { it.label to it.value } + conflict.clashes.associate { it.field.label to conflict.value(it, chosen) })
+                .copy(changed = now, trashed = deleting)
+            items[at] = joined
+            history[item.id] = joinedHistory(conflict, item, joined, history[item.id].orEmpty(), now)
         }
         sync.resolve()
     }
@@ -194,9 +214,9 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
     fun save(item: Item): Int {
         val at = items.indexOfFirst { it.id == item.id }
         // Editing «Banco» always meets a change from the other device, to be able to see that case.
-        sync.run(conflict = item.takeIf { at >= 0 && it.title == "Banco" }?.let(::sampleConflict))
-        if (at >= 0) { items[at] = item.copy(changed = System.currentTimeMillis()); return item.id }
-        return item.copy(id = nextId++).also { items += it }.id
+        sync.run(conflict = item.takeIf { at >= 0 && it.title == "Banco" }?.let { sampleConflict(it) })
+        if (at >= 0) { if (item != items[at]) write(at, item.copy(changed = System.currentTimeMillis())); return item.id }
+        return item.copy(id = nextId++).also { items += it; history[it.id] = listOf(Revision(it, it.changed)) }.id
     }
 
     fun copy(item: Item, field: Field) {
