@@ -160,4 +160,4 @@ internal fun LockPage(demo: Demo, lock: Lock, scope: CoroutineScope) {
     }
 }
 
-private const val DEMO_PASSWORD = "demo"
+internal const val DEMO_PASSWORD = "demo"

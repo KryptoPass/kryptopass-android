@@ -41,7 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import org.kryptopass.design.*
 
-private enum class Step { Scan, Own, Joining, Compare, Refused, Done }
+internal enum class Step { Scan, Own, Joining, Compare, Refused, Done }
 
 private class Symbol(val drawing: String, val name: String)
 
@@ -51,9 +51,10 @@ private val symbols = listOf(
     Symbol("🐧", "Pingüino"), Symbol("🐢", "Tortuga"), Symbol("🐱", "Gato"),
 )
 
-/** From the code to a linked device, without leaving the page. Nothing connects here: a tap on the picture stands for the camera. */
+/** From the code to a linked device, without leaving the page. Nothing connects here: a tap on the picture stands for the camera.
+ * @param linked goes on somewhere else with the name of the new device, instead of asking here what to share. */
 @Composable
-internal fun LinkPage(demo: Demo, scope: CoroutineScope, avatar: @Composable (Int) -> Modifier, back: () -> Unit) {
+internal fun LinkPage(demo: Demo, scope: CoroutineScope, avatar: @Composable (Int) -> Modifier, back: () -> Unit, linked: ((String) -> Unit)? = null) {
     val haptics = rememberKHaptics()
     var step by remember { mutableStateOf(Step.Scan) }
     var typing by remember { mutableStateOf(false) }
@@ -65,7 +66,7 @@ internal fun LinkPage(demo: Demo, scope: CoroutineScope, avatar: @Composable (In
     LaunchedEffect(step) {
         when (step) {
             Step.Joining -> { delay(2_600); step = Step.Compare }
-            Step.Done -> haptics.confirm()
+            Step.Done -> { haptics.confirm(); if (linked != null) { delay(1_100); linked(demo.devices.first { it.id == id }.name) } }
             Step.Refused -> haptics.reject()
             else -> Unit
         }
@@ -81,7 +82,7 @@ internal fun LinkPage(demo: Demo, scope: CoroutineScope, avatar: @Composable (In
             when (part) {
                 Step.Scan -> Scanning({ phone = false; step = Step.Joining }, { typing = true }) { step = Step.Own }
                 Step.Own -> OwnCode { phone = true; step = Step.Joining }
-                else -> Joined(demo, scope, step, demo.devices.firstOrNull { it.id == id }, if (phone) KdeIcons.Smartphone else KdeIcons.Computer, avatar(id), back) { next ->
+                else -> Joined(demo, scope, step, demo.devices.firstOrNull { it.id == id }, if (phone) KdeIcons.Smartphone else KdeIcons.Computer, avatar(id), back.takeIf { linked == null }) { next ->
                     if (next == Step.Done) demo.devices += Device(
                         id, if (phone) "Móvil de Julia" else "PC del trabajo", if (phone) KdeIcons.Smartphone else KdeIcons.Computer, "Por la red de casa", System.currentTimeMillis(),
                         syncs = false, hasKey = false, fingerprint = "6666 7777 8888 9999 AAAA BBBB",
@@ -167,7 +168,7 @@ private fun OwnCode(read: () -> Unit) = Column(
 
 /** Both devices stay in sight all the way, and what is between them tells how it goes. */
 @Composable
-private fun Joined(demo: Demo, scope: CoroutineScope, step: Step, device: Device?, icon: KdeIcon, avatar: Modifier, leave: () -> Unit, go: (Step) -> Unit) = Column(Modifier.fillMaxSize()) {
+private fun Joined(demo: Demo, scope: CoroutineScope, step: Step, device: Device?, icon: KdeIcon, avatar: Modifier, leave: (() -> Unit)?, go: (Step) -> Unit) = Column(Modifier.fillMaxSize()) {
     var shown by remember { mutableIntStateOf(0) }
     LaunchedEffect(step) { if (step == Step.Compare) { shown = 0; repeat(symbols.size) { delay(130); shown++ } } }
     Column(
@@ -192,7 +193,7 @@ private fun Joined(demo: Demo, scope: CoroutineScope, step: Step, device: Device
                     if (text != null) KText(text, color = Kirigami.Theme.secondaryTextColor, align = TextAlign.Center)
                 }
                 if (at == Step.Compare) Symbols(shown)
-                if (at == Step.Done && device != null) KFormCard { Sharing(demo, device, scope) }
+                if (at == Step.Done && device != null && leave != null) KFormCard { Sharing(demo, device, scope) }
             }
         }
     }
@@ -205,7 +206,7 @@ private fun Joined(demo: Demo, scope: CoroutineScope, step: Step, device: Device
                 KButton("Son iguales", { demo.identify("Vincular dispositivo") { go(Step.Done) } }, Modifier.weight(1f), style = KButtonStyle.Primary, enabled = ready)
             }
             Step.Refused -> KButton("Intentar de nuevo", { go(Step.Scan) }, Modifier.weight(1f), style = KButtonStyle.Primary)
-            Step.Done -> KButton("Listo", leave, Modifier.weight(1f), style = KButtonStyle.Primary)
+            Step.Done -> if (leave != null) KButton("Listo", leave, Modifier.weight(1f), style = KButtonStyle.Primary)
             else -> KButton("Cancelar", { go(Step.Scan) }, Modifier.weight(1f))
         }
     }
@@ -213,7 +214,7 @@ private fun Joined(demo: Demo, scope: CoroutineScope, step: Step, device: Device
 
 /** Two devices and seven dots: they run while it connects, wait lit for the answer, and are gone once the two touch. */
 @Composable
-private fun Bond(step: Step, icon: KdeIcon, avatar: Modifier) {
+internal fun Bond(step: Step, icon: KdeIcon, avatar: Modifier) {
     val colors = Kirigami.Theme
     val haste by animateFloatAsState(if (step == Step.Joining) 1f else 0f, Kirigami.Motion.medium(), label = "haste")
     val lit by animateFloatAsState(if (step == Step.Refused) 0f else 1f, Kirigami.Motion.medium(), label = "lit")

@@ -302,4 +302,4 @@ internal fun AddKeySheet(demo: Demo, close: () -> Unit, open: (Int) -> Unit) {
     }
 }
 
-private fun String.looksRight() = trim().let { it.indexOf('@') in 1 until it.length - 1 }
+internal fun String.looksRight() = trim().let { it.indexOf('@') in 1 until it.length - 1 }

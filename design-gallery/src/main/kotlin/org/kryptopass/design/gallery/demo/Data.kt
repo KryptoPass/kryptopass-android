@@ -138,9 +138,9 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
 
     /** The phone's own finger prompt, or its PIN. What lets somebody else in, or cannot be undone, waits for it.
      * @param refused it did not happen, whatever the reason. */
-    fun identify(reason: String, refused: () -> Unit = {}, done: () -> Unit) {
+    fun identify(reason: String, refused: (() -> Unit)? = null, done: () -> Unit) {
         // Without a finger, only the password can open the vault.
-        if (mute()) return if (lock.closed) refused() else done()
+        if (mute()) return if (refused != null) refused() else done()
         lock.promptOpened()
         val prompt = BiometricPrompt.Builder(context).setTitle(reason)
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL).build()
@@ -148,7 +148,7 @@ internal class Demo(private val context: Context, private val haptics: KHaptics,
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.promptClosed(true, scope); done() }
             override fun onAuthenticationError(code: Int, message: CharSequence) {
                 lock.promptClosed(false, scope)
-                refused()
+                refused?.invoke()
                 // Closing it is an answer, not a failure.
                 if (code != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && code != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) scope.launch { notifications.show(message.toString()) }
             }

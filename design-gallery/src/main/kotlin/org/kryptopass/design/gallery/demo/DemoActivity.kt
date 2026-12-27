@@ -23,7 +23,8 @@ import kotlinx.coroutines.delay
 import org.kryptopass.design.*
 
 /** The app as it is being designed, with invented accounts. `--ez dark true` starts it dark; `--ez mute true` leaves the clipboard
- * alone, does not ask for the finger and starts open; with `--ez locked true`, closed. */
+ * alone, does not ask for the finger and starts open; with `--ez locked true`, closed.
+ * `--ez welcome true --ez locked true` starts it as the first time. */
 class DemoActivity : ComponentActivity() {
     /** Only on a virtual display: the task remembers how it was started, and the person may open it later on the phone. */
     private val mute get() = intent.getBooleanExtra("mute", false) && display?.displayId != Display.DEFAULT_DISPLAY
@@ -47,7 +48,7 @@ class DemoActivity : ComponentActivity() {
                 enableEdgeToEdge(style, style)
                 window.isNavigationBarContrastEnforced = false
             }
-            KirigamiTheme(dark, phoneAccent().takeIf { accent.value }) { DemoApp({ mute }, lock, looks, accent) }
+            KirigamiTheme(dark, phoneAccent().takeIf { accent.value }) { DemoApp({ mute }, lock, intent.getBooleanExtra("welcome", false), looks, accent) }
         }
     }
 }
@@ -65,12 +66,13 @@ private sealed interface Place {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun DemoApp(mute: () -> Boolean, lock: Lock, looks: MutableState<Looks>, accent: MutableState<Boolean>) {
+private fun DemoApp(mute: () -> Boolean, lock: Lock, first: Boolean, looks: MutableState<Looks>, accent: MutableState<Boolean>) {
     val context = LocalContext.current
     val haptics = rememberKHaptics()
     val notifications = rememberKNotifications()
     val scope = rememberCoroutineScope()
-    val demo = remember { Demo(context, haptics, notifications, mute, Sync(scope), scope, lock) }
+    val demo = remember { Demo(context, haptics, notifications, mute, Sync(scope), scope, lock).apply { if (first) settings.finger = false } }
+    var welcome by remember { mutableStateOf(first) }
     var recipe by remember { mutableStateOf(Recipe()) }
     var stack by remember { mutableStateOf(listOf<Place>(Place.Home)) }
     val now by produceState(System.currentTimeMillis()) {
@@ -81,6 +83,15 @@ private fun DemoApp(mute: () -> Boolean, lock: Lock, looks: MutableState<Looks>,
         val last = demo.last ?: return@LaunchedEffect
         delay(if (last.field.type == Type.Code) 5_000 else 60_000)
         demo.last = null
+    }
+
+    fun greet() {
+        demo.settings.finger = false
+        demo.settings.autofill = false
+        demo.section = 0
+        stack = listOf(Place.Home)
+        welcome = true
+        lock.close()
     }
 
     fun back() { if (stack.size > 1) stack = stack.dropLast(1) }
@@ -96,7 +107,8 @@ private fun DemoApp(mute: () -> Boolean, lock: Lock, looks: MutableState<Looks>,
             throw cancelled
         }
     }
-    if (!lock.covered) LockPage(demo, lock, scope)
+    if (!lock.covered) { if (welcome) WelcomePage(demo, lock, scope) else LockPage(demo, lock, scope) }
+    LaunchedEffect(lock.covered) { if (lock.covered) welcome = false }
     if (!lock.closed) SharedTransitionLayout(with(lock) { Modifier.comingOut() }) {
         rememberTransition(seek, "places").AnimatedContent(
             contentKey = { it.last() },
@@ -111,7 +123,7 @@ private fun DemoApp(mute: () -> Boolean, lock: Lock, looks: MutableState<Looks>,
             @Composable fun travelling(id: Int, what: String = "avatar"): Modifier =
                 if (id < 0) Modifier else Modifier.sharedElement(rememberSharedContentState("$what-$id"), visibility, boundsTransform = { _, _ -> Kirigami.Motion.slow() })
             when (val place = places.last()) {
-                Place.Home -> Home(demo, now, lock::close, { stack = stack + Place.Link }, recipe, { recipe = it }, { travelling(it.id) }, { stack = stack + Place.Detail(it.id) }, { stack = stack + Place.Edit(it) }, { stack = stack + Place.Certificate(it) }, { add -> KeysPage(demo, now, { travelling(it.id, "key") }, { stack = stack + Place.Certificate(it.id) }, add) }, { SettingsPage(demo, now, looks.value) { stack = stack + Place.Setting(it) } }) {
+                Place.Home -> Home(demo, now, lock::close, ::greet, { stack = stack + Place.Link }, recipe, { recipe = it }, { travelling(it.id) }, { stack = stack + Place.Detail(it.id) }, { stack = stack + Place.Edit(it) }, { stack = stack + Place.Certificate(it) }, { add -> KeysPage(demo, now, { travelling(it.id, "key") }, { stack = stack + Place.Certificate(it.id) }, add) }, { SettingsPage(demo, now, looks.value) { stack = stack + Place.Setting(it) } }) {
                     DevicesPage(demo, now, { travelling(it.id, "device") }, { stack = stack + Place.Linked(it.id) }) { stack = stack + Place.Link }
                 }
                 is Place.Linked -> demo.devices.firstOrNull { it.id == place.id }?.let { DevicePage(demo, it, now, scope, travelling(it.id, "device"), ::back) }
@@ -137,7 +149,7 @@ private val sections = listOf(
 
 @Composable
 private fun Home(
-    demo: Demo, now: Long, close: () -> Unit, link: () -> Unit, recipe: Recipe, onRecipe: (Recipe) -> Unit,
+    demo: Demo, now: Long, close: () -> Unit, greet: () -> Unit, link: () -> Unit, recipe: Recipe, onRecipe: (Recipe) -> Unit,
     avatar: @Composable (Item) -> Modifier, open: (Item) -> Unit, edit: (Item) -> Unit,
     openKey: (Int) -> Unit, keys: @Composable (add: () -> Unit) -> Unit, settings: @Composable () -> Unit, devices: @Composable () -> Unit,
 ) {
@@ -162,6 +174,7 @@ private fun Home(
                             KMenuItem("Generar contraseña", { menu = false; generating = true }, KdeIcons.PasswordGenerate)
                             KMenuItem("Sincronizar ahora", { menu = false; demo.syncNow() }, KdeIcons.FolderSync)
                             KMenuItem("Bloquear", { menu = false; close() }, KdeIcons.ObjectLocked)
+                            KMenuItem("Ver la bienvenida", { menu = false; greet() }, KdeIcons.HelpAbout)
                             KMenuItem("Repetir pistas", { menu = false; demo.practice.clear() }, KdeIcons.HelpContextual)
                         }
                     }
