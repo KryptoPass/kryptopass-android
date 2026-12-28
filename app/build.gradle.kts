@@ -115,8 +115,23 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.01")
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
     testImplementation(libs.junit)
+    // The app carries JNA for Android only; unit tests run on this computer.
+    testImplementation(libs.jna)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.espresso)
+}
+
+// Unit tests that sign with a device key load the shared Rust core on this computer.
+val sharedCore = rootProject.layout.projectDirectory.dir("../kryptopass-core")
+val buildHostCore = tasks.register<Exec>("buildHostCore") {
+    val rustup = File(System.getProperty("user.home"), ".cargo/bin/cargo")
+    workingDir = sharedCore.asFile
+    executable = if (rustup.canExecute()) rustup.absolutePath else "cargo"
+    args("build", "-p", "kp-ffi", "--locked", "--target-dir", "target")
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(buildHostCore)
+    systemProperty("jna.library.path", sharedCore.dir("target/debug").asFile.absolutePath)
 }
