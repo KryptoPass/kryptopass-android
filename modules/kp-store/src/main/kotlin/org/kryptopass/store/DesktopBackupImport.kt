@@ -33,12 +33,15 @@ class BackupImportException(val reason: Reason) : Exception("backup:${reason.nam
 }
 
 /** Reads what a bounded Desktop snapshot holds. It opens no vault and changes none: that is for `planRestore`. */
+/** What a backup holds. @param icons the messages with icons, each still encrypted to its key. */
+class DesktopBackup(val copy: VaultCopy, val icons: List<KeptIcons>)
+
 object DesktopBackupImport {
     private val MAGIC = "KryptoPass backup 1\u0000".toByteArray(Charsets.US_ASCII)
     private const val MAX_PLAINTEXT = 64 * 1024 * 1024
     private const val MAX_STATE = 256 * 1024
     private const val CHUNK = 48 * 1024
-    private val REQUIRED_TABLES = setOf("versions", "version_parents", "version_recipients", "version_attachments", "blobs", "sealed_index", "deletions", "deletion_recipients", "peer_records", "device_certificates", "device_revocations", "entry_icon_assets", "item_links")
+    private val REQUIRED_TABLES = setOf("versions", "version_parents", "version_recipients", "version_attachments", "blobs", "sealed_index", "deletions", "deletion_recipients", "peer_records", "device_certificates", "device_revocations", "icons", "item_links")
 
     @Synchronized
     fun cleanStaging(context: Context) {
@@ -64,7 +67,7 @@ object DesktopBackupImport {
     }
 
     @Synchronized
-    fun read(context: Context, plaintext: ByteArray, ensureActive: () -> Unit = {}): VaultCopy {
+    fun read(context: Context, plaintext: ByteArray, ensureActive: () -> Unit = {}): DesktopBackup {
         ensureActive()
         if (plaintext.size <= MAGIC.size || plaintext.size > MAX_PLAINTEXT || !plaintext.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
             throw BackupImportException(BackupImportException.Reason.NOT_A_BACKUP)
@@ -83,7 +86,7 @@ object DesktopBackupImport {
                 db.execSQL("PRAGMA query_only=ON")
                 db.execSQL("PRAGMA trusted_schema=OFF")
                 fun pragma(name: String): Long = db.rawQuery("PRAGMA $name", null).use { if (!it.moveToFirst()) invalid(); it.getLong(0) }
-                if (pragma("application_id") != 0x4b505331L || pragma("user_version") != 1L) invalid()
+                if (pragma("application_id") != 0x4b505331L || pragma("user_version") != DesktopBackupSnapshot.DESKTOP_SCHEMA_VERSION.toLong()) invalid()
                 val found = HashSet<String>()
                 db.rawQuery("SELECT type, name, sql FROM sqlite_master", null).use { c ->
                     while (c.moveToNext()) {
@@ -99,8 +102,8 @@ object DesktopBackupImport {
                 db.rawQuery("PRAGMA quick_check(1)", null).use { if (!it.moveToFirst() || it.getString(0) != "ok") invalid() }
                 db.rawQuery("PRAGMA foreign_key_check", null).use { if (it.moveToFirst()) invalid() }
                 fun count(table: String): Long = db.rawQuery("SELECT count(*) FROM $table", null).use { if (!it.moveToFirst()) invalid(); it.getLong(0) }
-                // These Desktop-only local objects cannot be represented by Android's current vault.
-                if (count("entry_icon_assets") != 0L || count("item_links") != 0L) {
+                // This Desktop-only local object cannot be represented by Android's current vault.
+                if (count("item_links") != 0L) {
                     throw BackupImportException(BackupImportException.Reason.UNSUPPORTED)
                 }
                 fun uuid(raw: String): ByteString {
@@ -169,27 +172,40 @@ object DesktopBackupImport {
                         deletions += deletion
                     }
                 }
+                fun whole(table: String, column: String, where: String, length: Long, limit: Int): ByteArray {
+                    if (length !in 1..limit.toLong()) invalid()
+                    val bytes = ByteArray(length.toInt())
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val amount = minOf(CHUNK, bytes.size - offset)
+                        db.rawQuery("SELECT substr($column,${offset + 1},$amount) FROM $table WHERE $where", null).use { part ->
+                            if (!part.moveToFirst()) invalid()
+                            val chunk = part.getBlob(0)
+                            if (chunk.size != amount) invalid()
+                            chunk.copyInto(bytes, offset)
+                        }
+                        offset += amount
+                    }
+                    return bytes
+                }
                 val blobs = LinkedHashMap<ByteString, ByteString>()
                 db.rawQuery("SELECT hash, length(bytes), typeof(bytes) FROM blobs", null).use { c ->
                     while (c.moveToNext()) {
                         ensureActive()
                         val hash = blob(c, 0, 32)
                         val length = c.getLong(1)
-                        if (length !in 1..SYNC_MAX_BLOB_BYTES.toLong() || c.getString(2) != "blob") invalid()
-                        val bytes = ByteArray(length.toInt())
-                        var offset = 0
-                        while (offset < bytes.size) {
-                            val amount = minOf(CHUNK, bytes.size - offset)
-                            db.rawQuery("SELECT substr(bytes,${offset + 1},$amount) FROM blobs WHERE hash=X'${hash.hex()}'", null).use { part ->
-                                if (!part.moveToFirst()) invalid()
-                                val chunk = part.getBlob(0)
-                                if (chunk.size != amount) invalid()
-                                chunk.copyInto(bytes, offset)
-                            }
-                            offset += amount
-                        }
-                        val value = bytes.toByteString()
+                        if (c.getString(2) != "blob") invalid()
+                        val value = whole("blobs", "bytes", "hash=X'${hash.hex()}'", length, SYNC_MAX_BLOB_BYTES).toByteString()
                         if (blobHash(value) != hash || blobs.put(hash, value) != null) invalid()
+                    }
+                }
+                val icons = ArrayList<KeptIcons>()
+                db.rawQuery("SELECT id, fingerprint, length(message), typeof(message) FROM icons", null).use { c ->
+                    while (c.moveToNext()) {
+                        ensureActive()
+                        val id = uuid(c.getString(0))
+                        if (c.getString(3) != "blob") invalid()
+                        icons += KeptIcons(id, fp(c.getString(1)), whole("icons", "message", "id='${c.getString(0)}'", c.getLong(2), MAX_PLAINTEXT).toByteString())
                     }
                 }
                 fun signature(c: Cursor, column: Int): ByteString {
@@ -214,7 +230,7 @@ object DesktopBackupImport {
                     }
                     if (version.blobs().any { it !in blobs }) invalid()
                 }
-                return VaultCopy(versions, blobs, Statements(certificates, revocations))
+                return DesktopBackup(VaultCopy(versions, blobs, Statements(certificates, revocations)), icons)
             } finally { db.close() }
         } catch (failure: BackupImportException) {
             throw failure

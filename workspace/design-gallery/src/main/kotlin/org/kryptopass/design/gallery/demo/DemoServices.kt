@@ -46,6 +46,7 @@ internal class DemoServices(private val activity: Activity, private val scope: C
     override val sync = DemoSync(scope, ::breaks) { devices.linked.value.any { it.connected && it.syncs } }
     override val access = DemoAccess(start)
     override val vault = DemoVault(sync, ::clip)
+    override val icons = DemoIcons
     override val devices = DemoDevices()
     override val linking = DemoLinking()
     override val keys = DemoKeys()

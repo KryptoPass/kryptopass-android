@@ -29,7 +29,7 @@ import org.kryptopass.core.VaultStore
  * The vault on one private SQLite file in `noBackupFilesDir`: signed versions, encrypted blobs,
  * deletion marks and which records were exchanged with each peer. Beside them are the device
  * certificates that say who may write, what arrived without that proof (`set_aside`, never shown nor
- * offered) and what another device deleted lately (`recoverable`, only here).
+ * offered), what another device deleted lately (`recoverable`, only here) and the icons (`icons`).
  *
  * Only ciphertext and routing metadata are stored. Unlike Desktop there is no plaintext index: the
  * phone opens states into memory after unlocking, so a stolen file lists nothing. Blobs live in rows
@@ -53,6 +53,7 @@ internal constructor(
     private val setAside = SetAsideTable(rows)
     private val recoverables = RecoverableTable(rows, objects)
     private val shared = SharedTable(rows)
+    private val icons = IconTable(rows)
 
     /**
      * Calls [listener] after everything that is written, from the thread that wrote it. The number of objects does not
@@ -175,6 +176,22 @@ internal constructor(
         insertStatements(statements)
     }
 
+    /** The messages with icons for [key]. */
+    fun icons(key: ByteString): List<KeptIcons> = read { icons.of(key) }
+
+    /** Those of every key, for Desktop's full snapshot. */
+    fun allIcons(): List<KeptIcons> = read { icons.all() }
+
+    /**
+     * Keeps a message with icons for [key], in the place of [joined], all or nothing. Nobody is told: it changes no item.
+     *
+     * @return its id.
+     */
+    fun keepIcons(key: ByteString, message: ByteString, joined: List<ByteString> = emptyList()): ByteString = quietly {
+        icons.remove(key, joined)
+        icons.add(key, message)
+    }
+
     internal val isClosed: Boolean get() = synchronized(monitor) { closed }
 
     /** What [VaultPlace.look] says of a vault that is open. */
@@ -225,20 +242,18 @@ internal constructor(
         VaultConnection.guarded { block() }
     }
 
-    private fun <T> write(block: () -> T): T {
-        val done = synchronized(monitor) {
-            requireUsable()
-            VaultConnection.guarded {
-                db.beginTransactionNonExclusive()
-                try {
-                    block().also { db.setTransactionSuccessful() }
-                } finally {
-                    db.endTransaction()
-                }
+    private fun <T> write(block: () -> T): T = quietly(block).also { listeners.forEach { it() } }
+
+    private fun <T> quietly(block: () -> T): T = synchronized(monitor) {
+        requireUsable()
+        VaultConnection.guarded {
+            db.beginTransactionNonExclusive()
+            try {
+                block().also { db.setTransactionSuccessful() }
+            } finally {
+                db.endTransaction()
             }
         }
-        listeners.forEach { it() }
-        return done
     }
 
     /** With [monitor] held. */

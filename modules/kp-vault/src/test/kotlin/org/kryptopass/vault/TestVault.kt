@@ -22,16 +22,28 @@ import org.kryptopass.keystore.KeyAnswer
 import org.kryptopass.keystore.Person
 import org.kryptopass.keystore.Phone
 import org.kryptopass.keystore.ProtectedKey
+import org.kryptopass.icons.IconUse
+import org.kryptopass.icons.VaultIcons
 import org.kryptopass.openpgp.Expiry
 import org.kryptopass.openpgp.OpenPgp
 import org.kryptopass.openpgp.OpenPgpRecipient
 import org.kryptopass.openpgp.PublicKeys
 import org.kryptopass.openpgp.UserId
 import org.kryptopass.store.AndroidVaultStore
+import org.kryptopass.store.KeptIcons
 import org.kryptopass.sync.KeyTrust
 import org.kryptopass.sync.SyncIdentity
 import org.kryptopass.sync.TestIdentity
 import org.robolectric.RuntimeEnvironment
+
+/** The ones of the core are native, and here there is only the JVM. */
+private object NoIcons : VaultIcons {
+    override fun opened(store: AndroidVaultStore, keys: Set<String>, used: List<IconUse>) = Unit
+    override fun closed() = Unit
+    override suspend fun settled() = Unit
+    override suspend fun restore(icons: List<KeptIcons>) = Unit
+    override fun siteOf(address: String): String? = java.net.URI(address).host
+}
 
 /** A phone with the real keys, the real encryption and the real file of the vault. Only the finger and the person are not. */
 internal class TestVault : DeviceBook {
@@ -49,7 +61,7 @@ internal class TestVault : DeviceBook {
     val laptop = TestIdentity(3, 4)
     val computer = TestIdentity(5, 6)
     lateinit var key: ProtectedKey
-    val vault = VaultRepository(app, keystore, openPgp, PublicKeys(app), this, scope) { kept }
+    val vault = VaultRepository(app, keystore, openPgp, PublicKeys(app), this, NoIcons, scope) { kept }
 
     init { org.robolectric.shadows.ShadowProcess.setUid(android.system.Os.lstat(app.noBackupFilesDir.absolutePath).st_uid) }
 

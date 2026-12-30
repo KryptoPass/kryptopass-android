@@ -5,6 +5,7 @@ import okio.ByteString
 import org.kryptopass.core.OpenedFolder
 import org.kryptopass.core.OpenedItem
 import org.kryptopass.core.VaultSurvey
+import org.kryptopass.icons.IconUse
 
 /** What is kept of an item once it was read. It has no secret. */
 internal class ReadItem(item: OpenedItem, marks: PasswordMarks) {
@@ -21,6 +22,9 @@ internal class ReadItem(item: OpenedItem, marks: PasswordMarks) {
         if (gone == item.parted.size) PartedEntry(id, item.state.title, gone, false) else PartedEntry(id, item.state.title, item.parted.size - gone, gone > 0)
     }
     val entry = entryOf(item)
+
+    /** @param open the keys that are open: what the others see is not known here. */
+    fun iconUse(open: Set<String>): IconUse? = entry.icon?.let { icon -> IconUse(icon, recipients.filter(open::contains).toSet()) }?.takeIf { it.keys.isNotEmpty() }
 }
 
 /** @return without its folder nor whether it is weak: that depends on the others. */
@@ -39,7 +43,7 @@ internal fun entryOf(item: OpenedItem): VaultEntry {
         main?.first?.takeIf { Templates.copiesMain(template, it.name) },
         // A whole private key is hardly what somebody in a hurry wants.
         secrets.firstOrNull { template?.field(it.name)?.multiline != true } ?: secrets.firstOrNull(), false, null,
-        values.firstOrNull { it.first.kind == ValueKind.Site }?.let { SiteHosts.hostForUrl(it.second) },
+        item.state.icon,
         values.filter { it.first.kind == ValueKind.Site }.mapNotNull { originOf(it.second) }.distinct(),
     )
 }
@@ -97,6 +101,9 @@ internal class Read(survey: VaultSurvey<ReadItem>, why: (List<String>) -> Unread
         folders.list, survey.items.mapNotNull { it.parting },
     )
     private val entries = content.entries.associateBy { it.id }
+
+    /** Those of every item, also in the trash: whoever takes it out of there finds it as it was. */
+    fun icons(open: Set<String>): List<IconUse> = items.values.mapNotNull { it.iconUse(open) }.groupBy({ it.icon }, { it.keys }).map { (icon, keys) -> IconUse(icon, keys.flatten().toSet()) }
 
     fun item(id: UUID): ReadItem? = items[id]
     fun entry(id: UUID): VaultEntry? = entries[id]

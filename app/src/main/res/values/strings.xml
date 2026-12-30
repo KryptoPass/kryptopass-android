@@ -102,6 +102,7 @@
     <string name="app_favorite">Favorite</string>
     <string name="app_icon">Icon</string>
     <string name="app_automatic">Automatic</string>
+    <string name="app_chosen_image">Chosen image</string>
     <string name="app_yes">Yes</string>
     <string name="app_no">No</string>
     <string name="app_unnamed">Unnamed</string>

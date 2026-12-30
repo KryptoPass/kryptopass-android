@@ -17,6 +17,8 @@ import org.kryptopass.keystore.then
 /** Reads messages while [OpenPgp.reading] lasts. It throws [OpenPgpException], which ends up in the answer if nobody catches it. */
 interface Reader {
     fun decrypt(message: ByteArray): ByteArray
+    /** The same for one of [OpenPgp.encryptLarge]. */
+    fun decryptLarge(message: ByteArray): ByteArray
     /** The key IDs that a message is for. Empty if it does not say it or cannot be read. */
     fun recipients(message: ByteArray): Set<Long>
 }
@@ -52,9 +54,9 @@ class OpenPgp(private val keystore: Keystore) {
 
     suspend fun decrypt(message: ByteArray, key: ProtectedKey): KeyAnswer<ByteArray> = reading(key, recipients(message)) { it.decrypt(message) }
 
-    /** The same for a backup of the vault, which can be much larger. */
-    suspend fun decryptBackup(backup: ByteArray, key: ProtectedKey): KeyAnswer<ByteArray> =
-        keystore.use(key, Need.Read(recipients(backup))) { messages.decryptBackup(backup, it.opened) }
+    /** The same for one of [encryptLarge]. */
+    suspend fun decryptLarge(message: ByteArray, key: ProtectedKey): KeyAnswer<ByteArray> =
+        keystore.use(key, Need.Read(recipients(message))) { messages.decryptLarge(message, it.opened) }
 
     /** One permission for every statement that [task] signs. */
     suspend fun <T> signing(key: ProtectedKey, task: suspend (Signer) -> T): KeyAnswer<T> =
@@ -110,6 +112,7 @@ class OpenPgp(private val keystore: Keystore) {
 
     private fun reader(lent: OneUseKey) = object : Reader {
         override fun decrypt(message: ByteArray) = messages.decrypt(message, lent.opened)
+        override fun decryptLarge(message: ByteArray) = messages.decryptLarge(message, lent.opened)
         override fun recipients(message: ByteArray) = this@OpenPgp.recipients(message)
     }
 
@@ -118,8 +121,8 @@ class OpenPgp(private val keystore: Keystore) {
     /** Encrypts to exactly [recipients], each checked against the fingerprint that it has to have. */
     fun encrypt(message: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray = messages.encrypt(message, recipients)
 
-    /** The same for a backup of the vault, which can be much larger. */
-    fun encryptBackup(backup: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray = messages.encryptBackup(backup, recipients)
+    /** The same for a backup of the vault or a pack of icons, which can be much larger than an item. */
+    fun encryptLarge(message: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray = messages.encryptLarge(message, recipients)
 
     /** The key IDs that a message is for. Empty if it does not say it or cannot be read. */
     fun recipients(message: ByteArray): Set<Long> = messages.recipients(message).orEmpty()

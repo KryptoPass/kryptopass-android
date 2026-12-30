@@ -93,6 +93,10 @@ internal object Templates {
     /** Of those, whether a tap copies it. */
     fun copiesMain(template: Template, field: String): Boolean = main[template.id]?.contains(field) ?: (template.field(field)?.copy == true)
 
+    /** The first address of the first field that the browser may fill in by. */
+    fun address(document: ItemDocument): String? =
+        of(document.template)?.fields.orEmpty().filter { it.browserMatch }.firstNotNullOfOrNull { document.values[it.id]?.texts?.firstOrNull() }
+
     fun waits(template: Template, field: Field): Boolean = !field.required && usual[template.id]?.let { field.id !in it } ?: (field.id == "notes")
 
     fun totp(raw: String): TotpConfig? = try { TotpInput.parse(raw) } catch (_: TotpInputException) { null }

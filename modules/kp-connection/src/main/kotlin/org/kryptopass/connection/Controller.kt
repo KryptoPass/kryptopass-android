@@ -94,6 +94,9 @@ internal class Controller(
     /** Answers what a linked device asks for. Without it, this phone says that it does not answer. */
     @Volatile var approvals: Approvals? = null
 
+    /** The icons of the vault. Without it, none are exchanged. */
+    @Volatile var icons: IconExchange? = null
+
     /** The key that is being received, and the device that the person is waiting for it from. */
     val incomingKey = MutableStateFlow<IncomingKey?>(null)
     val awaitedKeySender = MutableStateFlow<DeviceId?>(null)

@@ -24,6 +24,7 @@ import okio.ByteString
 import org.kryptopass.core.FolderState
 import org.kryptopass.core.ItemDocument
 import org.kryptopass.core.ItemEdit
+import org.kryptopass.core.ItemIcon
 import org.kryptopass.core.ItemState
 import org.kryptopass.core.OpenedItem
 import org.kryptopass.core.Vault
@@ -31,6 +32,7 @@ import org.kryptopass.core.VaultException
 import org.kryptopass.core.VaultFormatException
 import org.kryptopass.core.VaultSurvey
 import org.kryptopass.core.planRestore
+import org.kryptopass.icons.VaultIcons
 import org.kryptopass.keystore.KeyAnswer
 import org.kryptopass.keystore.KeyList
 import org.kryptopass.keystore.KeyState
@@ -44,6 +46,7 @@ import org.kryptopass.openpgp.Reader
 import org.kryptopass.store.BackupImportException
 import org.kryptopass.store.DesktopBackupImport
 import org.kryptopass.store.DesktopBackupSnapshot
+import org.kryptopass.store.KeptIcons
 import org.kryptopass.sync.Authority
 import org.kryptopass.sync.Statements
 import org.kryptopass.sync.SyncException
@@ -55,12 +58,13 @@ import org.kryptopass.sync.SyncException
  * It can be called from any thread, and nothing throws: the failure is in the [VaultAnswer].
  *
  * @param people the certificates of others, to go on writing for whoever could already read an item.
+ * @param icons is told which icons the items use, while it is open.
  * @param vaultKey the fingerprint of the key of [keystore] that opens it. Null while there is none: it stays closed.
  * @param storage opens the vault on the disk, or gives the one already open. Null if it cannot be read.
  */
 class VaultRepository(
     private val context: Context, private val keystore: Keystore, private val openPgp: OpenPgp, private val people: PublicKeys,
-    private val devices: DeviceBook, private val scope: CoroutineScope, private val vaultKey: StateFlow<String?>,
+    private val devices: DeviceBook, private val icons: VaultIcons, private val scope: CoroutineScope, private val vaultKey: StateFlow<String?>,
     private val storage: suspend () -> VaultStorage?,
 ) {
     /** What is only known while it is open. When it closes it is let go of, whole. */
@@ -105,6 +109,7 @@ class VaultRepository(
         } else if (session != null) {
             session = null
             mutableContent.value = null
+            icons.closed()
             Log.i(TAG, "Closed")
         }
     }
@@ -118,6 +123,7 @@ class VaultRepository(
         var free: Boolean? = null
         while (free == null) {
             busy.first { it == 0 }
+            icons.settled()
             // One may have begun in between.
             synchronized(gate) {
                 if (session != null) free = false
@@ -151,11 +157,14 @@ class VaultRepository(
             val open = open()
             val survey = survey()
             val all = (keystore.keys.value as? KeyList.Ready)?.keys.orEmpty()
-            Read(survey) { recipients -> why(all.filter { it.fingerprint in recipients }, open) } to survey.unreadable
+            val now = Read(survey) { recipients -> why(all.filter { it.fingerprint in recipients }, open) }
+            val used = now.icons(open)
+            // With the vault open, or it would open them after closing.
+            Triple(now, survey.unreadable) { icons.opened(storage.store, open, used) }
         }
         if (answer is VaultAnswer.Done) {
-            val (now, unreadable) = answer.value
-            synchronized(gate) { if (session === mine) { mine.read = now; mutableContent.value = now.content } }
+            val (now, unreadable, showIcons) = answer.value
+            synchronized(gate) { if (session === mine) { mine.read = now; showIcons(); mutableContent.value = now.content } }
             Log.i(TAG, "Read items=${now.content.entries.size} parted=${now.content.partings.size} unreadable=$unreadable")
         }
         answer.map { }
@@ -249,7 +258,7 @@ class VaultRepository(
         val size = encoded.size
         encoded.fill(0)
         if (size > MAX_CONTENT) throw Stop(VaultAnswer.Refused(Refusal.TOO_LARGE))
-        if (base == null) FormResult(vault.create(state, document, listOf(keys.first().fingerprint)))
+        if (base == null) FormResult(vault.create(state.withIcon(document), document, listOf(keys.first().fingerprint)))
         else { put(base, state, document); session.bases.remove(base.id); FormResult(base.id) }
     }
 
@@ -260,7 +269,7 @@ class VaultRepository(
             val now = vault.openCurrent(base.id)
             if (now.heads == listOf(base.head)) { overwrite(now, state, document); return@retrying }
             val both = if (now.conflicted || !now.fits(base)) null else joined(base.data(), ours, now.data())
-            if (both == null) vault.branch(base.id, base.head, state, document)
+            if (both == null) vault.branch(base.id, base.head, state.withIcon(document), document)
             else both.item(now, now.state.trashed, listOf(base)).let { (state, document) -> overwrite(now, state, document) }
         }
     }
@@ -269,8 +278,12 @@ class VaultRepository(
 
     private fun Work.overwrite(now: OpenedItem, state: ItemState, document: ItemDocument) = vault.update(ItemEdit(
         now.id, now.heads, title = state.title, folder = state.folder, moveFolder = true, favorite = state.favorite, trashed = state.trashed,
-        icon = state.icon, changeIcon = true, document = document,
+        icon = state.withIcon(document).icon, changeIcon = true, document = document,
     ))
+
+    /** An image that somebody chose stays. Otherwise, the icon of the site that the browser would fill in, as in Desktop. */
+    private fun ItemState.withIcon(document: ItemDocument): ItemState =
+        if (icon is ItemIcon.Custom) this else copy(icon = Templates.address(document)?.let(icons::siteOf)?.let(ItemIcon::Site))
 
     suspend fun favorite(id: UUID, on: Boolean): VaultAnswer<Unit> = change(id, { it.favorite == on }) { ItemEdit(id, it, favorite = on) }
 
@@ -438,7 +451,7 @@ class VaultRepository(
         val (state, document) = sorted.join(chosen) ?: throw Stop(VaultAnswer.Refused(Refusal.CHANGED))
         // Values that were each one good on its own can break a rule together, such as the security of a network and its password.
         if (chosen != null && sorted.heads.any { Templates.problems(it.document).none } && !Templates.problems(document).none) throw Stop(VaultAnswer.Refused(Refusal.INVALID))
-        vault.resolveConflict(id, branches, state, document)
+        vault.resolveConflict(id, branches, state.withIcon(document), document)
     }
 
     // Backup
@@ -447,7 +460,7 @@ class VaultRepository(
     suspend fun backUp(): VaultAnswer<ByteArray> = answer {
         val key = keys.first()
         val plain = DesktopBackupSnapshot.create(context, storage.store, key.fingerprint)
-        try { openPgp.encryptBackup(plain, listOf(OpenPgpRecipient(key.certificate, key.fingerprint))) } finally { plain.fill(0) }
+        try { openPgp.encryptLarge(plain, listOf(OpenPgpRecipient(key.certificate, key.fingerprint))) } finally { plain.fill(0) }
     }
 
     /** Joins a backup with what there is, and deletes nothing. It may ask for the key of the backup. @return how many items got something. */
@@ -457,15 +470,19 @@ class VaultRepository(
         val ids = withContext(Dispatchers.Default) { openPgp.recipients(backup) }
         if (ids.isEmpty()) return VaultAnswer.Refused(Refusal.NOT_A_BACKUP)
         val key = held.firstOrNull { key -> key.parts.any { it.keyId in ids } } ?: return VaultAnswer.Refused(Refusal.FOREIGN_BACKUP)
-        val plain = when (val opened = openPgp.decryptBackup(backup, key)) {
+        val plain = when (val opened = openPgp.decryptLarge(backup, key)) {
             is KeyAnswer.Done -> opened.value
             is KeyAnswer.Failed -> { Log.w(TAG, "Backup not opened reason=${(opened.cause as? OpenPgpException)?.code ?: opened.cause.javaClass.simpleName}"); return VaultAnswer.Refused(Refusal.DAMAGED_BACKUP) }
             else -> return opened.refused()
         }
         try {
             if (session !== mine) return VaultAnswer.Cancelled
-            return write {
-                val copy = DesktopBackupImport.read(context, plain)
+            var brought = emptyList<KeptIcons>()
+            val answer = write {
+                val read = DesktopBackupImport.read(context, plain)
+                val copy = read.copy
+                // Those for a key that is not here could never be read nor deleted.
+                brought = read.icons.filter { icons -> held.any { it.fingerprint.equals(icons.key.hex(), ignoreCase = true) } }
                 val store = storage.store
                 val known = store.statements()
                 val news = copy.statements.verifiedNews(known, storage.trust)
@@ -482,6 +499,8 @@ class VaultRepository(
                 }
                 items
             }
+            if (answer is VaultAnswer.Done) icons.restore(brought)
+            return answer
         } finally {
             plain.fill(0)
         }

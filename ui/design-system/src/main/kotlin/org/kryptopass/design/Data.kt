@@ -1,5 +1,6 @@
 package org.kryptopass.design
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -30,19 +32,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The face of an element: its initial, or an icon when the kind says more than the name. Decorative, because the
- * name is always next to it.
+ * The face of an element: its picture and, without one, its initial, or an icon when the kind says more than the name.
+ * Decorative, because the name is always next to it.
+ *
+ * @param picture the one of the element, for a square of that side. It is asked for with the colours of the tile around.
  */
 @Composable
-fun KAvatar(initial: String?, icon: KdeIcon, modifier: Modifier = Modifier, size: Dp = 36.dp) = KColorSet(ColorSet.Button) {
+fun KAvatar(
+    initial: String?, icon: KdeIcon, modifier: Modifier = Modifier, size: Dp = 36.dp, picture: @Composable (side: Dp) -> ImageBitmap? = { null },
+) = KColorSet(ColorSet.Button) {
     val colors = Kirigami.Theme
     Box(
         modifier.size(size).clip(Kirigami.Shapes.card).background(colors.backgroundColor)
             .border(Kirigami.Units.border, colors.separatorColor, Kirigami.Shapes.card).clearAndSetSemantics {},
         Alignment.Center,
     ) {
+        val side = size * 0.7f
+        val own = picture(side)
         // The tile does not grow with the font, so its letter does not either.
-        if (initial == null) KIcon(icon, null, size = size * 0.6f)
+        if (own != null) Image(own, null, Modifier.size(side))
+        else if (initial == null) KIcon(icon, null, size = size * 0.6f)
         else KText(initial, style = Kirigami.Fonts.defaultFontBold.fixedTo(size * 0.45f), maxLines = 1)
     }
 }

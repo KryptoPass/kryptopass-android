@@ -26,7 +26,7 @@ include(":app")
 
 // The logic: one job each, with the name of the crate of ../kryptopass-core that does the same. See modules/README.md.
 listOf(
-    "kp-ffi", "kp-protocol", "kp-openpgp", "kp-keystore", "kp-sync", "kp-core", "kp-template", "kp-store",
+    "kp-ffi", "kp-icons", "kp-protocol", "kp-openpgp", "kp-keystore", "kp-sync", "kp-core", "kp-template", "kp-store",
     "kp-vault", "kp-autofill", "kp-devices", "kp-net", "kp-peers", "kp-transport", "kp-connection", "kp-qr-scanner", "kp-settings", "kp-sealed-file",
 ).forEach {
     include(":$it")

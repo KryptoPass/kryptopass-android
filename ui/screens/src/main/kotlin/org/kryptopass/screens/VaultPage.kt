@@ -206,7 +206,7 @@ private fun ItemRow(item: Summary, app: Shell, now: Long, modifier: Modifier, av
             onDoubleClick = if (tap != null) enter else null,
             onLongClick = more, onLongClickLabel = stringResource(R.string.ui_more_actions),
             // Only what a tap copies jumps: the rest already moves the row.
-            leading = { KMarkedIcon(mark, size = 36.dp, jumps = { it == tap?.type?.mark }) { KAvatar(item.initial, item.template.icon, avatar) } },
+            leading = { KMarkedIcon(mark, size = 36.dp, jumps = { it == tap?.type?.mark }) { ItemAvatar(app, item, avatar) } },
             trailing = if (tap == null) null else ({
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Only when the code is the next step. The digits stay hidden, so the name keeps almost all the width.

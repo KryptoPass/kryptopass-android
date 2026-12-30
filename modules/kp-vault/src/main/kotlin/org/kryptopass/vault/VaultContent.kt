@@ -2,6 +2,7 @@ package org.kryptopass.vault
 
 import java.util.UUID
 import okio.ByteString
+import org.kryptopass.core.ItemIcon
 
 /** What the vault holds while it is open, without any secret. When it closes, there is none. */
 class VaultContent(val entries: List<VaultEntry>, val folders: List<VaultFolder>, val partings: List<PartedEntry>) {
@@ -44,8 +45,8 @@ data class VaultEntry(
     val id: UUID, val title: String, val template: String?, val identifier: Identifier?, val folder: VaultFolder?,
     val favorite: Boolean, val trashed: Boolean, val changed: Long, val fields: List<FieldInfo>,
     val main: FieldInfo?, val secret: FieldInfo?, val weak: Boolean, val unreadable: Unreadable?,
-    /** The site of its first address, for [SiteLogos]. */
-    val site: String? = null,
+    /** That of its site or an image that somebody chose. */
+    val icon: ItemIcon? = null,
     /** Where it is for, to know what to fill in: the scheme, the host and the port, or `androidapp://` and the package. The rest of an address could be secret. */
     val origins: List<String> = emptyList(),
 ) {

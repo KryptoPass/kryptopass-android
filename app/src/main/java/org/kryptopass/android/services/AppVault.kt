@@ -144,7 +144,7 @@ private val VaultEntry.summary: Summary get() {
     val closed = unreadable?.words
     return Summary(
         ItemId(id.toString()), closed?.first ?: title, TemplateId(template ?: "custom"), identifier?.words, folder?.folder, favorite, trashed, changed,
-        fields.map { it.ref }, main?.ref, secret?.ref, weak, closed?.second,
+        fields.map { it.ref }, main?.ref, secret?.ref, weak, closed?.second, icon?.id,
     )
 }
 

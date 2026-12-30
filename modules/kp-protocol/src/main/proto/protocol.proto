@@ -35,6 +35,8 @@ enum MessageType {
   MESSAGE_TYPE_APPROVAL_RESPONSE = 31;
   MESSAGE_TYPE_APPROVAL_CANCEL = 32;
   MESSAGE_TYPE_ROUTE_ANNOUNCEMENT = 33;
+  // 34 to 36 are of the linked browser, which this app does not have yet.
+  MESSAGE_TYPE_ICONS_PART = 37;
 }
 
 // `payload` is the encoded message selected by `message_type`.
@@ -236,6 +238,8 @@ message SessionHello {
   // The sender's own name for itself ("Pixel 8", the computer's hostname), 0..64 bytes.
   // Display only, shown while the user has not named the device; never identifies it.
   string device_name = 10;
+  // 11 is of the linked browser.
+  uint32 icons_version = 12;      // 0 unsupported; 1 exchanges IconsPart, for the keys both sync
 }
 
 // Public fingerprints of the OpenPGP keys the sender holds private keys for, so the
@@ -356,4 +360,22 @@ message PairingOffer {
 message LanEndpoint {
   bytes address = 1;                // 4 or 16 bytes
   uint32 port = 2;                  // 1..65535
+}
+
+enum IconsKind {
+  ICONS_KIND_UNSPECIFIED = 0;
+  ICONS_KIND_REQUEST = 1;          // the icons the sender lacks
+  ICONS_KIND_ANSWER = 2;           // those of them the other device has
+}
+
+// A piece of what kp-icons writes for another device: one OpenPGP message to `key`,
+// that only a device with the vault open can read. The pieces of a message go in a
+// row, from the first to the last; those of another message come after. A device that
+// has nothing of what it was asked does not answer.
+message IconsPart {
+  IconsKind kind = 1;
+  bytes key = 2;                   // primary fingerprint, 20/32 bytes
+  uint32 part_index = 3;           // zero-based
+  uint32 part_count = 4;           // 1..2048
+  bytes data = 6;                  // 1 byte to 48 KiB
 }

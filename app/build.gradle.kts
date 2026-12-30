@@ -64,6 +64,7 @@ dependencies {
     implementation(project(":kp-autofill"))
     implementation(project(":kp-connection"))
     implementation(project(":kp-ffi"))
+    implementation(project(":kp-icons"))
     implementation(project(":kp-keystore"))
     implementation(project(":kp-net"))
     implementation(project(":kp-openpgp"))

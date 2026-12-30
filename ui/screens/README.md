@@ -169,6 +169,6 @@ La app ya lo hace y aquí falta la pantalla:
 - Abrir una cuenta cifrada con otra clave propia (`unlockKey`). Hoy solo se ve `Summary.locked`.
 - Entrar en una bóveda recuperada de una copia (`openRecovered`).
 - Lo borrado en otros dispositivos (`loadDeletedElsewhere`).
-- Iconos propios y logos de los sitios. El ajuste de logos existe, pero no cambia nada.
+- Elegir una imagen para un elemento. Las que se eligieron en Desktop sí se ven.
 
 Tampoco están crear campos propios, el QR del Wi-Fi ni cambiar la frase de una clave.

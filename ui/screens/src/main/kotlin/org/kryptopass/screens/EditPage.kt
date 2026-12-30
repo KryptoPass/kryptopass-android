@@ -47,6 +47,7 @@ internal fun TemplateSheet(app: Shell, close: () -> Unit, choose: (Template) -> 
 @Composable
 internal fun EditPage(app: Shell, original: Draft, avatar: Modifier, back: () -> Unit, saved: (ItemId) -> Unit) {
     var draft by remember { mutableStateOf(original) }
+    val icon = remember { original.id?.let { id -> app.vault.items.value?.firstOrNull { it.id == id } }?.icon }
     var shown by remember { mutableStateOf(original.fields.filter { !it.extra || it.values.any(String::isNotEmpty) }.map { it.name }.toSet()) }
     var problems by remember { mutableStateOf(emptyMap<String, String>()) }
     var generator by remember { mutableStateOf<String?>(null) }
@@ -98,7 +99,7 @@ internal fun EditPage(app: Shell, original: Draft, avatar: Modifier, back: () ->
             KForm(::save, state = form) {
                 // The same places as in the item: nothing moves when it starts being edited.
                 Row(horizontalArrangement = Arrangement.spacedBy(Kirigami.Units.largeSpacing * 1.5f), verticalAlignment = Alignment.Top) {
-                    KAvatar(initial(draft.title, draft.template.id), draft.template.id.icon, avatar, 56.dp)
+                    ItemAvatar(app.icons, icon, initial(draft.title, draft.template.id), draft.template.id.icon, avatar, 56.dp)
                     this@KForm.KTextField(draft.title, { draft = draft.copy(title = it); refused = null }, stringResource(R.string.ui_name), Modifier.weight(1f), error = refused)
                 }
                 draft.fields.filter { it.name in shown }.forEach { field ->

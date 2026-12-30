@@ -225,8 +225,8 @@
     <string name="ui_clear_copied">Clear what was copied</string>
     <string name="ui_allow_captures">Allow screenshots</string>
     <string name="ui_wallpaper_colour">Wallpaper color</string>
-    <string name="ui_site_icons">Site icons</string>
-    <string name="ui_site_icons_text">Downloaded from each site</string>
+    <string name="ui_site_icons">Download site icons</string>
+    <string name="ui_site_icons_text">Otherwise they only come from your other devices</string>
     <string name="ui_sync_background">With the app closed</string>
     <string name="ui_sync_background_text">Leaves a permanent notification</string>
     <string name="ui_only_vpn">VPN only</string>

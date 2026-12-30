@@ -103,6 +103,7 @@
     <string name="app_favorite">Favorito</string>
     <string name="app_icon">Ícone</string>
     <string name="app_automatic">Automático</string>
+    <string name="app_chosen_image">Imagem escolhida</string>
     <string name="app_yes">Sim</string>
     <string name="app_no">Não</string>
     <string name="app_unnamed">Sem nome</string>

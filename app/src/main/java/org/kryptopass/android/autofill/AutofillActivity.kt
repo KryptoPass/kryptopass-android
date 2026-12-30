@@ -76,7 +76,7 @@ class AutofillActivity : ComponentActivity() {
                 val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(bars, bars)
             }) {
-                AutofillPage(stage, name(), ::finish, ::pick)
+                AutofillPage(stage, name(), services.icons, ::finish, ::pick)
                 Questions.Host(this)
             }
         }

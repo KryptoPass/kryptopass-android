@@ -6,8 +6,7 @@ Todo lo que hoy no llega al APK. La app que se compila es `app`, `ui/` (lo que s
 | | |
 | --- | --- |
 | `conexion-ui.md` | Las fases, y qué pide la interfaz frente a lo que da el core |
-| `migrating/` | De referencia mientras se reescribe. **No compila** |
-| `migrating/app/ui/SiteLogo.kt` | Lo único que queda: cómo se dibujaban los logos de los sitios, que la interfaz nueva aún no muestra |
+| `migrating/` | De referencia mientras se reescribe. **No compila**. Ya no queda nada: lo último eran los logos de los sitios |
 | `discarded/` | Interfaz vieja y lo que ya tiene sustituto. No se vuelve a ella |
 | `design-gallery/` | Demo de los componentes y las pantallas. Compila aparte: `just gallery SERIAL` |
 | `docs/`, `captures/`, `icons/`, `fixtures/`, `scripts/`, `reference-qt/` | Lo que estaba en la raíz |

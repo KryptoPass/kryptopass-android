@@ -4,6 +4,7 @@ import com.squareup.wire.Message
 import org.kryptopass.protocol.v1.ApprovalCancel
 import org.kryptopass.protocol.v1.ApprovalRequest
 import org.kryptopass.protocol.v1.ApprovalResponse
+import org.kryptopass.protocol.v1.IconsPart
 import org.kryptopass.protocol.v1.MessageType
 import org.kryptopass.protocol.v1.NoiseHandshake
 import org.kryptopass.protocol.v1.PairingAbort
@@ -65,6 +66,7 @@ internal object WirePayloads {
         MessageType.MESSAGE_TYPE_APPROVAL_RESPONSE -> ApprovalResponse.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_APPROVAL_CANCEL -> ApprovalCancel.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_ROUTE_ANNOUNCEMENT -> RouteAnnouncement.ADAPTER.decode(payload)
+        MessageType.MESSAGE_TYPE_ICONS_PART -> IconsPart.ADAPTER.decode(payload)
         MessageType.MESSAGE_TYPE_PAIRING_INVITE,
         MessageType.MESSAGE_TYPE_UNSPECIFIED,
         -> throw PairingException(PairingErrorCode.PROTOCOL)

@@ -36,6 +36,7 @@ import org.kryptopass.protocol.v1.AbortCode
 import org.kryptopass.protocol.v1.ApprovalCancel
 import org.kryptopass.protocol.v1.ApprovalRequest
 import org.kryptopass.protocol.v1.ApprovalResponse
+import org.kryptopass.protocol.v1.IconsPart
 import org.kryptopass.protocol.v1.MessageType
 import org.kryptopass.protocol.v1.RouteAnnouncement
 import org.kryptopass.protocol.v1.SessionClose
@@ -121,6 +122,9 @@ internal class SessionRuntime(
     /** Who answered the approvals when this session said hello. */
     private val approvals = owner.approvals
     private val localApprovalVersion = if (approvals != null) Approvals.VERSION else 0
+    /** The icons of the current Noise session; null until both sides sync and advertised icons_version 1. */
+    private var iconLink: IconLink? = null
+    private val icons = owner.icons
     private var hasConnectedOnce = false
     private var recoveryAttempts = 0
     private var recoveryWindowStarted = false
@@ -407,6 +411,7 @@ internal class SessionRuntime(
                         key_transfer_unavailable_reason = if (keyTransfer != null || owner.canSendVaultKey()) 0
                         else owner.keyTransferUnavailableReason(),
                         device_name = owner.cards.greetingName(owner.phoneName),
+                        icons_version = if (syncSession != null && icons != null) IconExchange.VERSION else 0,
                     ),
                     SESSION_IO_TIMEOUT_MS,
                 )
@@ -458,6 +463,8 @@ internal class SessionRuntime(
             // Open approvals die with the session: notifications go, nothing is answered late.
             approvalLink?.close("session_end")
             approvalLink = null
+            iconLink?.close()
+            iconLink = null
             keyTransfer?.close()
             if (keyReceiver === keyTransfer) keyReceiver = null
             keySender.disconnected()
@@ -672,6 +679,12 @@ internal class SessionRuntime(
             android.util.Log.d("KryptoPassSync", "$direction type=${type.name} $details ${syncSession?.diagnostics().orEmpty()}")
         }
 
+        /** The last of all: everything else can wait less than an icon. */
+        fun sendIconsPending(): Termination? {
+            iconLink?.poll()?.let { session.sendMessage(MessageType.MESSAGE_TYPE_ICONS_PART, it, SESSION_IO_TIMEOUT_MS) }
+            return null
+        }
+
         fun sendOnePendingFrame(): Termination? {
             if (pendingPongs.isNotEmpty()) {
                 session.sendMessage(
@@ -683,7 +696,7 @@ internal class SessionRuntime(
             }
             if (sendApprovalPending()) return null
             if (sendKeyPending()) return null
-            if (syncSuspended) return null
+            if (syncSuspended) return sendIconsPending()
             val engine = syncSession ?: return null
             engine.tick()
             if (engine.state == SyncSession.State.COMPLETE) syncRetry.roundFinished()
@@ -700,8 +713,9 @@ internal class SessionRuntime(
                 logSyncFrame("tx_queued", outbound.type, outbound.payload)
                 session.sendMessage(outbound.type, outbound.payload, SESSION_IO_TIMEOUT_MS)
                 logSyncFrame("tx_sent", outbound.type, outbound.payload)
+                return null
             }
-            return null
+            return sendIconsPending()
         }
 
         while (true) {
@@ -828,6 +842,9 @@ internal class SessionRuntime(
                     currentTime,
                 )
             }
+            if (connected && iconLink?.hasPendingOutput == true) {
+                waitNanos = minRemaining(waitNanos, deadlineAfter(currentTime, SYNC_OUTBOUND_POLL_NANOS), currentTime)
+            }
             val timeoutMillis = ((waitNanos + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
                 .coerceIn(1L, MAX_RECEIVE_TIMEOUT_MILLIS)
             val decoded = session.receiveMessage(timeoutMillis)
@@ -861,6 +878,7 @@ internal class SessionRuntime(
             }
             val isSyncChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNC_CHUNK
             val isKeyChunk = decoded.messageType == MessageType.MESSAGE_TYPE_SYNTHETIC_KEY_CHUNK
+            val isDataPiece = isSyncChunk || isKeyChunk || decoded.messageType == MessageType.MESSAGE_TYPE_ICONS_PART
             val isSyncControl = when (decoded.messageType) {
                 MessageType.MESSAGE_TYPE_SYNC_HELLO, MessageType.MESSAGE_TYPE_SYNC_TRUST,
                 MessageType.MESSAGE_TYPE_SYNC_MANIFEST,
@@ -869,8 +887,8 @@ internal class SessionRuntime(
                 else -> false
             }
             if (decoded.channel == Channel.DATA) {
-                if (!(isSyncChunk || isKeyChunk) || !dataRateLimiter.allow(now)) return protocolFailure()
-            } else if (isSyncChunk || isKeyChunk || !(if (isSyncControl) syncRateLimiter else rateLimiter).allow(now)) {
+                if (!isDataPiece || !dataRateLimiter.allow(now)) return protocolFailure()
+            } else if (isDataPiece || !(if (isSyncControl) syncRateLimiter else rateLimiter).allow(now)) {
                 return Termination(
                     DeviceConnectionStatus.FAILURE,
                     DeviceDisconnectReason.PROTOCOL_ERROR,
@@ -975,6 +993,10 @@ internal class SessionRuntime(
                         approvalLink = approvals?.open(deviceIdHex(peerId))
                     }
                     android.util.Log.i("KryptoPassApproval", "Approval: negotiated local=$localApprovalVersion remote=$remoteApprovalVersion")
+                    val iconsHere = icons?.takeIf { syncSession != null && hello.sync_version == SyncSession.SYNC_VERSION && hello.icons_version == IconExchange.VERSION }
+                    val iconKeys = syncBinding?.keys
+                    if (iconsHere != null && iconKeys != null) iconLink = IconLink(iconsHere, iconKeys.toSet())
+                    android.util.Log.i("KryptoPassIcons", "Negotiated=${iconLink != null} remote=${hello.icons_version}")
                     owner.startDurableRecoveryDiscovery()
                     if (notifyReconnected && request.get() == null && !humanStopRequested.get()) {
                         owner.postStatus(PairingStatus.RECONNECTED)
@@ -1138,6 +1160,11 @@ internal class SessionRuntime(
                     if (!connected || !keySenderEnabled) return protocolFailure()
                     val receipt = decoded.payload as? SyntheticKeyReceipt ?: return protocolFailure()
                     keySender.onReceipt(receipt)
+                }
+                MessageType.MESSAGE_TYPE_ICONS_PART -> {
+                    val link = iconLink
+                    val part = decoded.payload as? IconsPart
+                    if (!connected || link == null || part == null || !link.take(part)) return protocolFailure()
                 }
                 MessageType.MESSAGE_TYPE_SYNC_HELLO,
                 MessageType.MESSAGE_TYPE_SYNC_TRUST,

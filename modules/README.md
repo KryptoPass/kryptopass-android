@@ -7,7 +7,8 @@ mismo que una crate, lleva su nombre. Lo que se ve está en `../ui`, y ningún m
 | --- | --- | --- | --- |
 | `kp-keystore` | Guarda las llaves, pide permiso (huella o contraseña), las abre y las presta para una tarea | | `kp-keystate` y `kp-pinentry`, con gpg-agent |
 | `kp-openpgp` | Toda operación con claves: cifrar, descifrar, firmar, crear, renovar y revocar. Guarda las públicas de otros y las busca | `kp-keystore` | `kp-openpgp` |
-| `kp-vault` | La bóveda abierta: lista, secretos, formularios, historial, conflictos y copia de seguridad | `kp-core`, `kp-store`, `kp-template`, `kp-openpgp` | |
+| `kp-vault` | La bóveda abierta: lista, secretos, formularios, historial, conflictos y copia de seguridad | `kp-core`, `kp-store`, `kp-template`, `kp-openpgp`, `kp-icons` | |
+| `kp-icons` | Los iconos de los elementos: los abre y los cierra con la bóveda, y los da dibujados. Todo lo que se decide lo decide la crate | `kp-ffi`, `kp-store`, `kp-openpgp` | `kp-icons` |
 | `kp-core` | Reglas de la bóveda: elementos, versiones, conflictos y qué trae una copia de seguridad | `kp-sync` | `kp-core` |
 | `kp-store` | La guarda en SQLite, y lee y escribe el archivo de las copias de seguridad | `kp-core` | `kp-store` |
 | `kp-template` | Plantillas: qué campos tiene cada tipo de elemento y qué valores valen | | `kp-template` |

@@ -48,9 +48,9 @@ internal class Messages(private val format: KeyFormat = KeyFormat()) {
     fun encrypt(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray =
         encryptBounded(plaintext, recipients, MAX_PLAINTEXT_BYTES, MAX_CIPHERTEXT_BYTES)
 
-    /** OpenPGP container for a vault backup; item-sized limits remain unchanged. */
-    fun encryptBackup(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray =
-        encryptBounded(plaintext, recipients, MAX_BACKUP_PLAINTEXT_BYTES, MAX_BACKUP_CIPHERTEXT_BYTES)
+    /** For a backup of the vault or a pack of icons, which can be much larger than an item. */
+    fun encryptLarge(plaintext: ByteArray, recipients: List<OpenPgpRecipient>): ByteArray =
+        encryptBounded(plaintext, recipients, MAX_LARGE_PLAINTEXT_BYTES, MAX_LARGE_CIPHERTEXT_BYTES)
 
     private fun encryptBounded(plaintext: ByteArray, recipients: List<OpenPgpRecipient>, maxPlaintext: Int, maxCiphertext: Int): ByteArray {
         if (plaintext.size > maxPlaintext) {
@@ -117,9 +117,9 @@ internal class Messages(private val format: KeyFormat = KeyFormat()) {
     fun decrypt(ciphertext: ByteArray, key: OpenKey): ByteArray =
         decryptBounded(ciphertext, key, MAX_PLAINTEXT_BYTES, MAX_CIPHERTEXT_BYTES)
 
-    /** Opens a bounded backup only after the OpenPGP integrity check succeeds. */
-    fun decryptBackup(ciphertext: ByteArray, key: OpenKey): ByteArray =
-        decryptBounded(ciphertext, key, MAX_BACKUP_PLAINTEXT_BYTES, MAX_BACKUP_CIPHERTEXT_BYTES)
+    /** Opens one of [encryptLarge] only after the OpenPGP integrity check succeeds. */
+    fun decryptLarge(ciphertext: ByteArray, key: OpenKey): ByteArray =
+        decryptBounded(ciphertext, key, MAX_LARGE_PLAINTEXT_BYTES, MAX_LARGE_CIPHERTEXT_BYTES)
 
     private fun decryptBounded(ciphertext: ByteArray, key: OpenKey, maxPlaintext: Int, maxCiphertext: Int): ByteArray {
         if (ciphertext.size > maxCiphertext) {
@@ -267,8 +267,8 @@ internal class Messages(private val format: KeyFormat = KeyFormat()) {
     companion object {
         const val MAX_PLAINTEXT_BYTES: Int = 1024 * 1024
         const val MAX_CIPHERTEXT_BYTES: Int = 2 * 1024 * 1024
-        const val MAX_BACKUP_PLAINTEXT_BYTES: Int = 64 * 1024 * 1024
-        const val MAX_BACKUP_CIPHERTEXT_BYTES: Int = 128 * 1024 * 1024 + 256 * 1024
+        const val MAX_LARGE_PLAINTEXT_BYTES: Int = 64 * 1024 * 1024
+        const val MAX_LARGE_CIPHERTEXT_BYTES: Int = 128 * 1024 * 1024 + 256 * 1024
         private val ALLOWED_SYMMETRIC_ALGORITHMS = setOf(7, 8, 9)
     }
 }

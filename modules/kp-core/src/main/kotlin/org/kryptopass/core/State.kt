@@ -4,12 +4,11 @@ import java.util.UUID
 
 /** The icon of an item, as the state of a version names it. */
 sealed class ItemIcon {
-    data class Theme(val name: String) : ItemIcon()
+    /** That of a site, by its public name. */
+    data class Site(val host: String) : ItemIcon()
 
-    /** A picture Desktop stores locally. Pictures do not travel yet, so here it stays as it came. */
-    data class Image(val asset: UUID) : ItemIcon()
-
-    data class Favicon(val host: String) : ItemIcon()
+    /** An image that came in as a file, by its SHA-256 in lowercase hexadecimal. */
+    data class Custom(val image: String) : ItemIcon()
 }
 
 /**
@@ -35,9 +34,8 @@ data class ItemState(
                 "template" to JsonString(template),
                 "icon" to when (icon) {
                     null -> JsonNull
-                    is ItemIcon.Theme -> JsonObject(linkedMapOf("theme" to JsonString(icon.name)))
-                    is ItemIcon.Image -> JsonObject(linkedMapOf("image" to JsonString(icon.asset.toString())))
-                    is ItemIcon.Favicon -> JsonObject(linkedMapOf("favicon" to JsonString(icon.host)))
+                    is ItemIcon.Site -> JsonObject(linkedMapOf("site" to JsonString(icon.host)))
+                    is ItemIcon.Custom -> JsonObject(linkedMapOf("custom" to JsonString(icon.image)))
                 },
             ),
         ),
@@ -46,6 +44,8 @@ data class ItemState(
     override fun toString(): String = "ItemState(<redacted>)"
 
     companion object {
+        private val IMAGE = Regex("[0-9a-f]{64}")
+
         fun decode(bytes: ByteArray): ItemState {
             if (bytes.size > MAX_STATE_BYTES) throw VaultFormatException("too_large")
             val root = Json.parseObject(bytes)
@@ -57,15 +57,8 @@ data class ItemState(
                     val (kind, value) = raw.fields.entries.singleOrNull() ?: throw VaultFormatException("icon")
                     val text = (value as? JsonString)?.value ?: throw VaultFormatException("icon")
                     when (kind) {
-                        "theme" -> ItemIcon.Theme(text)
-                        "favicon" -> ItemIcon.Favicon(text)
-                        "image" -> ItemIcon.Image(
-                            try {
-                                UUID.fromString(text)
-                            } catch (_: IllegalArgumentException) {
-                                throw VaultFormatException("icon")
-                            },
-                        )
+                        "site" -> ItemIcon.Site(text)
+                        "custom" -> if (IMAGE.matches(text)) ItemIcon.Custom(text) else throw VaultFormatException("icon")
                         else -> throw VaultFormatException("icon")
                     }
                 }

@@ -8,10 +8,13 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.kryptopass.android.BuildConfig
@@ -27,6 +30,7 @@ import org.kryptopass.connection.Connection
 import org.kryptopass.connection.HostingService
 import org.kryptopass.connection.SignallingServer
 import org.kryptopass.devices.FileDeviceCards
+import org.kryptopass.icons.CoreIcons
 import org.kryptopass.keystore.KeyList
 import org.kryptopass.keystore.Keystore
 import org.kryptopass.openpgp.OpenPgp
@@ -76,7 +80,13 @@ internal class AppServices(private val context: Context) : Services {
         SettingsHealth(kept, kept, scope), finger, autofill, VaultCopies(confirm, { repository }, vaultDate), { connection.lanInterfaces.value },
     )
 
-    internal val repository = VaultRepository(context, keystore, openPgp, people, AppDeviceBook(connection, cards, phoneName), scope, watch.vaultKey) {
+    /** The sites are asked only if the person wants to and the rules of the network let: the phone tells them that it knows them. */
+    private val iconDownloads = combine(kept.state, connection.network) { settings, _ -> settings.values.looks.siteLogos && connection.internet() != null }
+        .flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, false)
+    private val itemIcons = CoreIcons(keystore, openPgp, iconDownloads, scope) { connection.vault()?.store }
+    override val icons = AppIcons(itemIcons)
+
+    internal val repository = VaultRepository(context, keystore, openPgp, people, AppDeviceBook(connection, cards, phoneName), itemIcons, scope, watch.vaultKey) {
         connection.vault()?.let { VaultStorage(it.store, it.identity, it.trust) }
     }
 
@@ -117,6 +127,7 @@ internal class AppServices(private val context: Context) : Services {
     fun start() {
         scope.launch { Texts.language.collect { repository.speak(it); approvals.nameChannel() } }
         connection.approvals = approvals.desk
+        connection.icons = AppIconExchange(itemIcons)
         val pinentry = AppPinentry(openPgp)
         follow()
         scope.launch {

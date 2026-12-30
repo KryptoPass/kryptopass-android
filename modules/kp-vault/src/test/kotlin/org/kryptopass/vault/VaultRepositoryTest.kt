@@ -10,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.kryptopass.core.FolderState
+import org.kryptopass.core.ItemIcon
 import org.kryptopass.core.Vault
 import org.kryptopass.store.RealFilesOs
 import org.kryptopass.template.Issue
@@ -32,7 +33,7 @@ class VaultRepositoryTest {
         assertEquals("username", entry.main!!.name)
         assertEquals("password", entry.secret!!.name)
         assertFalse(entry.weak)
-        assertEquals("www.kryptopass.org", entry.site)
+        assertEquals(ItemIcon.Site("www.kryptopass.org"), entry.icon)
 
         val detail = vault.open(id).done()
         assertNull(detail.values.single { it.field.name == "password" }.text)

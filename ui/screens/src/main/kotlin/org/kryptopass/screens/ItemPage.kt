@@ -44,7 +44,7 @@ internal fun ItemPage(app: Shell, summary: Summary, now: Long, avatar: Modifier,
             Modifier.fillMaxSize().pullDown(pull).verticalScroll(scroll).padding(padding).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit),
         ) {
-            KPageHeader(summary.title, subtitle = app.template(summary.template)?.title.let { kind -> summary.folder?.name.let { folder -> if (kind != null && folder != null) stringResource(R.string.ui_item_in_folder, kind, folder) else kind ?: folder } }) { KAvatar(summary.initial, summary.template.icon, avatar, 56.dp) }
+            KPageHeader(summary.title, subtitle = app.template(summary.template)?.title.let { kind -> summary.folder?.name.let { folder -> if (kind != null && folder != null) stringResource(R.string.ui_item_in_folder, kind, folder) else kind ?: folder } }) { ItemAvatar(app, summary, avatar, 56.dp) }
             if (summary.locked != null) KInlineMessage(summary.locked, type = KMessageType.Warning)
             val (rest, main) = item?.fields.orEmpty().partition { it.ref.type == FieldType.Site || it.ref.type == FieldType.Notes }
             Rows(main, summary.id, app, now, enlarge)

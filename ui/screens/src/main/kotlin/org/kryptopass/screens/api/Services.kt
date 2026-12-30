@@ -12,6 +12,7 @@ package org.kryptopass.screens.api
 interface Services {
     val access: Access
     val vault: Vault
+    val icons: Icons
     val sync: Sync
     val devices: Devices
     val linking: Linking

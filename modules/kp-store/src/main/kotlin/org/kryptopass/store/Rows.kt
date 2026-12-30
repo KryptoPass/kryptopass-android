@@ -34,8 +34,8 @@ internal class Rows(val db: SQLiteDatabase) {
     }
 
     /** Bytes too large for one row, in the rows of [table] whose [column] is [owner]. */
-    fun readChunks(table: String, column: String, owner: ByteString, size: Long): ByteArray {
-        if (size !in 0..SYNC_MAX_BATCH_BYTES.toLong()) throw SyncException(SyncError.INVALID_STORE)
+    fun readChunks(table: String, column: String, owner: ByteString, size: Long, limit: Int = SYNC_MAX_BATCH_BYTES): ByteArray {
+        if (size !in 0..limit.toLong()) throw SyncException(SyncError.INVALID_STORE)
         val out = ByteArrayOutputStream(size.toInt())
         each("SELECT data FROM $table WHERE $column = ? ORDER BY chunk", owner) { out.write(getBlob(0)) }
         if (out.size().toLong() != size) throw SyncException(SyncError.INVALID_STORE)

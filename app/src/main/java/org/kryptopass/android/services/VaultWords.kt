@@ -121,9 +121,10 @@ internal val FieldInfo.words get() = label ?: when (name) {
 /** What a field holds, or that it has nothing. */
 internal fun FieldInfo.shown(text: String?): String = when {
     kind == ValueKind.Switch -> textOf(if (text == "true") R.string.app_yes else R.string.app_no)
+    // An image has no name of its own.
+    name == StateField.ICON -> textOf(if (text == null) R.string.app_automatic else R.string.app_chosen_image)
     text != null -> text
     name == StateField.FOLDER -> textOf(Screens.string.ui_none)
-    name == StateField.ICON -> textOf(R.string.app_automatic)
     else -> textOf(Screens.string.ui_empty)
 }
 

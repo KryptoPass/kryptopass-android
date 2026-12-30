@@ -62,7 +62,7 @@ private fun Merging(app: Shell, conflict: Conflict, now: Long, modifier: Modifie
             true -> if (conflict.clashes.isEmpty()) alive.map { it.version }.toSet()
             else conflict.clashes.flatMap { clash -> chosen[clash.field.id]?.let { clash.options[it].versions }.orEmpty() }.toSet()
         }
-        Branches(conflict, title, now, lit, stays == false, done)
+        Branches(app, conflict, title, now, lit, stays == false, done)
         Column {
             if (gone) Fate(conflict, alive, stays, enabled = !done) { stays = it }
             // What to keep is only worth asking once it stays.
@@ -157,7 +157,7 @@ private fun Choice(app: Shell, clash: Clash, conflict: Conflict, chosen: Int?, e
 /** From the version all had, one way through each device, and the ways into a single one. The way of a device that
  * deleted the item is broken from there on. */
 @Composable
-private fun Branches(conflict: Conflict, item: Summary?, now: Long, chosen: Set<VersionId>, deleting: Boolean, done: Boolean) {
+private fun Branches(app: Shell, conflict: Conflict, item: Summary?, now: Long, chosen: Set<VersionId>, deleting: Boolean, done: Boolean) {
     val colors = Kirigami.Theme
     val count = conflict.branches.size
     val lit = conflict.branches.map { animateFloatAsState(if (it.version in chosen) 1f else 0f, Kirigami.Motion.slow(), label = "lit") }
@@ -201,7 +201,7 @@ private fun Branches(conflict: Conflict, item: Summary?, now: Long, chosen: Set<
             End(version.author.kind.icon, version.author.label, if (version.deleted) stringResource(R.string.ui_merge_deleted, since) else since.atStart(), Modifier.align(Alignment.TopCenter).offset(y = (STEP * index).dp))
         }
         Box(Modifier.align(Alignment.TopEnd).offset(y = (axis - RESULT / 2).dp).graphicsLayer { scaleX = jump; scaleY = jump; alpha = 0.45f + 0.55f * joined.coerceIn(0f, 1f) }) {
-            if (deleting) KAvatar(null, KdeIcons.UserTrash, size = RESULT.dp) else KAvatar(item?.initial, item?.template?.icon ?: KdeIcons.Tag, size = RESULT.dp)
+            if (deleting) KAvatar(null, KdeIcons.UserTrash, size = RESULT.dp) else ItemAvatar(app.icons, item?.icon, item?.initial, item?.template?.icon ?: KdeIcons.Tag, size = RESULT.dp)
         }
     }
 }

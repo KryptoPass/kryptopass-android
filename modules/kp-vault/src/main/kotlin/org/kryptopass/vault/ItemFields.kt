@@ -51,11 +51,11 @@ internal fun data(state: ItemState, document: ItemDocument): ItemData = buildMap
     document.custom.forEach { put(CUSTOM + it.id, it) }
     state.folder?.let { put(StateField.FOLDER, it) }
     if (state.favorite) put(StateField.FAVORITE, true)
-    // The logo of a site is worked out of its address: it was not chosen by anybody.
-    state.icon?.takeIf { it !is ItemIcon.Favicon }?.let { put(StateField.ICON, it) }
+    // The icon of a site is worked out of its address: it was not chosen by anybody.
+    (state.icon as? ItemIcon.Custom)?.let { put(StateField.ICON, it) }
 }
 
-/** Back to an item like [like]. @param others where what follows a private key can be taken from. */
+/** Back to an item like [like], without the icon of its site. @param others where what follows a private key can be taken from. */
 internal fun ItemData.item(like: OpenedItem, trashed: Boolean, others: List<OpenedItem> = emptyList()): Pair<ItemState, ItemDocument> =
     item(like.state, like.document, trashed, others.map { it.document } + like.document)
 
@@ -79,7 +79,7 @@ internal fun ItemData.item(state: ItemState, document: ItemDocument, trashed: Bo
     }
     return ItemState(
         this[StateField.TITLE] as? String ?: state.title, this[StateField.FOLDER] as? UUID, this[StateField.FAVORITE] == true,
-        trashed, state.template, this[StateField.ICON] as? ItemIcon ?: state.icon?.takeIf { it is ItemIcon.Favicon },
+        trashed, state.template, this[StateField.ICON] as? ItemIcon,
     ) to ItemDocument(document.template, document.templateVersion, values + derived, custom)
 }
 
@@ -89,8 +89,7 @@ internal fun textOf(value: Any?, name: String, template: String, folder: (UUID) 
     is String -> value
     is UUID -> folder(value).joinToString(" / ").ifEmpty { null }
     is Boolean -> value.toString()
-    is ItemIcon.Theme -> value.name
-    is ItemIcon.Image -> value.asset.toString().takeLast(8)
+    is ItemIcon.Custom -> value.image.take(8)
     is CustomField -> value.value
     is FieldValue -> value.texts.filter(String::isNotEmpty).joinToString("\n") { Templates.shown(template, name, it) }
     else -> null

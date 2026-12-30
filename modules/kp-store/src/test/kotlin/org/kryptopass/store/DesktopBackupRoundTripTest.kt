@@ -72,12 +72,12 @@ class DesktopBackupRoundTripTest {
     }
 
     @Test
-    fun aSnapshotIsSchemaOneAndReadsBackWhole() = onWorker {
+    fun aSnapshotIsSchemaTwoAndReadsBackWhole() = onWorker {
         val backup = backup()
         assertEquals(magic.toList(), backup.take(magic.size))
         // Bytes 60..63 of the SQLite header hold user_version.
-        assertEquals(listOf<Byte>(0, 0, 0, 1), backup.copyOfRange(magic.size + 60, magic.size + 64).toList())
-        val copy = DesktopBackupImport.read(context, backup)
+        assertEquals(listOf<Byte>(0, 0, 0, 2), backup.copyOfRange(magic.size + 60, magic.size + 64).toList())
+        val copy = DesktopBackupImport.read(context, backup).copy
         copy.versions.single().verify(TestIdentity(1, 2).publicIdentity)
         assertEquals(content, copy.blobs[blobHash(content)])
         assertEquals(1, copy.statements.certificates.size)
@@ -89,7 +89,7 @@ class DesktopBackupRoundTripTest {
     fun onlyTheCurrentLayoutIsRead() = onWorker {
         val backup = backup()
         val refused = listOf(
-            altered(backup, "PRAGMA user_version=2"),
+            altered(backup, "PRAGMA user_version=1"),
             altered(backup, "DROP TABLE sealed_index"),
             backup.copyOf().also { it[magic.size - 2] = '2'.code.toByte() },
         )

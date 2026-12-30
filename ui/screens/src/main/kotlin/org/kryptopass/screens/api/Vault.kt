@@ -40,11 +40,13 @@ data class FieldRef(val id: FieldId, val label: String, val type: FieldType)
  * @param secret what a pull copies: the first secret of the item.
  * @param weak its password is short, repeated or leaked.
  * @param locked why it cannot be opened here, in words. Then it can only be looked at from outside.
+ * @param icon its own one. Null where only its template says something.
  */
 data class Summary(
     val id: ItemId, val title: String, val template: TemplateId, val identifier: String?, val folder: Folder?,
     val favorite: Boolean, val trashed: Boolean, val changed: Long, val fields: List<FieldRef>,
     val main: FieldRef? = null, val secret: FieldRef? = null, val weak: Boolean = false, val locked: String? = null,
+    val icon: IconId? = null,
 ) {
     val code get() = fields.firstOrNull { it.type == FieldType.Code }
 }

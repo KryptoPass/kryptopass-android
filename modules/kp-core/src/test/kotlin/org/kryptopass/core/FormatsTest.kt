@@ -57,9 +57,8 @@ class FormatsTest {
     fun anItemStateMatchesDesktopForEveryIcon() {
         val cases = mapOf(
             null to "null",
-            ItemIcon.Theme("dialog-password") to """{"theme":"dialog-password"}""",
-            ItemIcon.Image(folder) to """{"image":"$folder"}""",
-            ItemIcon.Favicon("example.org") to """{"favicon":"example.org"}""",
+            ItemIcon.Site("kde.org") to """{"site":"kde.org"}""",
+            ItemIcon.Custom("ab".repeat(32)) to """{"custom":"${"ab".repeat(32)}"}""",
         )
         for ((icon, json) in cases) {
             val state = ItemState("Título", folder, true, false, "login", icon)

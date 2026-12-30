@@ -10,7 +10,7 @@ import org.kryptopass.sync.SyncException
 
 /** What makes a file a vault: its mark, its version and its tables. The same for who looks at it and who opens it. */
 internal object VaultLayout {
-    const val VERSION = 1
+    const val VERSION = 2
     const val PAGE_SIZE = 4096L
     private const val APPLICATION_ID = 0x4b50_5332
     private const val HEADER_SIZE = 100
@@ -95,6 +95,7 @@ internal object VaultLayout {
         "versions", "version_parents", "version_recipients", "version_attachments", "blobs", "blob_chunks",
         "deletions", "deletion_recipients", "peer_records", "device_certificates", "device_revocations",
         "set_aside", "set_aside_chunks", "recoverable", "recoverable_chunks",
+        "icons", "icon_chunks",
     )
 
     private val SCHEMA = listOf(
@@ -190,6 +191,18 @@ internal object VaultLayout {
             data BLOB NOT NULL,
             PRIMARY KEY(version_id, chunk)
         )""",
+        """CREATE TABLE icons (
+            id BLOB PRIMARY KEY NOT NULL,
+            fingerprint BLOB NOT NULL,
+            size INTEGER NOT NULL
+        )""",
+        """CREATE TABLE icon_chunks (
+            id BLOB NOT NULL REFERENCES icons(id) ON DELETE CASCADE,
+            chunk INTEGER NOT NULL,
+            data BLOB NOT NULL,
+            PRIMARY KEY(id, chunk)
+        )""",
+        "CREATE INDEX icons_by_key ON icons(fingerprint)",
         "CREATE INDEX set_aside_by_record ON set_aside(record_id)",
         "CREATE INDEX versions_by_record ON versions(record_id)",
         "CREATE INDEX version_parents_by_parent ON version_parents(parent_id)",

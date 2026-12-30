@@ -9,24 +9,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import org.kryptopass.android.R
 import org.kryptopass.android.autofill.AutofillActivity.Stage
+import org.kryptopass.android.services.id
 import org.kryptopass.design.*
+import org.kryptopass.screens.ItemAvatar
 import org.kryptopass.screens.R as Screens
+import org.kryptopass.screens.api.Icons
 import org.kryptopass.vault.VaultEntry
 
 /** @param name of the site or the app to fill in. */
 @Composable
-internal fun AutofillPage(stage: Stage, name: String, close: () -> Unit, pick: (VaultEntry) -> Unit) {
+internal fun AutofillPage(stage: Stage, name: String, icons: Icons, close: () -> Unit, pick: (VaultEntry) -> Unit) {
     BackHandler(onBack = close)
     when (stage) {
         // The app that asked goes on in sight.
         Stage.Working -> Unit
         is Stage.Problem -> KDialog(stringResource(R.string.app_fill_not), close, buttons = { KButton(stringResource(R.string.app_close), close, style = KButtonStyle.Primary) }) { KText(stage.text) }
-        is Stage.Choosing -> Choosing(stage, name, close, pick)
+        is Stage.Choosing -> Choosing(stage, name, icons, close, pick)
     }
 }
 
 @Composable
-private fun Choosing(stage: Stage.Choosing, name: String, close: () -> Unit, pick: (VaultEntry) -> Unit) {
+private fun Choosing(stage: Stage.Choosing, name: String, icons: Icons, close: () -> Unit, pick: (VaultEntry) -> Unit) {
     var query by remember { mutableStateOf("") }
     var foreign by remember { mutableStateOf<VaultEntry?>(null) }
     fun VaultEntry.found() = query.isBlank() || listOfNotNull(title, user, place).any { it.contains(query.trim(), ignoreCase = true) }
@@ -39,11 +42,11 @@ private fun Choosing(stage: Stage.Choosing, name: String, close: () -> Unit, pic
             else LazyColumn(contentPadding = PaddingValues(bottom = Kirigami.Units.gridUnit)) {
                 if (fitting.isNotEmpty()) {
                     item("fitting") { KListSection(stringResource(R.string.app_fill_of, name)) }
-                    items(fitting, key = { "f" + it.entry.id }) { Account(it.entry, it.address) { pick(it.entry) } }
+                    items(fitting, key = { "f" + it.entry.id }) { Account(it.entry, icons, it.address) { pick(it.entry) } }
                 }
                 if (others.isNotEmpty()) {
                     item("others") { KListSection(stringResource(R.string.app_fill_others)) }
-                    items(others, key = { "o" + it.id }) { Account(it, it.place) { foreign = it } }
+                    items(others, key = { "o" + it.id }) { Account(it, icons, it.place) { foreign = it } }
                 }
             }
         }
@@ -58,7 +61,7 @@ private fun Choosing(stage: Stage.Choosing, name: String, close: () -> Unit, pic
 }
 
 @Composable
-private fun Account(entry: VaultEntry, address: String?, onClick: () -> Unit) = KListItem(
+private fun Account(entry: VaultEntry, icons: Icons, address: String?, onClick: () -> Unit) = KListItem(
     entry.name, subtitle = listOfNotNull(entry.user, address).joinToString(", ").ifEmpty { null }, onClick = onClick,
-    leading = { KAvatar(entry.title.firstOrNull()?.uppercase(), KdeIcons.DialogPassword) },
+    leading = { ItemAvatar(icons, entry.icon?.id, entry.title.firstOrNull()?.uppercase(), KdeIcons.DialogPassword) },
 )

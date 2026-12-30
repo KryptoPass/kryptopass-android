@@ -72,7 +72,7 @@ internal fun HistoryPage(app: Shell, item: Summary, now: Long, back: () -> Unit,
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(Kirigami.Touch.pageMargin),
             Arrangement.spacedBy(Kirigami.Units.gridUnit),
         ) {
-            KPageHeader(item.title, subtitle = if (history.isEmpty()) null else pluralStringResource(R.plurals.ui_versions, history.size, history.size)) { KAvatar(item.initial, item.template.icon, size = 56.dp) }
+            KPageHeader(item.title, subtitle = if (history.isEmpty()) null else pluralStringResource(R.plurals.ui_versions, history.size, history.size)) { ItemAvatar(app, item, size = 56.dp) }
             if (history.isNotEmpty()) KFormCard {
                 history.forEachIndexed { index, version ->
                     val current = index == 0

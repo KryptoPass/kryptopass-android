@@ -31,8 +31,8 @@ Lo que cambia para Android respecto al ledger actual:
   no cambió.
 - **Versiones opacas.** Las que el teléfono no puede abrir se guardan y se
   reenvían, y se muestran como «no legible en este dispositivo».
-- **Carpetas e imágenes de icono** se sincronizan; los favicons se derivan de la
-  URL en cada lado.
+- **Carpetas** se sincronizan. Los **iconos** van aparte, en `IconsPart`: se piden
+  cuando faltan y no cambian ninguna versión (§6.1 del contrato).
 - **Borrar definitivamente borra todo:** todas las versiones, blobs e índice del
   registro, en todos los dispositivos. Solo queda una marca de borrado firmada
   (id del registro, sin contenido) que impide resucitarlo; una edición sin

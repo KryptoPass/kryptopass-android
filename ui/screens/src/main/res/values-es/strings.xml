@@ -225,8 +225,8 @@
     <string name="ui_clear_copied">Borrar lo copiado</string>
     <string name="ui_allow_captures">Permitir capturas de pantalla</string>
     <string name="ui_wallpaper_colour">Color del fondo de pantalla</string>
-    <string name="ui_site_icons">Iconos de los sitios</string>
-    <string name="ui_site_icons_text">Se descargan de cada web</string>
+    <string name="ui_site_icons">Descargar iconos de los sitios</string>
+    <string name="ui_site_icons_text">Si no, solo llegan de tus otros dispositivos</string>
     <string name="ui_sync_background">Con la app cerrada</string>
     <string name="ui_sync_background_text">Deja una notificación fija</string>
     <string name="ui_only_vpn">Solo por VPN</string>

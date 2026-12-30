@@ -115,6 +115,9 @@ class Connection internal constructor(
     /** Who answers the permissions and passwords that the linked devices ask for. Without it, they are told that nobody does. */
     var approvals: Approvals? by controller::approvals
 
+    /** The icons of the vault, for the devices that sync it. Without it, none are exchanged. */
+    var icons: IconExchange? by controller::icons
+
     @Volatile private var ownId: String? = null
 
     init {

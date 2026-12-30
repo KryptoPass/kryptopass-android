@@ -65,6 +65,8 @@ data class Field(
     val digitsMax: Int?,
     /** Per-field length override on the generator reference. */
     val generatorLength: Int? = null,
+    /** The browser finds the item by it, and its icon is that of the first one. */
+    val browserMatch: Boolean = false,
 ) {
     /** Hidden until revealed: the type says so, or the template asks for it. Desktop's rule. */
     val concealed: Boolean get() = type in CONCEALED_TYPES || conceal

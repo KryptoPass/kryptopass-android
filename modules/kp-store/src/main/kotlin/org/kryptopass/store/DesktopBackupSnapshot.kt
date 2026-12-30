@@ -17,7 +17,7 @@ object DesktopBackupSnapshot {
     private val MAGIC = "KryptoPass backup 1\u0000".toByteArray(Charsets.US_ASCII)
     private const val MAX_PLAINTEXT = 64 * 1024 * 1024
     private const val DESKTOP_APPLICATION_ID = 0x4b50_5331
-    private const val DESKTOP_SCHEMA_VERSION = 1
+    internal const val DESKTOP_SCHEMA_VERSION = 2
 
     fun create(context: Context, source: AndroidVaultStore, defaultFingerprint: String): ByteArray {
         val directory = context.noBackupFilesDir
@@ -81,6 +81,9 @@ object DesktopBackupSnapshot {
                         }
                         source.allSharedRecords().forEach { (peer, record) ->
                             snapshot.insertOrThrow("peer_records", null, ContentValues().apply { put("peer", peer.toByteArray()); put("record_id", uuid(record)) })
+                        }
+                        source.allIcons().forEach { icons ->
+                            snapshot.insertOrThrow("icons", null, ContentValues().apply { put("id", uuid(icons.id)); put("fingerprint", fingerprint(icons.key)); put("message", icons.message.toByteArray()) })
                         }
                         val known = view.statements()
                         for (statement in known.certificates) {

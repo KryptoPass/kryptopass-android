@@ -170,6 +170,7 @@ internal object TemplateParser {
             digitsMin = if (type == "digits") element.attr("min-length")?.toIntOrNull() ?: 1 else null,
             digitsMax = if (type == "digits") element.attr("max-length")?.toIntOrNull() ?: 64 else null,
             generatorLength = element.child("generator")?.attr("length")?.toIntOrNull(),
+            browserMatch = element.attr("browser-match") == "true",
         )
     }
 

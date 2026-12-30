@@ -21,6 +21,7 @@ dependencies {
     api(project(":kp-store"))
     api(project(":kp-template"))
     api(project(":kp-openpgp"))
+    api(project(":kp-icons"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.onetimepassword)
 
