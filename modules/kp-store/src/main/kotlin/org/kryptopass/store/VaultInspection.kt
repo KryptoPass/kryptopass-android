@@ -73,5 +73,5 @@ internal class VaultInspection(private val directory: File) {
 
     private fun open(flags: Int): SQLiteDatabase = VaultConnection.open(database, flags)
 
-    private companion object { val UNFINISHED = 0..VaultLayout.VERSION }
+    private companion object { val UNFINISHED = 0..1 }
 }

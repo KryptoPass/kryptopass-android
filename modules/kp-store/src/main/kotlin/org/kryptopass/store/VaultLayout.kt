@@ -10,7 +10,7 @@ import org.kryptopass.sync.SyncException
 
 /** What makes a file a vault: its mark, its version and its tables. The same for who looks at it and who opens it. */
 internal object VaultLayout {
-    const val VERSION = 2
+    const val VERSION = 1
     const val PAGE_SIZE = 4096L
     private const val APPLICATION_ID = 0x4b50_5332
     private const val HEADER_SIZE = 100

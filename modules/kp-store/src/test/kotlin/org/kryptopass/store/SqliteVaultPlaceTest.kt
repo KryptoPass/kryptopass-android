@@ -159,7 +159,7 @@ class SqliteVaultPlaceTest {
     }
 
     @Test fun theCutBetweenTheTwoMarksOfThePrototypeAndAfterThemIsAbsent() {
-        folder.sqlite(OUR_MARK, "PRAGMA user_version=2")
+        folder.sqlite(OUR_MARK, "PRAGMA user_version=1")
         absentAndCreatable()
     }
 
@@ -216,13 +216,13 @@ class SqliteVaultPlaceTest {
     // Row 8
 
     @Test fun ourMarkWithAnotherVersionOrOnlySomeTablesIsAnotherVersion() {
-        folder.sqlite(OUR_MARK, "PRAGMA user_version=3", "CREATE TABLE versions (id BLOB)")
-        says(VaultFile.OtherVersion)
-        folder.directory.deleteRecursively()
-        folder.sqlite(OUR_MARK, "PRAGMA user_version=3")
-        says(VaultFile.OtherVersion)
-        folder.directory.deleteRecursively()
         folder.sqlite(OUR_MARK, "PRAGMA user_version=2", "CREATE TABLE versions (id BLOB)")
+        says(VaultFile.OtherVersion)
+        folder.directory.deleteRecursively()
+        folder.sqlite(OUR_MARK, "PRAGMA user_version=2")
+        says(VaultFile.OtherVersion)
+        folder.directory.deleteRecursively()
+        folder.sqlite(OUR_MARK, "PRAGMA user_version=1", "CREATE TABLE versions (id BLOB)")
         says(VaultFile.OtherVersion)
         folder.directory.deleteRecursively()
         assertTrue(create())
@@ -248,7 +248,7 @@ class SqliteVaultPlaceTest {
             { folder.write("vault.db", "not sqlite at all".toByteArray()) },
             { folder.sqlite("PRAGMA application_id=5", "CREATE TABLE t (a)") },
             { folder.sqlite("CREATE TABLE t (a)") },
-            { folder.sqlite(OUR_MARK, "PRAGMA user_version=2", "CREATE TABLE something (a)") },
+            { folder.sqlite(OUR_MARK, "PRAGMA user_version=1", "CREATE TABLE something (a)") },
             { folder.write("vault.db"); folder.write("vault.db-journal") },
             { folder.write("vault.db-journal") },
             { folder.write("something", byteArrayOf(1)) },

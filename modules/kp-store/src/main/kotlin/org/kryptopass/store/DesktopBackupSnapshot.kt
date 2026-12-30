@@ -17,7 +17,7 @@ object DesktopBackupSnapshot {
     private val MAGIC = "KryptoPass backup 1\u0000".toByteArray(Charsets.US_ASCII)
     private const val MAX_PLAINTEXT = 64 * 1024 * 1024
     private const val DESKTOP_APPLICATION_ID = 0x4b50_5331
-    internal const val DESKTOP_SCHEMA_VERSION = 2
+    internal const val DESKTOP_SCHEMA_VERSION = 1
 
     fun create(context: Context, source: AndroidVaultStore, defaultFingerprint: String): ByteArray {
         val directory = context.noBackupFilesDir
