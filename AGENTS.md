@@ -29,6 +29,10 @@ de peticiones, en `workspace/docs/historial-peticiones.md`.
   `workspace/docs/fresh-development-round.md`).
 - No crear commits, publicar ni instalar en teléfonos sin que el usuario lo pida.
   Commits con Conventional Commits, uno por cambio coherente.
+- Revisión humana: cuando la persona está leyendo el código y corrige lo que ve, el
+  tipo es `human-revision(componente): descripción`, en lugar de `feat`, `fix`,
+  `refactor` o `docs`. Solo si ha dicho que está revisando el código. Lo que pide sin
+  más, o un fallo que vio usando la app, lleva su tipo normal. Ante la duda, pregunta.
 - Los revisores solo leen y reportan.
 - Conserva los cambios de UI existentes; no los sustituyas por versiones
   antiguas. Un estado de demostración no se presenta como bóveda protegida.
