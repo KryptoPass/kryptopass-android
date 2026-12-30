@@ -1,0 +1,21 @@
+syntax = "proto2";
+
+package kryptopass.settings;
+
+option java_package = "org.kryptopass.settings.wire";
+
+message SettingsContent {
+  optional bool vpn_only = 1;
+  optional bool lan_with_vpn = 2;
+  optional string lan_interface = 3;
+  optional string server = 4;
+  optional bool captures = 5;
+  // Seconds. 0 is never, which is not the same as missing.
+  optional uint32 clear_after = 6;
+  // 0 system, 1 light, 2 dark. A number and not an enum: an unknown value of an enum would be kept apart and would win
+  // over what is written later.
+  optional uint32 theme = 7;
+  optional bool phone_accent = 8;
+  optional bool site_logos = 9;
+  optional bool background = 10;
+}

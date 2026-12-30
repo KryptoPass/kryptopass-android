@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hosting_channel_name">Dispositivos vinculados</string>
+    <string name="hosting_notification_title">O KryptoPass aceita os seus dispositivos</string>
+    <string name="hosting_notification_text">Eles podem se conectar mesmo com o app fechado.</string>
+
+    <!-- Reason and LinkingFailure. -->
+    <string name="connection_another">Há outra conexão em andamento. Espere terminar.</string>
+    <string name="connection_lan_off">Para conectar pela rede local, ative “Rede local com VPN”.</string>
+    <string name="connection_vpn_forbids">Os seus ajustes de VPN não permitem conectar agora.</string>
+    <string name="connection_lan_not_permitted">Falta a permissão para usar a rede local.</string>
+    <string name="connection_not_found_in_lan">O dispositivo não foi encontrado na rede local.</string>
+    <string name="connection_not_found">O dispositivo não foi encontrado. Abra o KryptoPass nele e confira se tem conexão.</string>
+    <string name="connection_connected_to">Agora %1$s está conectado. Antes, desconecte-o.</string>
+    <string name="connection_connected_to_other">Agora outro dispositivo está conectado. Antes, desconecte-o.</string>
+    <string name="connection_not_linked">Esse dispositivo não está mais vinculado.</string>
+    <string name="connection_something">Algo deu errado. Tente de novo.</string>
+    <string name="connection_no_key_here">Este celular não tem nenhuma chave. Antes, crie ou receba uma.</string>
+    <string name="connection_withdrawn">A sua chave retirou a permissão deste celular.</string>
+    <string name="connection_syncs_with_nobody">Você não sincroniza com nenhum dispositivo.</string>
+    <string name="connection_sync_off_in">%1$s não está com a sincronização ativada.</string>
+    <string name="connection_sync_off_there">O outro dispositivo não está com a sincronização ativada.</string>
+    <string name="connection_nobody_near">Não há nenhum dispositivo por perto.</string>
+    <string name="connection_no_answer">O outro dispositivo não respondeu.</string>
+    <string name="connection_key_not_here">Este celular não tem essa chave.</string>
+    <string name="connection_already_sending">Uma chave já está sendo enviada.</string>
+    <string name="connection_cannot_receive_there">O outro dispositivo não pode receber chaves agora.</string>
+    <string name="connection_key_not_sent">Não foi possível enviar a chave.</string>
+    <string name="connection_key_gone">A chave não está mais esperando. Envie de novo.</string>
+    <string name="connection_key_did_not_arrive">A chave não chegou.</string>
+    <string name="connection_key_refused_there">A chave não foi aceita no outro dispositivo.</string>
+    <string name="connection_key_maybe_sent">Não se sabe se a chave chegou bem. Confira no outro dispositivo.</string>
+    <string name="connection_key_sent">O outro dispositivo já tem a chave.</string>
+    <string name="connection_canceled_there">Foi cancelado no outro dispositivo.</string>
+    <string name="connection_key_not_accepted_in_time">Ninguém aceitou a chave a tempo.</string>
+    <string name="connection_key_not_kept_there">O outro dispositivo não conseguiu salvar a chave.</string>
+    <string name="connection_sending_canceled">Envio cancelado.</string>
+    <string name="connection_lost_while_sending">A conexão caiu. Confira no outro dispositivo se a chave chegou.</string>
+    <string name="connection_connection_lost">A conexão caiu.</string>
+    <string name="connection_key_not_expected">Ninguém esperava uma chave neste celular.</string>
+    <string name="connection_key_unusable">O KryptoPass não consegue usar a chave que chegou.</string>
+    <string name="connection_key_timeout">Acabou o tempo para receber a chave.</string>
+    <string name="connection_key_damaged">A chave chegou danificada.</string>
+    <string name="connection_key_incomplete">A chave não chegou completa.</string>
+    <string name="connection_key_mismatch">A chave não é a que o outro dispositivo ofereceu.</string>
+    <string name="connection_key_without_password">A chave não tem senha. Defina uma no outro dispositivo antes de enviá-la.</string>
+    <string name="connection_key_refused_here">Você não aceitou a chave.</string>
+    <string name="connection_canceled_on_leaving">Foi cancelado quando você saiu do KryptoPass.</string>
+    <string name="connection_canceled">Cancelado.</string>
+    <string name="connection_key_kept">A chave está salva.</string>
+    <string name="connection_key_kept_unknown_there">A chave está salva, mas o outro dispositivo não sabe disso.</string>
+    <string name="connection_key_kept_not_checked">A chave está salva, mas não foi possível verificá-la.</string>
+    <string name="connection_key_maybe_kept">Não se sabe se a chave foi salva. Confira em Chaves.</string>
+    <string name="connection_key_not_kept">Não foi possível salvar a chave neste celular.</string>
+    <string name="connection_key_not_checked">Não foi possível verificar a chave.</string>
+    <string name="connection_keys_unreadable">Não é possível ler as chaves deste celular.</string>
+    <string name="connection_key_already_here">Este celular já tem essa chave.</string>
+    <string name="connection_link_not_a_code">Este código não é do KryptoPass.</string>
+    <string name="connection_link_expired">O código venceu. Comece de novo com outro.</string>
+    <string name="connection_link_unknown">Este celular não está mais vinculado a esse dispositivo. Vincule de novo.</string>
+    <string name="connection_link_no_network">Não há conexão. Conecte o celular à mesma rede ou à Internet.</string>
+    <string name="connection_link_nobody_answered">O outro dispositivo não respondeu a tempo.</string>
+    <string name="connection_link_refused_there">No outro dispositivo disseram que os símbolos não são iguais.</string>
+    <string name="connection_link_no_relay">Não foi possível alcançar o outro dispositivo pela Internet. Tente na mesma rede.</string>
+    <string name="connection_link_damaged">Os dados de vinculação deste celular estão danificados. Nada foi alterado.</string>
+    <string name="connection_link_busy">O KryptoPass está terminando outra coisa. Tente em alguns segundos.</string>
+    <string name="connection_link_broken">A conexão com o outro dispositivo caiu.</string>
+
+    <!-- What is compared when linking, in the order of the SAS catalog of Matrix. -->
+    <string-array name="sas_names">
+        <item>Cachorro</item>
+        <item>Gato</item>
+        <item>Leão</item>
+        <item>Cavalo</item>
+        <item>Unicórnio</item>
+        <item>Porco</item>
+        <item>Elefante</item>
+        <item>Coelho</item>
+        <item>Panda</item>
+        <item>Galo</item>
+        <item>Pinguim</item>
+        <item>Tartaruga</item>
+        <item>Peixe</item>
+        <item>Polvo</item>
+        <item>Borboleta</item>
+        <item>Flor</item>
+        <item>Árvore</item>
+        <item>Cacto</item>
+        <item>Cogumelo</item>
+        <item>Globo</item>
+        <item>Lua</item>
+        <item>Nuvem</item>
+        <item>Fogo</item>
+        <item>Banana</item>
+        <item>Maçã</item>
+        <item>Morango</item>
+        <item>Milho</item>
+        <item>Pizza</item>
+        <item>Bolo</item>
+        <item>Coração</item>
+        <item>Sorriso</item>
+        <item>Robô</item>
+        <item>Chapéu</item>
+        <item>Óculos</item>
+        <item>Chave inglesa</item>
+        <item>Papai Noel</item>
+        <item>Joinha</item>
+        <item>Guarda-chuva</item>
+        <item>Ampulheta</item>
+        <item>Relógio</item>
+        <item>Presente</item>
+        <item>Lâmpada</item>
+        <item>Livro</item>
+        <item>Lápis</item>
+        <item>Clipe de papel</item>
+        <item>Tesoura</item>
+        <item>Cadeado</item>
+        <item>Chave</item>
+        <item>Martelo</item>
+        <item>Telefone</item>
+        <item>Bandeira</item>
+        <item>Trem</item>
+        <item>Bicicleta</item>
+        <item>Avião</item>
+        <item>Foguete</item>
+        <item>Troféu</item>
+        <item>Bola</item>
+        <item>Guitarra</item>
+        <item>Trompete</item>
+        <item>Sino</item>
+        <item>Âncora</item>
+        <item>Fones de ouvido</item>
+        <item>Pasta</item>
+        <item>Alfinete</item>
+    </string-array>
+</resources>

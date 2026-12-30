@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.KryptoPass" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+    <!-- Over another app, that goes on in sight. -->
+    <style name="Theme.KryptoPass.Over" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

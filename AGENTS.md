@@ -1,15 +1,21 @@
 # KryptoPass Android — guía de trabajo
 
-App en Kotlin + Compose (`app/`). `reference-qt/` es una referencia histórica.
+App en Kotlin + Compose. Lo que se compila es `app`, `ui/` (`screens` y
+`design-system`: lo que se ve, sin lógica) y `modules/` (`kp-*`: la lógica, con el nombre de la crate de
+Rust que hace lo mismo; mapa en `modules/README.md`).
+
+Se está reescribiendo sobre la interfaz nueva (`:screens`): fases y pendientes en
+`workspace/conexion-ui.md`. En `workspace/` está todo lo que no llega al APK, con sus reglas en
+`workspace/README.md`. `app` no importa nada de ahí.
 
 Android es un igual de Desktop (`../kryptopass-desktop`), nunca su cliente: tiene
 identidad y bóveda propias y no depende de otro dispositivo. Mismas capas que
-Desktop con prácticas de Android: `sync-core`, `vault-core`, `vault-store`,
-`peers`, capa de aplicación y UI. El formato común está en
-`../kryptopass-desktop/docs/sin-revisar/sync/contrato.md` (resumen en `docs/sync-contract.md`):
+Desktop con prácticas de Android: `kp-sync`, `kp-core`, `kp-store`, `kp-vault`,
+`kp-connection`, capa de aplicación y UI. El formato común está en
+`../kryptopass-desktop/docs/sin-revisar/sync/contrato.md` (resumen en `workspace/docs/sync-contract.md`):
 cualquier cambio de formato se registra ahí antes de implementarlo en un lado.
 Lo pendiente está en `../kryptopass-desktop/docs/hoja-de-ruta.md`; el historial
-de peticiones, en `docs/historial-peticiones.md`.
+de peticiones, en `workspace/docs/historial-peticiones.md`.
 
 ## Cómo trabajar
 
@@ -19,8 +25,8 @@ de peticiones, en `docs/historial-peticiones.md`.
   instala conservando los datos, deja que el usuario pruebe los flujos reales,
   lee sus logs y corrige.
 - Usa las recetas del `justfile`. Para empezar una ronda desde cero, cuando el
-  usuario lo pida: `just fresh SERIAL_ADB` (`scripts/fresh.sh`, ver
-  `docs/fresh-development-round.md`).
+  usuario lo pida: `bash workspace/scripts/fresh.sh SERIAL_ADB` (ver
+  `workspace/docs/fresh-development-round.md`).
 - No crear commits, publicar ni instalar en teléfonos sin que el usuario lo pida.
   Commits con Conventional Commits, uno por cambio coherente.
 - Los revisores solo leen y reportan.
@@ -31,21 +37,21 @@ de peticiones, en `docs/historial-peticiones.md`.
 
 - La UI nueva usa los componentes `K…` y los tokens `Kirigami.*` de
   `design-system`, nunca Material directo ni medidas o colores sueltos. Si falta
-  un componente, se crea allí siguiendo `design-system/AGENTS.md`.
+  un componente, se crea allí siguiendo `ui/design-system/AGENTS.md`.
 
 ## Backend
 
 - Núcleo compartido en Rust vía UniFFI (`kp-ffi` en `../kryptopass-core`,
-  módulo Gradle `core-ffi`): protocolo, identidad, pairing, OpenPGP, Sync,
+  módulo Gradle `kp-ffi`): protocolo, identidad, pairing, OpenPGP, Sync,
   plantillas y bóveda, en el orden de
   `../kryptopass-desktop/docs/plan-openpgp-y-nucleo-compartido.md`. Kotlin
   implementa lo propio de Android detrás de interfaces de callback: UI,
   custodia (Keystore + biometría), transporte (SDK de WebRTC), red y VPN,
   servicios. Sin JNI escrito a mano: solo el que genera UniFFI. Sin
   migraciones: al sustituir un módulo se borra el de Kotlin y se reinstala.
-- `core-ffi` compila el `.so` y sus interfaces de Kotlin en el mismo build
+- `kp-ffi` compila el `.so` y sus interfaces de Kotlin en el mismo build
   (`cargo-ndk`, NDK fijado en su `build.gradle.kts`): solo `arm64-v8a` en debug,
-  varias ABI en release, `-Pkp.ffi.abis=…` para cambiarlo. Receta: `just core-ffi`.
+  varias ABI en release, `-Pkp.ffi.abis=…` para cambiarlo.
 - Primitivas y protocolos con bibliotecas estándar; nunca implementar a mano
   Noise, AES-GCM, HKDF ni Ed25519.
 - El teléfono invita y acepta conexiones siempre con la app abierta y, si el

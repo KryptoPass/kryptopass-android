@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- The kinds of item: one, and several. -->
+    <string name="app_kind_login">Conta</string>
+    <string name="app_kinds_login">Contas</string>
+    <string name="app_kind_note">Nota</string>
+    <string name="app_kinds_note">Notas</string>
+    <string name="app_kind_card">Cartão</string>
+    <string name="app_kinds_card">Cartões</string>
+    <string name="app_kind_passport">Passaporte</string>
+    <string name="app_kinds_passport">Passaportes</string>
+    <string name="app_kind_wifi">Wi-Fi</string>
+    <string name="app_kinds_wifi">Wi-Fi</string>
+    <string name="app_kind_totp">Código de verificação</string>
+    <string name="app_kinds_totp">Códigos</string>
+    <string name="app_kind_password">Senha</string>
+    <string name="app_kinds_password">Senhas</string>
+    <string name="app_kind_server">Servidor</string>
+    <string name="app_kinds_server">Servidores</string>
+    <string name="app_kind_ssh_key">Chave SSH</string>
+    <string name="app_kinds_ssh_key">Chaves SSH</string>
+    <string name="app_kind_license">Licença</string>
+    <string name="app_kinds_license">Licenças</string>
+    <string name="app_kind_identity">Identidade</string>
+    <string name="app_kinds_identity">Identidades</string>
+    <string name="app_kind_bank_account">Conta bancária</string>
+    <string name="app_kinds_bank_account">Contas bancárias</string>
+    <string name="app_kind_email_account">Conta de e-mail</string>
+    <string name="app_kinds_email_account">Contas de e-mail</string>
+    <string name="app_kind_drivers_license">Carteira de motorista</string>
+    <string name="app_kinds_drivers_license">Carteiras de motorista</string>
+    <string name="app_kind_membership">Associação</string>
+    <string name="app_kinds_membership">Associações</string>
+    <string name="app_kind_database">Banco de dados</string>
+    <string name="app_kinds_database">Bancos de dados</string>
+    <string name="app_kind_api_token">Credencial de API</string>
+    <string name="app_kinds_api_token">Credenciais de API</string>
+    <string name="app_kind_crypto_wallet">Carteira cripto</string>
+    <string name="app_kinds_crypto_wallet">Carteiras cripto</string>
+    <string name="app_kind_custom">Outro</string>
+    <string name="app_kinds_custom">Outros</string>
+
+    <!-- Why the vault did not do something. -->
+    <string name="app_vault_closed">O cofre está bloqueado.</string>
+    <string name="app_item_gone">Este item não existe mais.</string>
+    <string name="app_item_changed">Chegou uma nova alteração. Abra de novo.</string>
+    <string name="app_item_parted">Há várias versões deste item. Antes, escolha com o que ficar.</string>
+    <string name="app_item_unreadable">Este item não pode ser aberto neste celular.</string>
+    <string name="app_item_missing_key">Outra pessoa também usa este item e falta a chave pública dela. Sem ela, essa pessoa não conseguiria mais abri-lo.</string>
+    <string name="app_folder_gone">Essa pasta não existe mais.</string>
+    <string name="app_folder_name">Esse nome não serve. Digite um mais curto e em uma só linha.</string>
+    <string name="app_folder_circle">Uma pasta não pode ficar dentro dela mesma.</string>
+    <string name="app_item_cannot_join">Estas versões não podem ser unidas no celular. Faça isso no PC.</string>
+    <string name="app_item_invalid">Estes dados não podem ser salvos juntos.</string>
+    <string name="app_too_large">É grande demais.</string>
+    <string name="app_not_a_backup">Este arquivo não é um backup do KryptoPass.</string>
+    <string name="app_backup_foreign">Este backup é de outra chave. Importe essa chave antes.</string>
+    <string name="app_backup_damaged">O backup está danificado. O seu cofre continua igual.</string>
+    <string name="app_backup_unsupported">Este backup tem imagens ou vínculos que só podem ser restaurados no PC.</string>
+    <string name="app_vault_not_read">Não foi possível ler o cofre.</string>
+    <string name="app_something">Algo deu errado. Tente de novo.</string>
+
+    <!-- What is wrong with a field. -->
+    <string name="app_field_required">Falta preencher</string>
+    <string name="app_field_too_long">É longo demais</string>
+    <plurals name="app_field_too_many">
+        <item quantity="one">Cabe no máximo %1$d</item>
+        <item quantity="many">Cabem no máximo %1$d</item>
+        <item quantity="other">Cabem no máximo %1$d</item>
+    </plurals>
+    <string name="app_field_url">Não é um endereço web</string>
+    <string name="app_field_email">Não é um e-mail</string>
+    <string name="app_field_phone">Não é um telefone</string>
+    <string name="app_field_number">Não é um número</string>
+    <string name="app_field_date">Não é uma data. Escreva como 2030-12-31</string>
+    <string name="app_field_totp">Não é um código de verificação. Cole a chave ou o link que o site fornece</string>
+    <string name="app_field_card_number">Não é um número de cartão</string>
+    <string name="app_field_digits">Há números a mais ou a menos</string>
+    <string name="app_field_characters">Tem caracteres que não podem ser salvos</string>
+    <string name="app_field_ssh_key">Não é uma chave SSH</string>
+    <string name="app_field_wifi_password">Não serve para este tipo de rede</string>
+    <string name="app_field_not_fit">Não pode ser salvo assim</string>
+
+    <!-- What is said of a password, and of what cannot be opened. -->
+    <string name="app_password_short">É curta</string>
+    <string name="app_password_repeated">Repetida em %1$s</string>
+    <plurals name="app_password_repeated_more">
+        <item quantity="one">Repetida em %1$s e mais %2$d</item>
+        <item quantity="many">Repetida em %1$s e mais %2$d</item>
+        <item quantity="other">Repetida em %1$s e mais %2$d</item>
+    </plurals>
+    <string name="app_password_both">É curta. %1$s</string>
+    <string name="app_card_end">Termina em %1$s</string>
+    <string name="app_locked_item">Item bloqueado</string>
+    <string name="app_locked_item_text">É preciso desbloquear outra chave</string>
+    <string name="app_locked_item_of">É preciso desbloquear a chave de %1$s</string>
+    <string name="app_or">%1$s ou %2$s</string>
+    <string name="app_foreign_item">Item de outra chave</string>
+    <string name="app_foreign_item_text">A chave dele não está neste celular</string>
+    <string name="app_damaged_item">Item danificado</string>
+    <string name="app_damaged_item_text">Não foi possível ler</string>
+    <string name="app_favorite">Favorito</string>
+    <string name="app_icon">Ícone</string>
+    <string name="app_automatic">Automático</string>
+    <string name="app_yes">Sim</string>
+    <string name="app_no">Não</string>
+    <string name="app_unnamed">Sem nome</string>
+
+    <!-- Opening with the password or the finger. -->
+    <string name="app_open_to_go_on">Abra o KryptoPass para continuar.</string>
+    <string name="app_wrong_password">Senha incorreta.</string>
+    <string name="app_wrong_password_field">Senha incorreta</string>
+    <string name="app_finger_failed">Não foi possível usar a digital.</string>
+    <string name="app_finger_none">Antes, adicione uma digital nos ajustes do celular.</string>
+    <string name="app_finger_no_longer">A digital não serve mais. Digite a senha.</string>
+    <string name="app_finger_only">Esta chave só abre com a digital. Antes, defina uma senha para ela.</string>
+    <string name="app_finger_lost">As digitais do celular foram alteradas e esta chave só abria com elas. Você precisa importá-la de novo.</string>
+    <string name="app_finger_weak">Este celular não protege bem a digital. Use a senha.</string>
+    <string name="app_finger_refused">A digital não funcionou: %1$s</string>
+    <string name="app_ask_sign">Assinar com a sua chave</string>
+    <string name="app_ask_change">Alterar a sua chave</string>
+    <string name="app_ask_keep">Salvar a chave</string>
+    <string name="app_vault_password">Senha do seu cofre</string>
+    <string name="app_not_owner">Não foi possível confirmar que é você.</string>
+    <string name="app_no_screen_lock">Antes, defina um bloqueio de tela no celular.</string>
+
+    <!-- Keys. -->
+    <string name="app_file_not_read">Não foi possível ler o arquivo.</string>
+    <string name="app_file_again">Escolha o arquivo de novo.</string>
+    <string name="app_not_a_key">Este arquivo não é uma chave.</string>
+    <string name="app_key_public_only">Este arquivo só tem a chave pública. É preciso a privada.</string>
+    <string name="app_key_several">Este arquivo tem várias chaves. Exporte só a sua.</string>
+    <string name="app_key_unsupported">O KryptoPass não consegue usar este tipo de chave.</string>
+    <string name="app_key_check_who">Confira o nome e o e-mail.</string>
+    <string name="app_key_already">Você já tem esta chave.</string>
+    <string name="app_key_yours">Essa chave é sua.</string>
+    <string name="app_key_revoked">O dono revogou essa chave. Peça a nova.</string>
+    <string name="app_key_not_found">Não há nenhuma chave com esse e-mail.</string>
+    <string name="app_search_busy">Você buscou muitas vezes seguidas. Espere um pouco.</string>
+    <string name="app_search_wrong">O servidor respondeu com uma chave que não é desse e-mail.</string>
+    <string name="app_search_blocked">Não há uma rede permitida para buscar. Confira a conexão ou os ajustes de VPN.</string>
+    <string name="app_search_failed">Não foi possível buscar. Confira a sua conexão.</string>
+    <string name="app_key_again">Escolha a chave de novo.</string>
+    <string name="app_key_add">Adicionar a chave</string>
+    <string name="app_passwords_differ">Não eram iguais. Digite de novo.</string>
+    <string name="app_key_without_password">A chave não tem senha. A que você digitar agora será necessária para abri-la.</string>
+    <string name="app_key_expiry">Alterar quando a chave vence</string>
+    <string name="app_key_revoke">Revogar a chave</string>
+    <string name="app_key_revoke_not">Esta chave abre o seu cofre. Não pode ser revogada.</string>
+    <string name="app_key_delete">Excluir a chave</string>
+    <string name="app_key_delete_not">Esta chave abre o seu cofre. Não pode ser excluída.</string>
+    <string name="app_key_back_up">Salvar um backup da chave</string>
+
+    <!-- The name of a file. ".asc" goes after it. -->
+    <string name="app_key_file">Backup da chave de %1$s</string>
+    <string name="app_backup_not_saved">Não foi possível salvar o backup.</string>
+    <string name="app_key_gone">Esta chave não está mais no celular.</string>
+    <string name="app_vault_first">Antes, crie o seu cofre.</string>
+    <string name="app_until_read">Não é possível fazer isso até que o cofre seja lido.</string>
+    <string name="app_subkeys">%1$d para %2$s</string>
+    <string name="app_subkey_encrypt">criptografar</string>
+    <string name="app_subkey_sign">assinar</string>
+    <string name="app_subkey_log_in">iniciar sessão</string>
+    <string name="app_subkey_other">outros usos</string>
+
+    <!-- Beginning, and what is in the way. -->
+    <string name="app_same_as_before">Tudo continua igual.</string>
+    <string name="app_key_here_already">Já há uma chave neste celular.</string>
+    <string name="app_vault_here_already">Já há um cofre neste celular.</string>
+    <string name="app_vault_other_key">Essa chave não abre este cofre.</string>
+    <string name="app_vault_here_not_read">Não é possível ler o cofre deste celular.</string>
+    <string name="app_vault_not_created">Não foi possível criar o cofre.</string>
+    <string name="app_vault_not_set_aside">Não foi possível separar o cofre.</string>
+    <string name="app_vault_opens_now">O cofre já pode ser aberto. Não foi separado.</string>
+    <string name="app_would_forget">Não se sabe de quais dispositivos você tirou a permissão, então não é possível começar outro cofre. Para começar do zero, é preciso apagar os dados do KryptoPass nos ajustes do Android. As chaves deste celular também são apagadas.</string>
+    <string name="app_would_forget_vault">Não se sabe de quais dispositivos você tirou a permissão, então não é possível começar outro cofre. Para começar do zero, é preciso apagar os dados do KryptoPass nos ajustes do Android. Este cofre e as chaves deste celular também são apagados.</string>
+    <string name="app_no_vault_yet">Ainda não há um cofre.</string>
+    <string name="app_vault_back_up">Salvar um backup do cofre</string>
+    <string name="app_no_autofill">Este celular não permite preencher em outros apps.</string>
+    <string name="app_settings_unreadable">Ainda não é possível ler os ajustes.</string>
+    <string name="app_settings_not_reset">Não foi possível redefinir os ajustes.</string>
+    <string name="app_settings_first">Antes é preciso corrigir os ajustes.</string>
+    <string name="app_unconnected">Isto ainda não está disponível.</string>
+    <string name="app_scan">Escanear código</string>
+    <string name="app_scan_wrong">Este código QR não é de códigos de verificação.</string>
+
+    <!-- Devices and Sync. -->
+    <string name="app_sync_failed">Algo deu errado ao sincronizar. Haverá uma nova tentativa.</string>
+    <string name="app_sync_uncertified">Falta a sua chave autorizar os dois dispositivos. Ative a sincronização também no outro.</string>
+    <string name="app_other_device">Outro dispositivo</string>
+    <string name="app_unnamed_device">Dispositivo sem nome</string>
+    <string name="app_route_local">Rede local</string>
+    <string name="app_route_direct">Internet, direta</string>
+    <string name="app_route_relay">Internet, por um servidor intermediário</string>
+    <string name="app_connected">Conectado</string>
+    <string name="app_name_not_saved">Não foi possível salvar o nome.</string>
+    <string name="app_device_link">Vincular o dispositivo</string>
+    <string name="app_device_send_key">Enviar a sua chave</string>
+    <string name="app_device_unlink">Desvincular o dispositivo</string>
+
+    <!-- What a linked computer asks for. -->
+    <string name="app_approval_channel">Permissões para os seus PCs</string>
+    <string name="app_approval_channel_text">Quando um PC vinculado pede para usar uma chave.</string>
+    <string name="app_approval_who">Pedido por %1$s</string>
+    <string name="app_approval_key">Chave %1$s</string>
+    <string name="app_approval_no_reason">Não diz para que é.</string>
+    <string name="app_approval_asks_password">%1$s pede uma senha</string>
+    <string name="app_approval_asks">%1$s pede a sua permissão</string>
+    <string name="app_approval_public">Um PC pede a sua permissão</string>
+    <string name="app_approval_public_text">Desbloqueie o celular para ver.</string>
+    <string name="app_approval_a_device">Um dispositivo</string>
+    <string name="app_approval_send_title">Enviar uma senha</string>
+    <string name="app_approval_title">Dar permissão</string>
+    <string name="app_approval_password_text">Pede a senha de uma chave</string>
+    <string name="app_approval_text">Pede a sua permissão</string>
+    <string name="app_approval_for">Para quê</string>
+    <string name="app_approval_for_none">Não diz</string>
+    <string name="app_approval_by">Pedido por</string>
+    <string name="app_approval_key_label">Chave</string>
+    <string name="app_approval_owner">É de</string>
+    <string name="app_approval_owner_none">Nenhuma deste celular</string>
+    <string name="app_approval_host">O PC se chama</string>
+    <string name="app_approval_ends">Termina em %1$d s</string>
+    <plurals name="app_approval_ends_more">
+        <item quantity="one">Termina em %2$d s. Há mais %1$d esperando</item>
+        <item quantity="many">Termina em %2$d s. Há mais %1$d esperando</item>
+        <item quantity="other">Termina em %2$d s. Há mais %1$d esperando</item>
+    </plurals>
+    <string name="app_approval_allow">Permitir</string>
+    <string name="app_approval_deny">Recusar</string>
+    <string name="app_approval_allow_in">Permitir em %1$s</string>
+    <string name="app_approval_confirm">Confirme que é você</string>
+    <string name="app_approval_not_confirmed">Não foi confirmado que é você. Nada foi enviado.</string>
+    <string name="app_approval_send_to">Enviar a senha para %1$s</string>
+    <string name="app_approval_too_long">Esta senha é longa demais para ser enviada.</string>
+    <string name="app_approval_gone">O pedido terminou antes. Nada foi enviado.</string>
+
+    <!-- Filling in other apps. -->
+    <string name="app_close">Fechar</string>
+    <string name="app_fill_not">Não foi preenchido</string>
+    <string name="app_fill">Preencher</string>
+    <string name="app_fill_in">Preencher em %1$s</string>
+    <string name="app_fill_none">Você não tem contas salvas</string>
+    <string name="app_fill_of">De %1$s</string>
+    <string name="app_fill_others">De outros sites</string>
+    <string name="app_fill_foreign">Esta conta não é de %1$s</string>
+    <string name="app_fill_foreign_text">“%1$s” é de %2$s. Se %3$s estiver enganando você, vai ficar com a sua senha.</string>
+    <string name="app_fill_unknown_text">“%1$s” não diz de qual site é. Se %2$s estiver enganando você, vai ficar com a sua senha.</string>
+    <string name="app_fill_search">Buscar no cofre</string>
+    <string name="app_fill_no_vault">Você ainda não tem um cofre. Abra o KryptoPass para criá-lo.</string>
+    <string name="app_fill_trouble">Abra o KryptoPass para ver o que está acontecendo.</string>
+    <string name="app_fill_nothing">Esta conta não tem nada para colocar aqui.</string>
+    <string name="app_fill_no_saving">O KryptoPass ainda não salva contas de outros apps.</string>
+
+    <!-- The generator. -->
+    <string name="generator_universal">Universal</string>
+    <string name="generator_failed">Não foi possível gerar. Tente de novo.</string>
+    <string name="generator_too_complex">Essas opções não podem ser combinadas. Escolha um tamanho menor.</string>
+    <string name="generator_nothing_left">Não sobram caracteres suficientes. Tire algum de “Não usar”.</string>
+    <string name="generator_more_kinds">Escolha mais tipos de caracteres.</string>
+    <plurals name="generator_needed">
+        <item quantity="one">É preciso pelo menos %1$d caractere.</item>
+        <item quantity="many">São precisos pelo menos %1$d caracteres.</item>
+        <item quantity="other">São precisos pelo menos %1$d caracteres.</item>
+    </plurals>
+    <string name="generator_site_others">%1$s pede outros caracteres.</string>
+    <string name="generator_site_contradicts">As regras conhecidas de %1$s se contradizem.</string>
+    <string name="generator_site_no_pin">%1$s não aceita um PIN.</string>
+    <string name="generator_site_no_phrase">%1$s não aceita esta frase.</string>
+    <plurals name="generator_site_least">
+        <item quantity="one">%1$s pede pelo menos %2$d caractere.</item>
+        <item quantity="many">%1$s pede pelo menos %2$d caracteres.</item>
+        <item quantity="other">%1$s pede pelo menos %2$d caracteres.</item>
+    </plurals>
+    <plurals name="generator_site_most">
+        <item quantity="one">%1$s aceita no máximo %2$d caractere.</item>
+        <item quantity="many">%1$s aceita no máximo %2$d caracteres.</item>
+        <item quantity="other">%1$s aceita no máximo %2$d caracteres.</item>
+    </plurals>
+</resources>

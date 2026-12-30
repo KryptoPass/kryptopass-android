@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="en">
+    <string name="hosting_channel_name">Linked devices</string>
+    <string name="hosting_notification_title">KryptoPass accepts your devices</string>
+    <string name="hosting_notification_text">They can connect even with the app closed.</string>
+
+    <!-- Reason and LinkingFailure. -->
+    <string name="connection_another">Another connection is in progress. Wait for it to end.</string>
+    <string name="connection_lan_off">To connect over the local network, turn on “Local network with VPN”.</string>
+    <string name="connection_vpn_forbids">Your VPN settings don\'t allow connecting now.</string>
+    <string name="connection_lan_not_permitted">The permission to use the local network is missing.</string>
+    <string name="connection_not_found_in_lan">The device wasn\'t found on the local network.</string>
+    <string name="connection_not_found">The device wasn\'t found. Open KryptoPass on it and check that it has a connection.</string>
+    <string name="connection_connected_to">%1$s is connected now. Disconnect it first.</string>
+    <string name="connection_connected_to_other">Another device is connected now. Disconnect it first.</string>
+    <string name="connection_not_linked">That device is no longer linked.</string>
+    <string name="connection_something">Something went wrong. Try again.</string>
+    <string name="connection_no_key_here">This phone has no key. Create or receive one first.</string>
+    <string name="connection_withdrawn">Your key withdrew the permission from this phone.</string>
+    <string name="connection_syncs_with_nobody">You don\'t sync with any device.</string>
+    <string name="connection_sync_off_in">%1$s doesn\'t have syncing turned on.</string>
+    <string name="connection_sync_off_there">The other device doesn\'t have syncing turned on.</string>
+    <string name="connection_nobody_near">There are no devices nearby.</string>
+    <string name="connection_no_answer">The other device didn\'t answer.</string>
+    <string name="connection_key_not_here">This phone doesn\'t have that key.</string>
+    <string name="connection_already_sending">A key is already being sent.</string>
+    <string name="connection_cannot_receive_there">The other device can\'t receive keys now.</string>
+    <string name="connection_key_not_sent">Couldn\'t send the key.</string>
+    <string name="connection_key_gone">The key is no longer waiting. Send it again.</string>
+    <string name="connection_key_did_not_arrive">The key didn\'t arrive.</string>
+    <string name="connection_key_refused_there">The key wasn\'t accepted on the other device.</string>
+    <string name="connection_key_maybe_sent">It isn\'t known whether the key arrived properly. Check on the other device.</string>
+    <string name="connection_key_sent">The other device has the key now.</string>
+    <string name="connection_canceled_there">It was canceled on the other device.</string>
+    <string name="connection_key_not_accepted_in_time">Nobody accepted the key in time.</string>
+    <string name="connection_key_not_kept_there">The other device couldn\'t save the key.</string>
+    <string name="connection_sending_canceled">Sending canceled.</string>
+    <string name="connection_lost_while_sending">The connection was lost. Check on the other device whether the key arrived.</string>
+    <string name="connection_connection_lost">The connection was lost.</string>
+    <string name="connection_key_not_expected">Nobody was waiting for a key on this phone.</string>
+    <string name="connection_key_unusable">KryptoPass can\'t use the key that arrived.</string>
+    <string name="connection_key_timeout">Time ran out to receive the key.</string>
+    <string name="connection_key_damaged">The key arrived damaged.</string>
+    <string name="connection_key_incomplete">The key didn\'t arrive complete.</string>
+    <string name="connection_key_mismatch">This isn\'t the key that the other device offered.</string>
+    <string name="connection_key_without_password">The key has no password. Set one on the other device before sending it.</string>
+    <string name="connection_key_refused_here">You didn\'t accept the key.</string>
+    <string name="connection_canceled_on_leaving">It was canceled when you left KryptoPass.</string>
+    <string name="connection_canceled">Canceled.</string>
+    <string name="connection_key_kept">The key is saved.</string>
+    <string name="connection_key_kept_unknown_there">The key is saved, but the other device doesn\'t know it.</string>
+    <string name="connection_key_kept_not_checked">The key is saved, but it couldn\'t be verified.</string>
+    <string name="connection_key_maybe_kept">It isn\'t known whether the key was saved. Check in Keys.</string>
+    <string name="connection_key_not_kept">Couldn\'t save the key on this phone.</string>
+    <string name="connection_key_not_checked">Couldn\'t verify the key.</string>
+    <string name="connection_keys_unreadable">The keys on this phone can\'t be read.</string>
+    <string name="connection_key_already_here">This phone already has that key.</string>
+    <string name="connection_link_not_a_code">This isn\'t a KryptoPass code.</string>
+    <string name="connection_link_expired">The code expired. Start again with a new one.</string>
+    <string name="connection_link_unknown">This phone is no longer linked to that device. Link it again.</string>
+    <string name="connection_link_no_network">There is no connection. Connect the phone to the same network or to the Internet.</string>
+    <string name="connection_link_nobody_answered">The other device didn\'t answer in time.</string>
+    <string name="connection_link_refused_there">On the other device they said that the symbols aren\'t the same.</string>
+    <string name="connection_link_no_relay">The other device couldn\'t be reached over the Internet. Try on the same network.</string>
+    <string name="connection_link_damaged">This phone\'s linking data is damaged. Nothing was changed.</string>
+    <string name="connection_link_busy">KryptoPass is finishing something else. Try again in a few seconds.</string>
+    <string name="connection_link_broken">The connection with the other device was lost.</string>
+
+    <!-- What is compared when linking, in the order of the SAS catalog of Matrix. -->
+    <string-array name="sas_names">
+        <item>Dog</item>
+        <item>Cat</item>
+        <item>Lion</item>
+        <item>Horse</item>
+        <item>Unicorn</item>
+        <item>Pig</item>
+        <item>Elephant</item>
+        <item>Rabbit</item>
+        <item>Panda</item>
+        <item>Rooster</item>
+        <item>Penguin</item>
+        <item>Turtle</item>
+        <item>Fish</item>
+        <item>Octopus</item>
+        <item>Butterfly</item>
+        <item>Flower</item>
+        <item>Tree</item>
+        <item>Cactus</item>
+        <item>Mushroom</item>
+        <item>Globe</item>
+        <item>Moon</item>
+        <item>Cloud</item>
+        <item>Fire</item>
+        <item>Banana</item>
+        <item>Apple</item>
+        <item>Strawberry</item>
+        <item>Corn</item>
+        <item>Pizza</item>
+        <item>Cake</item>
+        <item>Heart</item>
+        <item>Smiley</item>
+        <item>Robot</item>
+        <item>Hat</item>
+        <item>Glasses</item>
+        <item>Spanner</item>
+        <item>Santa</item>
+        <item>Thumbs Up</item>
+        <item>Umbrella</item>
+        <item>Hourglass</item>
+        <item>Clock</item>
+        <item>Gift</item>
+        <item>Light Bulb</item>
+        <item>Book</item>
+        <item>Pencil</item>
+        <item>Paperclip</item>
+        <item>Scissors</item>
+        <item>Lock</item>
+        <item>Key</item>
+        <item>Hammer</item>
+        <item>Telephone</item>
+        <item>Flag</item>
+        <item>Train</item>
+        <item>Bicycle</item>
+        <item>Aeroplane</item>
+        <item>Rocket</item>
+        <item>Trophy</item>
+        <item>Ball</item>
+        <item>Guitar</item>
+        <item>Trumpet</item>
+        <item>Bell</item>
+        <item>Anchor</item>
+        <item>Headphones</item>
+        <item>Folder</item>
+        <item>Pin</item>
+    </string-array>
+</resources>

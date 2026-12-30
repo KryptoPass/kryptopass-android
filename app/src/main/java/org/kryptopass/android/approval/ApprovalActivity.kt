@@ -2,425 +2,74 @@ package org.kryptopass.android.approval
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.graphics.Color
 import android.os.Bundle
-import android.os.SystemClock
-import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
-import androidx.biometric.BiometricManager.Authenticators
-import androidx.biometric.BiometricPrompt
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import kotlin.coroutines.resume
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import org.kryptopass.android.ui.AppearancePreferences
-import org.kryptopass.android.ui.ButtonKind
-import org.kryptopass.android.ui.InlineMessage
-import org.kryptopass.android.ui.KdeTheme
-import org.kryptopass.android.ui.KryptoButton
-import org.kryptopass.android.ui.KryptoCard
-import org.kryptopass.android.ui.LocalKryptoColors
-import org.kryptopass.android.ui.MessageKind
-import org.kryptopass.android.security.authenticateKey
-import org.kryptopass.android.ui.PageBody
-import org.kryptopass.android.ui.PassphraseOption
-import org.kryptopass.android.vault.KeyPassphraseFailure
-import org.kryptopass.android.vault.KeyPassphrases
-import org.kryptopass.android.vault.storage.PassphraseEncoding
-import org.kryptopass.android.ui.SectionTitle
-import org.kryptopass.android.ui.SecurePassphraseField
+import androidx.compose.runtime.*
+import org.kryptopass.android.KryptoPassApplication
+import org.kryptopass.android.R
+import org.kryptopass.android.platform.Finger
+import org.kryptopass.android.platform.Questions
+import org.kryptopass.android.platform.guard
+import org.kryptopass.android.platform.textOf
+import org.kryptopass.screens.KryptoPassTheme
+import org.kryptopass.screens.R as Screens
 
-/**
- * Answers one approval request of a linked computer. It never opens the vault: confirming takes
- * device authentication, a passphrase is typed here or read from [KeyPassphrases] after this
- * request's own biometrics. When the request expires, is withdrawn or its session ends the screen closes and
- * nothing is sent.
- */
-class ApprovalActivity : AppCompatActivity() {
-    private var requestedId by mutableStateOf<String?>(null)
+/** The requests of the linked computers, one by one. It closes when none is left, whether or not they were answered. */
+class ApprovalActivity : ComponentActivity() {
+    private var chosen by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Always protected, whatever the screenshot preference says: a passphrase is typed here,
-        // and an overlay must not be able to pass a touch through to "Permitir" or "Enviar".
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        window.decorView.filterTouchesWhenObscured = true
-        requestedId = intent.getStringExtra(EXTRA_ID)
-        Log.i(TAG, "Approval: screen opened id=${requestedId?.take(8)}")
+        guard()
+        chosen = intent.getStringExtra(ID)
+        val services = (application as KryptoPassApplication).services
+        val desk = services.approvals.desk
         setContent {
-            KdeTheme(this, AppearancePreferences.theme(this), AppearancePreferences.dynamicColors(this)) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        ApprovalHost(
-                            activity = this@ApprovalActivity,
-                            requestedId = requestedId,
-                            onFinish = { finish() },
-                        )
-                    }
-                }
+            KryptoPassTheme(services.settings, onDark = { dark ->
+                val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(bars, bars)
+            }) {
+                val open by desk.requests.collectAsState()
+                val request = open.firstOrNull { it.id == chosen } ?: open.firstOrNull()
+                if (request == null) LaunchedEffect(Unit) { finish() }
+                // Nothing of one goes on to the next.
+                else key(request.id) { ApprovalPage(request, open.size - 1, services::keyOwner, { allow(desk, request) }, { type(desk, request) }, { desk.answer(request.id, Decision.Denied) }, ::finish) }
+                Questions.Host(this)
             }
         }
     }
+
+    /** @return what the person has to know, if it was not sent. */
+    private suspend fun allow(desk: ApprovalDesk, request: Request): String? =
+        if (Finger.show(textOf(R.string.app_approval_allow_in, request.computer), textOf(R.string.app_approval_confirm), null) !is Finger.Said.Yes) textOf(R.string.app_approval_not_confirmed)
+        else if (desk.answer(request.id, Decision.Approved)) null else GONE
+
+    private suspend fun type(desk: ApprovalDesk, request: Request): String? =
+        when (desk.typed(request.id) { Questions.password(textOf(R.string.app_approval_send_to, request.computer), textOf(Screens.string.ui_key_password), false, request.keyInfo.ifEmpty { null }) }) {
+            Typed.Sent, Typed.Cancelled -> null
+            Typed.Gone -> GONE
+            Typed.Unfit -> textOf(R.string.app_approval_too_long)
+        }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val next = intent.getStringExtra(EXTRA_ID) ?: return
-        // A new request never replaces the one on screen while it is open (the person may be typing);
-        // a tap on its notification does. The other ones follow when this one is answered.
-        val shown = requestedId?.let(ApprovalCenter::view)
-        if (shown == null || intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) requestedId = next
-    }
-
-    override fun onDestroy() {
-        Log.i(TAG, "Approval: screen closed")
-        super.onDestroy()
+        val desk = (application as KryptoPassApplication).services.approvals.desk
+        // A new one does not take the place of the one being answered, unless the person asks for it.
+        if (intent.getBooleanExtra(CHOSEN, false) || chosen?.let(desk::isOpen) != true) chosen = intent.getStringExtra(ID)
     }
 
     companion object {
-        private const val TAG = "KryptoPassApproval"
-        private const val EXTRA_ID = "org.kryptopass.approval.ID"
-        private const val EXTRA_FROM_NOTIFICATION = "org.kryptopass.approval.FROM_NOTIFICATION"
+        private const val ID = "org.kryptopass.approval.ID"
+        private const val CHOSEN = "org.kryptopass.approval.CHOSEN"
+        private val GONE get() = textOf(R.string.app_approval_gone)
 
-        fun intent(context: Context, idHex: String, fromNotification: Boolean = false): Intent =
-            Intent(context, ApprovalActivity::class.java)
-            .putExtra(EXTRA_ID, idHex)
-            .putExtra(EXTRA_FROM_NOTIFICATION, fromNotification)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        /** @param chosen the person touched its notification. */
+        internal fun intent(context: Context, id: String, chosen: Boolean): Intent =
+            Intent(context, ApprovalActivity::class.java).putExtra(ID, id).putExtra(CHOSEN, chosen).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 }
-
-@Composable
-private fun ApprovalHost(activity: AppCompatActivity, requestedId: String?, onFinish: () -> Unit) {
-    val requests by ApprovalCenter.requests.collectAsState()
-    // The asked request, or the next open one; with none left the screen closes.
-    val current = requests.firstOrNull { it.idHex == requestedId } ?: requests.firstOrNull()
-    LaunchedEffect(current == null) {
-        if (current == null) {
-            Log.i("KryptoPassApproval", "Approval: no open request left, closing screen")
-            onFinish()
-        }
-    }
-    if (current != null) {
-        // A fresh state per request: nothing typed for one request survives into another.
-        androidx.compose.runtime.key(current.idHex) {
-            ApprovalScreen(activity, current, pending = requests.size - 1)
-        }
-    }
-}
-
-@Composable
-private fun ApprovalScreen(activity: AppCompatActivity, request: ApprovalView, pending: Int) {
-    val colors = LocalKryptoColors.current
-    val scope = rememberCoroutineScope()
-    val passphrases = remember { KeyPassphrases(activity.applicationContext) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(request.idHex) {
-        while (true) {
-            now = SystemClock.elapsedRealtime()
-            delay(500)
-        }
-    }
-    val secondsLeft = ((request.expiresAtElapsed - now + 999) / 1000).coerceAtLeast(0)
-
-    fun answer(decision: Int, passphrase: ByteArray? = null): Boolean {
-        val sent = ApprovalCenter.respond(request.idHex, decision, passphrase)
-        if (!sent) message = "La petición ya no está abierta. No se envió nada."
-        return sent
-    }
-
-    PageBody {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            androidx.compose.material3.Icon(Icons.Outlined.Computer, contentDescription = null, tint = colors.accent)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    request.computerName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary,
-                )
-                Text(
-                    if (request.kind == ApprovalWire.KIND_PASSPHRASE) "Pide la contraseña de una clave" else "Pide tu aprobación",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-        KryptoCard {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (request.requester.isNotBlank()) Detail("Solicitado por", request.requester)
-                if (request.keyInfo.isNotBlank()) Detail("Clave", request.keyInfo, monospace = true)
-                Detail("Operación", request.description.ifBlank { "Sin descripción" })
-                Text(
-                    "Caduca en $secondsLeft s" + if (pending > 0) " · $pending más pendiente(s)" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-        message?.let { InlineMessage(it, kind = MessageKind.Warning) }
-        if (request.kind == ApprovalWire.KIND_CONFIRM) {
-            KryptoButton("Permitir", Icons.Outlined.Check, enabled = !busy, busy = busy, kind = ButtonKind.Primary) {
-                busy = true
-                scope.launch {
-                    Log.i("KryptoPassApproval", "Approval: confirm stage=device_auth id=${request.idHex.take(8)}")
-                    val ok = authenticateDevice(activity, request.computerName)
-                    if (ok) {
-                        answer(ApprovalWire.DECISION_APPROVED)
-                    } else {
-                        Log.i("KryptoPassApproval", "Approval: confirm not authenticated id=${request.idHex.take(8)}")
-                        message = "No se confirmó tu identidad. Puedes volver a intentarlo."
-                    }
-                    busy = false
-                }
-            }
-        } else {
-            PassphraseAnswer(activity, request, passphrases, busy, onBusy = { busy = it }, onMessage = { message = it }, answer = ::answer)
-        }
-        KryptoButton("Denegar", Icons.Outlined.Block, enabled = !busy, kind = ButtonKind.Danger) {
-            answer(ApprovalWire.DECISION_DENIED)
-        }
-        Text(
-            "Si no respondes, el equipo pedirá la confirmación en su propia pantalla.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-        )
-    }
-}
-
-@Composable
-private fun PassphraseAnswer(
-    activity: AppCompatActivity,
-    request: ApprovalView,
-    passphrases: KeyPassphrases,
-    busy: Boolean,
-    onBusy: (Boolean) -> Unit,
-    onMessage: (String?) -> Unit,
-    answer: (Int, ByteArray?) -> Boolean,
-) {
-    val scope = rememberCoroutineScope()
-    val id = request.idHex.take(8)
-    // Only the passphrase of a key held on this phone may be kept or read back: the keygrip is
-    // matched against the local certificates, never against a name or the description sent.
-    val resolved by produceState<Pair<Boolean, String?>>(false to null, request.keyInfo) {
-        val fingerprint = withContext(Dispatchers.IO) { passphrases.fingerprintFor(request.keyInfo) }
-        Log.i("KryptoPassApproval", "Approval: key lookup id=$id held=${fingerprint != null}")
-        value = true to fingerprint
-    }
-    if (!resolved.first) return
-    val fingerprint = resolved.second
-    var stored by remember(fingerprint) { mutableStateOf(fingerprint != null && passphrases.hasSaved(fingerprint)) }
-    var permitted by remember(fingerprint) {
-        mutableStateOf(fingerprint != null && passphrases.isComputerAllowed(fingerprint, request.deviceIdHex))
-    }
-    var typing by remember(fingerprint) { mutableStateOf(!stored) }
-    var keep by remember { mutableStateOf(false) }
-    var permit by remember { mutableStateOf(false) }
-    // Not saveable: a passphrase never goes to saved instance state.
-    val field = remember { TextFieldState() }
-    DisposableEffect(Unit) { onDispose { field.clearText() } }
-    val stillOpen = { ApprovalCenter.view(request.idHex) != null }
-
-    if (fingerprint != null && stored && !typing) {
-        if (!permitted) {
-            PassphraseOption("Permitir en este equipo", "${request.computerName} podrá pedirla; cada envío exige tu huella.",
-                permit, !busy) { permit = it }
-        }
-        KryptoButton("Enviar contraseña guardada", Icons.Outlined.Key, enabled = !busy && (permitted || permit), busy = busy, kind = ButtonKind.Primary) {
-            onBusy(true)
-            scope.launch {
-                Log.i("KryptoPassApproval", "Approval: stored passphrase stage=read id=$id permitted=$permitted permit=$permit")
-                try {
-                    val passphrase = passphrases.forApproval(
-                        fingerprint, request.keyInfo, request.deviceIdHex, request.computerName,
-                        authorizeComputer = permit,
-                        authenticate = { crypto -> authenticateKey(activity, crypto, "Enviar la contraseña a ${request.computerName}") },
-                        stillAllowed = stillOpen,
-                    )
-                    try {
-                        answer(ApprovalWire.DECISION_PASSPHRASE, passphrase)
-                    } finally {
-                        passphrase.fill(0)
-                    }
-                } catch (failure: KeyPassphraseFailure) {
-                    Log.i("KryptoPassApproval", "Approval: stored passphrase not sent id=$id reason=${failure.reason}")
-                    when (failure.reason) {
-                        KeyPassphraseFailure.Reason.NOT_SAVED -> { stored = false; typing = true }
-                        KeyPassphraseFailure.Reason.NOT_ALLOWED -> permitted = false
-                        else -> Unit
-                    }
-                    onMessage(if (failure.reason == KeyPassphraseFailure.Reason.CANCELLED) "No se confirmó tu identidad. Puedes volver a intentarlo." else failure.message)
-                } finally {
-                    onBusy(false)
-                }
-            }
-        }
-        KryptoButton("Escribir la contraseña", Icons.Outlined.Key, enabled = !busy) { typing = true }
-        return
-    }
-
-    fun submit() {
-        if (busy || field.text.isEmpty()) return
-        val text = field.text
-        val chars = CharArray(text.length) { text[it] }
-        field.clearText()
-        val bytes = PassphraseEncoding.bytes(chars)
-        if (bytes.isEmpty() || bytes.size > ApprovalWire.MAX_PASSPHRASE_BYTES) {
-            bytes.fill(0)
-            chars.fill('\u0000')
-            onMessage("La contraseña debe tener entre 1 y 1024 bytes.")
-            return
-        }
-        onBusy(true)
-        if (!keep || fingerprint == null) {
-            try {
-                answer(ApprovalWire.DECISION_PASSPHRASE, bytes)
-            } finally {
-                bytes.fill(0)
-                chars.fill('\u0000')
-                onBusy(false)
-            }
-            return
-        }
-        // Kept first, then sent: sending closes this screen, which would cancel the biometric prompt.
-        // Whatever happens with keeping it, the typed passphrase is still sent: the copy of the key
-        // on the computer may have another passphrase than the copy on this phone.
-        val appContext = activity.applicationContext
-        scope.launch {
-            try {
-                Log.i("KryptoPassApproval", "Approval: remember passphrase stage=start id=$id")
-                val saved = try {
-                    passphrases.remember(
-                        fingerprint, chars, useForVault = null,
-                        authenticate = { crypto -> authenticateKey(activity, crypto, "Guardar la contraseña de esta clave") },
-                        computer = request.deviceIdHex to request.computerName,
-                        keyInfo = request.keyInfo,
-                        stillAllowed = stillOpen,
-                    )
-                    null
-                } catch (failure: KeyPassphraseFailure) {
-                    failure
-                }
-                Log.i("KryptoPassApproval", "Approval: remember passphrase stage=done ok=${saved == null} reason=${saved?.reason} id=$id")
-                val sent = answer(ApprovalWire.DECISION_PASSPHRASE, bytes)
-                if (sent) {
-                    android.widget.Toast.makeText(
-                        appContext,
-                        when (saved?.reason) {
-                            null -> "Contraseña enviada y guardada para esta clave"
-                            KeyPassphraseFailure.Reason.WRONG_PASSPHRASE -> "Enviada. No se guardó: no abre la clave de este teléfono"
-                            else -> "Contraseña enviada, pero no se guardó"
-                        },
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            } finally {
-                bytes.fill(0)
-                chars.fill('\u0000')
-                onBusy(false)
-            }
-        }
-    }
-
-    SecurePassphraseField(field, enabled = !busy, label = "Contraseña de la clave", onSubmit = ::submit)
-    if (fingerprint != null) {
-        PassphraseOption("Recordar para esta clave", "Permite a ${request.computerName} pedirla; cada envío exige tu huella.",
-            keep, !busy) { keep = it }
-    }
-    KryptoButton("Enviar contraseña", Icons.AutoMirrored.Outlined.Send, enabled = !busy, busy = busy, kind = ButtonKind.Primary, onClick = ::submit)
-    if (stored) KryptoButton("Usar la contraseña guardada", Icons.Outlined.Key, enabled = !busy) { typing = false }
-}
-
-@Composable
-private fun Detail(label: String, value: String, monospace: Boolean = false) {
-    val colors = LocalKryptoColors.current
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textPrimary,
-            fontFamily = if (monospace) FontFamily.Monospace else null,
-        )
-    }
-}
-
-/** Biometrics or the screen lock, no key involved: what "Permitir" needs. */
-private suspend fun authenticateDevice(activity: AppCompatActivity, computer: String): Boolean =
-    suspendCancellableCoroutine { continuation ->
-        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                Log.i("KryptoPassApproval", "Approval: device authentication succeeded type=${result.authenticationType}")
-                if (continuation.isActive) continuation.resume(true)
-            }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                Log.w("KryptoPassApproval", "Approval: device authentication error code=$errorCode")
-                if (continuation.isActive) continuation.resume(false)
-            }
-        })
-        continuation.invokeOnCancellation { prompt.cancelAuthentication() }
-        // Before Android 11 the screen lock can only be combined with weak biometrics.
-        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL
-        } else {
-            Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL
-        }
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Permitir en $computer")
-            .setSubtitle("Confirma que eres tú")
-            .setAllowedAuthenticators(authenticators)
-            .build()
-        try {
-            prompt.authenticate(info)
-        } catch (failure: Exception) {
-            Log.w("KryptoPassApproval", "Approval: device authentication could not start reason=${failure.javaClass.simpleName}")
-            if (continuation.isActive) continuation.resume(false)
-        }
-    }

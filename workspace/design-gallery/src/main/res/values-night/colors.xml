@@ -1,0 +1,4 @@
+<resources>
+    <!-- The background of Breeze's windows, before anything is drawn. -->
+    <color name="window">#202326</color>
+</resources>

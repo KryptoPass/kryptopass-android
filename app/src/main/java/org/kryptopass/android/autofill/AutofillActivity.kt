@@ -2,288 +2,165 @@ package org.kryptopass.android.autofill
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.service.autofill.Dataset
-import android.service.autofill.FillResponse
 import android.util.Log
+import android.view.View
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
-import android.widget.RemoteViews
-import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.IntentCompat
-import java.util.Locale
+import androidx.lifecycle.lifecycleScope
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.kryptopass.android.KryptoPassApplication
 import org.kryptopass.android.R
-import org.kryptopass.android.security.ScreenCapturePreferences
-import org.kryptopass.android.ui.AppearancePreferences
-import org.kryptopass.android.ui.EmptyState
-import org.kryptopass.android.ui.EmptyStateAction
-import org.kryptopass.android.ui.KdeTheme
-import org.kryptopass.android.ui.KryptoRowCard
-import org.kryptopass.android.ui.LocalKryptoColors
-import org.kryptopass.android.ui.LocalUnlockGate
-import org.kryptopass.android.ui.PageList
-import org.kryptopass.android.ui.SearchField
-import org.kryptopass.android.ui.SectionTitle
-import org.kryptopass.android.ui.UnlockGateHost
-import org.kryptopass.android.ui.VaultSyncBridgeProvider
-import org.kryptopass.android.ui.rememberUnlockGate
-import org.kryptopass.android.vault.LocalVaultController
-import org.kryptopass.android.vault.LocalVaultEntry
+import org.kryptopass.android.platform.Questions
+import org.kryptopass.android.platform.guard
+import org.kryptopass.android.platform.textOf
+import org.kryptopass.android.services.AppServices
+import org.kryptopass.android.start.Start
+import org.kryptopass.android.services.outcome
+import org.kryptopass.autofill.Asker
+import org.kryptopass.autofill.LoginForm
+import org.kryptopass.keystore.KeyList
+import org.kryptopass.screens.KryptoPassTheme
+import org.kryptopass.screens.api.Outcome
+import org.kryptopass.vault.VaultEntry
 
 /**
- * Started by the system when the person taps "KryptoPass" on a login form of another app. It has
- * its own vault session: unlock (passphrase and biometrics, as in the app), pick an entry, return
- * its values to the system and lock again. Leaving the screen cancels and locks.
+ * Opens over the app that asked, when the person touches a suggestion. If the vault is closed it asks for it to be opened,
+ * for the whole app as always. With the account already chosen nothing else is seen. Leaving it is giving up.
  */
-class AutofillActivity : AppCompatActivity() {
-    private var controller: LocalVaultController? = null
+class AutofillActivity : ComponentActivity() {
+    internal sealed interface Stage {
+        data object Working : Stage
+        data class Choosing(val fitting: List<Fitting>, val others: List<VaultEntry>) : Stage
+        data class Problem(val text: String) : Stage
+    }
+
+    private val services: AppServices get() = (application as KryptoPassApplication).services
+    private lateinit var asker: Asker
+    private lateinit var users: List<AutofillId>
+    private lateinit var passwords: List<AutofillId>
+    private lateinit var codes: List<AutofillId>
+    private var stage by mutableStateOf<Stage>(Stage.Working)
+    private var working: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        ScreenCapturePreferences.applyToWindow(this, window)
+        guard()
         setResult(RESULT_CANCELED)
-        // This screen never asks to be autofilled itself: that would cancel the request it answers.
-        window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-
-        val usernameIds = IntentCompat.getParcelableArrayListExtra(intent, EXTRA_USERNAME_IDS, AutofillId::class.java).orEmpty()
-        val passwordIds = IntentCompat.getParcelableArrayListExtra(intent, EXTRA_PASSWORD_IDS, AutofillId::class.java).orEmpty()
-        val requester = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
-        val webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
-        if (usernameIds.isEmpty() && passwordIds.isEmpty()) {
-            Log.w(TAG, "Autofill screen opened without fields, closing")
-            finish()
-            return
-        }
-        Log.i(TAG, "Autofill screen opened package=$requester domain=$webDomain usernames=${usernameIds.size} passwords=${passwordIds.size}")
-
-        val vault = LocalVaultController(applicationContext).also { controller = it }
+        // If it asked to be filled in itself, it would cancel what it is answering.
+        window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        val who = intent.getStringArrayExtra(ASKER)?.let(Asker::unpack)
+        users = ids(USERS); passwords = ids(PASSWORDS); codes = ids(CODES)
+        if (who == null || (users + passwords + codes).isEmpty()) { Log.w(TAG, "Opened without a form"); finish(); return }
+        asker = who
+        val item = intent.getStringExtra(ITEM)?.let(UUID::fromString)
         setContent {
-            KdeTheme(this, AppearancePreferences.theme(this), AppearancePreferences.dynamicColors(this)) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    AutofillPicker(
-                        controller = vault,
-                        requester = requester,
-                        webDomain = webDomain,
-                        onPick = { entry -> fill(entry, usernameIds, passwordIds) },
-                        onCancel = { finish() },
-                    )
-                }
+            KryptoPassTheme(services.settings, onDark = { dark ->
+                val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(bars, bars)
+            }) {
+                AutofillPage(stage, name(), ::finish, ::pick)
+                Questions.Host(this)
             }
         }
+        work { open(item) }
+        lifecycleScope.launch {
+            // Locked while it was choosing: nothing of the vault stays in sight.
+            services.repository.content.filterNotNull().first()
+            services.repository.content.first { it == null }
+            finish()
+        }
     }
 
-    /** Leaving the screen (home, recents, another app) drops the request; the vault locks in onDestroy. */
+    private fun ids(name: String) = IntentCompat.getParcelableArrayListExtra(intent, name, AutofillId::class.java).orEmpty()
+
+    /** One thing at a time: two touches do not answer twice. */
+    private fun work(what: suspend () -> Unit) {
+        if (working?.isActive == true) return
+        working = lifecycleScope.launch { what() }
+    }
+
+    private suspend fun open(item: UUID?) {
+        val keystore = services.keystore
+        val start = services.watch.state.first { it != Start.Reading }
+        if (start is Start.Empty) { stage = Stage.Problem(textOf(R.string.app_fill_no_vault)); return }
+        val key = (keystore.load() as? KeyList.Ready)?.keys?.find { it.fingerprint == services.watch.vaultKey.value }
+        if (start !is Start.Ready || key == null) { stage = Stage.Problem(textOf(R.string.app_fill_trouble)); return }
+        when (val opened = keystore.unlock(key).outcome()) {
+            is Outcome.Done -> services.refreshFinger()
+            is Outcome.Failed -> { stage = Stage.Problem(opened.reason); return }
+            Outcome.Cancelled -> { Log.i(TAG, "Not opened"); finish(); return }
+        }
+        val content = withTimeoutOrNull(READING) { services.repository.content.filterNotNull().first() }
+        if (content == null) { stage = Stage.Problem(textOf(R.string.app_vault_not_read)); return }
+        val logins = content.logins()
+        val fitting = logins.fitting(asker)
+        // It has to go on being of whom it was offered to.
+        val chosen = item?.let { id -> fitting.firstOrNull { it.entry.id == id } }
+        if (chosen != null) fill(chosen.entry)
+        else stage = Stage.Choosing(fitting, logins - fitting.map { it.entry }.toSet())
+    }
+
+    private fun pick(entry: VaultEntry) = work { fill(entry) }
+
+    private suspend fun fill(entry: VaultEntry) {
+        val values = when (val read = services.repository.values(entry, users.isNotEmpty(), passwords.isNotEmpty(), codes.isNotEmpty()).outcome()) {
+            is Outcome.Done -> read.value
+            is Outcome.Failed -> { stage = Stage.Problem(read.reason); return }
+            Outcome.Cancelled -> { finish(); return }
+        }
+        if (values.isEmpty) { stage = Stage.Problem(textOf(R.string.app_fill_nothing)); return }
+        // The newer way needs Android 13.
+        @Suppress("DEPRECATION") val dataset = Dataset.Builder(FillService.row(this, entry.name, entry.user.orEmpty()))
+        for ((fields, value) in listOf(users to values.user, passwords to values.password, codes to values.code)) {
+            @Suppress("DEPRECATION") if (!value.isNullOrEmpty()) fields.forEach { dataset.setValue(it, AutofillValue.forText(value)) }
+        }
+        Log.i(TAG, "Filled user=${!values.user.isNullOrEmpty()} password=${!values.password.isNullOrEmpty()} code=${!values.code.isNullOrEmpty()}")
+        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset.build())
+            // Android uses it once and keeps nothing: the next time it is asked for here again.
+            .putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true))
+        finish()
+    }
+
+    private fun name(): String = when (val who = asker) {
+        is Asker.Site -> who.page.address
+        is Asker.App -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(who.packageName, 0)).toString() }.getOrDefault(who.packageName)
+    }
+
     override fun onStop() {
         super.onStop()
-        // Already finishing (a pick sets the result first): finishing again would send the result twice and crash.
         if (!isChangingConfigurations && !isFinishing) finish()
-    }
-
-    override fun onDestroy() {
-        controller?.close()
-        controller = null
-        Log.i(TAG, "Autofill screen closed, vault session locked")
-        super.onDestroy()
-    }
-
-    private fun fill(entry: LocalVaultEntry, usernameIds: List<AutofillId>, passwordIds: List<AutofillId>) {
-        val presentation = RemoteViews(packageName, R.layout.autofill_unlock_item).apply {
-            setTextViewText(R.id.autofill_title, entry.title.ifBlank { getString(R.string.autofill_untitled) })
-            setTextViewText(R.id.autofill_subtitle, entry.username)
-        }
-        @Suppress("DEPRECATION")
-        val dataset = Dataset.Builder(presentation)
-        var filled = 0
-        if (entry.username.isNotEmpty()) {
-            usernameIds.forEach { @Suppress("DEPRECATION") dataset.setValue(it, AutofillValue.forText(entry.username)); filled++ }
-        }
-        if (entry.password.isNotEmpty()) {
-            passwordIds.forEach { @Suppress("DEPRECATION") dataset.setValue(it, AutofillValue.forText(entry.password)); filled++ }
-        }
-        if (filled == 0) {
-            Log.i(TAG, "Autofill pick has nothing for these fields")
-            Toast.makeText(this, R.string.autofill_nothing_to_fill, Toast.LENGTH_SHORT).show()
-            return
-        }
-        Log.i(TAG, "Autofill dataset returned fields=$filled")
-        // The authentication was declared on the whole response, so the answer is a response holding the dataset.
-        val answer = FillResponse.Builder().addDataset(dataset.build()).build()
-        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, answer))
-        finish()
     }
 
     companion object {
         private const val TAG = "KryptoPassAutofill"
-        private const val EXTRA_USERNAME_IDS = "org.kryptopass.autofill.USERNAME_IDS"
-        private const val EXTRA_PASSWORD_IDS = "org.kryptopass.autofill.PASSWORD_IDS"
-        private const val EXTRA_PACKAGE = "org.kryptopass.autofill.PACKAGE"
-        private const val EXTRA_WEB_DOMAIN = "org.kryptopass.autofill.WEB_DOMAIN"
+        private const val ASKER = "org.kryptopass.autofill.ASKER"
+        private const val USERS = "org.kryptopass.autofill.USERS"
+        private const val PASSWORDS = "org.kryptopass.autofill.PASSWORDS"
+        private const val CODES = "org.kryptopass.autofill.CODES"
+        private const val ITEM = "org.kryptopass.autofill.ITEM"
+        private val READING = 20.seconds
 
-        fun intent(context: Context, form: AutofillForm): Intent = Intent(context, AutofillActivity::class.java)
-            .putParcelableArrayListExtra(EXTRA_USERNAME_IDS, ArrayList(form.usernameIds))
-            .putParcelableArrayListExtra(EXTRA_PASSWORD_IDS, ArrayList(form.passwordIds))
-            .putExtra(EXTRA_PACKAGE, form.packageName)
-            .putExtra(EXTRA_WEB_DOMAIN, form.webDomain)
-    }
-}
-
-@Composable
-private fun AutofillPicker(
-    controller: LocalVaultController,
-    requester: String,
-    webDomain: String?,
-    onPick: (LocalVaultEntry) -> Unit,
-    onCancel: () -> Unit,
-) {
-    val context = LocalContext.current
-    val snapshot by controller.state.collectAsState()
-    val gate = rememberUnlockGate(controller)
-    var attached by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
-    val origin = webDomain ?: requester
-    val hasKey = snapshot.key != null
-
-    // The vault of this phone, as the app opens it: only once its identity exists.
-    LaunchedEffect(snapshot.ready, hasKey) {
-        if (!snapshot.ready || !hasKey || attached) return@LaunchedEffect
-        VaultSyncBridgeProvider.get(context.applicationContext).repository { repository ->
-            if (repository == null) {
-                Log.w("KryptoPassAutofill", "Vault repository unavailable")
-                failure = "No se pudo abrir la bóveda de este teléfono."
-            } else {
-                controller.attachVault(repository) { attached = true }
-            }
-        }
-    }
-    LaunchedEffect(attached) {
-        if (attached) gate.requestUnlock("Desbloquea para rellenar en $origin") {}
-    }
-    CompositionLocalProvider(LocalUnlockGate provides gate, org.kryptopass.android.ui.LocalPassphraseAutofillable provides false) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            val message = failure
-            when {
-                message != null -> EmptyState(
-                    "Autorrelleno no disponible", message, icon = Icons.Outlined.Lock, error = true,
-                    action = EmptyStateAction("Cerrar", Icons.Outlined.Close, primary = true, onClick = onCancel),
-                )
-                snapshot.ready && !hasKey -> EmptyState(
-                    "Aún no hay bóveda", "Abre KryptoPass para crear o importar tu clave y después vuelve a intentarlo.",
-                    icon = Icons.Outlined.Lock,
-                    action = EmptyStateAction("Cerrar", Icons.Outlined.Close, primary = true, onClick = onCancel),
-                )
-                !snapshot.unlocked -> EmptyState(
-                    "KryptoPass está bloqueado", "Desbloquea para elegir la credencial que se rellenará en $origin.",
-                    icon = Icons.Outlined.Lock, busy = !attached || snapshot.busy,
-                    action = EmptyStateAction("Desbloquear", Icons.Outlined.LockOpen, primary = true, enabled = attached && !snapshot.busy) {
-                        gate.requestUnlock("Desbloquea para rellenar en $origin") {}
-                    },
-                    secondaryAction = EmptyStateAction("Cancelar", Icons.Outlined.Close, onClick = onCancel),
-                )
-                else -> EntryChooser(snapshot.entries, requester, webDomain, query, { query = it }, onPick, onCancel)
-            }
-        }
-        UnlockGateHost(gate, controller)
-    }
-}
-
-@Composable
-private fun EntryChooser(
-    entries: List<LocalVaultEntry>,
-    requester: String,
-    webDomain: String?,
-    query: String,
-    onQuery: (String) -> Unit,
-    onPick: (LocalVaultEntry) -> Unit,
-    onCancel: () -> Unit,
-) {
-    val extended = LocalKryptoColors.current
-    val logins = remember(entries) { AutofillMatching.candidates(entries) }
-    val (matching, others) = remember(logins, requester, webDomain) {
-        logins.partition { AutofillMatching.matches(it, requester, webDomain) }
-    }
-    val needle = query.trim().lowercase(Locale.ROOT)
-    fun visible(list: List<LocalVaultEntry>) = if (needle.isEmpty()) list else list.filter { entry ->
-        entry.title.lowercase(Locale.ROOT).contains(needle) || entry.username.lowercase(Locale.ROOT).contains(needle) ||
-            entry.urls.any { it.lowercase(Locale.ROOT).contains(needle) }
-    }
-    val shownMatching = visible(matching).sortedBy { it.title.lowercase(Locale.ROOT) }
-    val shownOthers = visible(others).sortedBy { it.title.lowercase(Locale.ROOT) }
-
-    PageList {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Elegir credencial", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = extended.textPrimary)
-                if (webDomain != null) Text("Sitio: $webDomain", style = MaterialTheme.typography.bodyMedium, color = extended.textSecondary)
-                Text("App: $requester", style = MaterialTheme.typography.bodySmall, color = extended.textSecondary)
-            }
-        }
-        item { SearchField(query, placeholder = "Buscar credenciales", onValue = onQuery) }
-        if (logins.isEmpty()) {
-            item {
-                EmptyState(
-                    "Sin credenciales", "La bóveda no tiene inicios de sesión que se puedan rellenar.", icon = Icons.Outlined.Key,
-                    action = EmptyStateAction("Cerrar", Icons.Outlined.Close, primary = true, onClick = onCancel),
-                )
-            }
-        }
-        if (shownMatching.isNotEmpty()) {
-            item { SectionTitle("Sugeridas para ${webDomain ?: requester}") }
-        }
-        items(shownMatching, key = { "m-" + it.id }) { EntryRow(it, onPick) }
-        if (shownOthers.isNotEmpty()) {
-            item { SectionTitle(if (shownMatching.isEmpty()) "Todas las credenciales" else "Otras credenciales") }
-        }
-        items(shownOthers, key = { "o-" + it.id }) { EntryRow(it, onPick) }
-    }
-}
-
-@Composable
-private fun EntryRow(entry: LocalVaultEntry, onPick: (LocalVaultEntry) -> Unit) {
-    val extended = LocalKryptoColors.current
-    KryptoRowCard(onClick = { onPick(entry) }) {
-        Icon(Icons.Outlined.Key, null, tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f)) {
-            Text(entry.title.ifBlank { "Sin título" }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-                color = extended.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = entry.username.ifEmpty { entry.urls.firstOrNull().orEmpty() }
-            if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = extended.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        internal fun intent(context: Context, form: LoginForm<AutofillId>, item: UUID?): Intent = Intent(context, AutofillActivity::class.java)
+            .putExtra(ASKER, form.asker.pack())
+            .putParcelableArrayListExtra(USERS, ArrayList(form.users)).putParcelableArrayListExtra(PASSWORDS, ArrayList(form.passwords))
+            .putParcelableArrayListExtra(CODES, ArrayList(form.codes)).putExtra(ITEM, item?.toString())
     }
 }

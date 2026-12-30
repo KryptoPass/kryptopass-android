@@ -1,0 +1,15 @@
+syntax = "proto2";
+
+package kryptopass.settings;
+
+option java_package = "org.kryptopass.settings.wire";
+
+// Sealed by :kp-sealed-file, like the settings. Times are in milliseconds.
+message RemindersContent {
+  optional int64 vault_saved = 1;
+  map<string, int64> keys_saved = 2;
+  optional uint32 pulled_to_end = 3;
+  optional uint32 pulled_to_start = 4;
+  // The profile of the generator last chosen for each kind of secret.
+  map<string, string> languages = 5;
+}

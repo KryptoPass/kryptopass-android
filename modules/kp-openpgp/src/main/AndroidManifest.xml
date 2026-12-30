@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- To look for a key in the key server. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

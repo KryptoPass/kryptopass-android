@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scanner_torch_on">Turn on the flashlight</string>
+    <string name="qr_scanner_torch_off">Turn off the flashlight</string>
+    <string name="qr_scanner_denied">No permission to use the camera.</string>
+    <string name="qr_scanner_allow">Allow</string>
+    <string name="qr_scanner_settings">Open settings</string>
+    <string name="qr_scanner_code">QR code</string>
+    <string name="qr_scanner_searching">searching</string>
+    <string name="qr_scanner_zooming">zooming in</string>
+    <string name="qr_scanner_read">read</string>
+</resources>

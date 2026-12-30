@@ -63,8 +63,8 @@ la biometría de un dispositivo físico.
 - La revisión independiente, la validación en hardware y la firma de APK
   release siguen pendientes.
 
-Consulta [docs/android-security-foundation.md](docs/android-security-foundation.md)
-y [docs/android-security-progress.md](docs/android-security-progress.md) para el
+Consulta [workspace/docs/android-security-foundation.md](workspace/docs/android-security-foundation.md)
+y [workspace/docs/android-security-progress.md](workspace/docs/android-security-progress.md) para el
 detalle y las evidencias.
 
 ## Respuesta

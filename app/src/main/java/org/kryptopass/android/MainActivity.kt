@@ -1,48 +1,55 @@
 package org.kryptopass.android
 
-import android.content.SharedPreferences
 import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.color.DynamicColors
-import org.kryptopass.android.ui.KryptoPassApp
-import org.kryptopass.android.ui.DeviceBackendBridgeProvider
-import org.kryptopass.android.ui.Page
-import org.kryptopass.android.ui.UiRoute
-import org.kryptopass.android.security.ScreenCapturePreferences
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import org.kryptopass.android.platform.Questions
+import org.kryptopass.android.platform.withoutOverlays
+import org.kryptopass.android.services.Viewfinder
+import org.kryptopass.screens.KryptoPassScreens
+import org.kryptopass.screens.KryptoPassTheme
+import org.kryptopass.settings.SettingsState
 
-class MainActivity : AppCompatActivity() {
-    private val screenCaptureListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == ScreenCapturePreferences.KEY_ALLOW_SCREENSHOTS) {
-            ScreenCapturePreferences.applyToWindow(this, window)
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        DeviceBackendBridgeProvider.get(applicationContext)?.resumeConnections()
-        org.kryptopass.android.pairing.HostingService.applyChoice(applicationContext)
-    }
-
+/** The window of the app: everything in it is drawn by :screens over the services of [KryptoPassApplication]. */
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        DynamicColors.applyToActivityIfAvailable(this)
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        ScreenCapturePreferences.applyToWindow(this, window)
-        ScreenCapturePreferences.preferences(this).registerOnSharedPreferenceChangeListener(screenCaptureListener)
-
-        val page = Page.entries.firstOrNull { it.name == intent.getStringExtra("preview.page") } ?: Page.VAULT
-        val reference = intent.getStringExtra("preview.reference").orEmpty()
-        val context = intent.getStringExtra("preview.context").orEmpty()
-
+        withoutOverlays()
+        val services = (application as KryptoPassApplication).services
+        // Born forbidden, and it follows what is on the disk, not what is being chosen.
+        allowCaptures(false)
+        lifecycleScope.launch { services.keptSettings.map { it.values.privacy.captures }.distinctUntilChanged().collect(::allowCaptures) }
         setContent {
-            KryptoPassApp(initialRoute = UiRoute(page, reference = reference, context = context))
+            // Some milliseconds, so that the wrong looks are never seen.
+            if (services.keptSettings.collectAsState().value == SettingsState.Loading) return@setContent
+            Box(if (Questions.covers(this)) Modifier.focusProperties { onEnter = { cancelFocusChange() } }.clearAndSetSemantics {} else Modifier) {
+                KryptoPassScreens(services, { modifier, held, found -> Viewfinder(modifier, held, found) }, onDark = { dark ->
+                    val transparent = Color.Transparent.toArgb()
+                    val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
+                    enableEdgeToEdge(style, style)
+                    window.isNavigationBarContrastEnforced = false
+                })
+            }
+            KryptoPassTheme(services.settings) { Questions.Host(this) }
         }
     }
 
-    override fun onDestroy() {
-        ScreenCapturePreferences.preferences(this).unregisterOnSharedPreferenceChangeListener(screenCaptureListener)
-        super.onDestroy()
+    /** Also hides it from the list of recent apps. */
+    private fun allowCaptures(allowed: Boolean) {
+        if (allowed) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 }

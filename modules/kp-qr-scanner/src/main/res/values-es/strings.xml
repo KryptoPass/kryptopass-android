@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scanner_torch_on">Encender la linterna</string>
+    <string name="qr_scanner_torch_off">Apagar la linterna</string>
+    <string name="qr_scanner_denied">Sin permiso para usar la cámara.</string>
+    <string name="qr_scanner_allow">Permitir</string>
+    <string name="qr_scanner_settings">Abrir los ajustes</string>
+    <string name="qr_scanner_code">Código QR</string>
+    <string name="qr_scanner_searching">buscando</string>
+    <string name="qr_scanner_zooming">haciendo zoom</string>
+    <string name="qr_scanner_read">leído</string>
+</resources>

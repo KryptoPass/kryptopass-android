@@ -2,14 +2,14 @@
 
 Gracias por querer mejorar KryptoPass Android. Este repositorio contiene la app
 Android activa, escrita en **Kotlin + Jetpack Compose**. La implementación Qt
-anterior se conserva en `reference-qt/` como referencia histórica y no recibe
+anterior se conserva en `workspace/reference-qt/` como referencia histórica y no recibe
 funcionalidad nueva.
 
 ## Antes de empezar
 
-- Lee [AGENTS.md](AGENTS.md) y las [fronteras de seguridad](docs/android-security-foundation.md).
-- Revisa el [plan P2P](docs/p2p-implementation-plan.md) y el
-  [estado del backend de seguridad](docs/android-security-progress.md).
+- Lee [AGENTS.md](AGENTS.md) y las [fronteras de seguridad](workspace/docs/android-security-foundation.md).
+- Revisa el [plan P2P](workspace/docs/p2p-implementation-plan.md) y el
+  [estado del backend de seguridad](workspace/docs/android-security-progress.md).
 - No reemplaces pantallas o cambios de UI existentes por versiones antiguas.
 - Para cambios sensibles, abre primero una propuesta que describa el modelo de
   amenazas y la frontera de confianza que se va a tocar.
@@ -80,10 +80,10 @@ APK debug: `app/build/outputs/apk/debug/app-debug.apk`.
 No hay un workflow de verificación en cada push o pull request. La verificación
 se hace localmente. El único workflow remoto publica una pre-release cuando se
 empuja manualmente una etiqueta `vX.Y.Z`; consulta
-[docs/releasing.md](docs/releasing.md).
+[workspace/docs/releasing.md](workspace/docs/releasing.md).
 
 ## Licencia
 
 Al contribuir aceptas que tu aporte se distribuya bajo
 **GPL-3.0-or-later**, salvo que un archivo indique otra licencia compatible.
-Consulta [COPYING](COPYING) e [icons/README.md](icons/README.md).
+Consulta [COPYING](COPYING) e [workspace/icons/README.md](workspace/icons/README.md).

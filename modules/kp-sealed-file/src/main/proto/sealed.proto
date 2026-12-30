@@ -1,0 +1,13 @@
+syntax = "proto2";
+
+package kryptopass.sealedfile;
+
+option java_package = "org.kryptopass.sealedfile.wire";
+
+// The envelope never changes: it is what tells a damaged file from a newer one, before anything else is read.
+message SealedEnvelope {
+  optional uint32 format = 1;
+  optional bytes body = 2;
+  // SHA-256 of format (4 bytes, big endian) and body.
+  optional bytes sum = 3;
+}

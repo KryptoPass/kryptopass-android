@@ -1,6 +1,8 @@
 .gradle/
 .kotlin/
 **/build/
+.cxx/
+/modules/kp-qr-scanner/third_party/
 local.properties
 .idea/
 *.iml
@@ -9,6 +11,5 @@ __pycache__/
 *.pyc
 
 # OpenPGP debug keys are generated locally; never stage private fixtures.
-/fixtures/synthetic-key-transfer-v1/
+**/fixtures/synthetic-key-transfer-v1/
 **/secret-key.pgp
-/app/src/debug/assets/synthetic-sync-v1/

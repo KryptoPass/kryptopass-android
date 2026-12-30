@@ -1,0 +1,20 @@
+syntax = "proto2";
+
+package kryptopass.devices;
+
+option java_package = "org.kryptopass.devices.wire";
+
+// Sealed by :kp-sealed-file. Times are in milliseconds.
+message CardsContent {
+  optional string own = 1;
+  optional int64 last_round = 2;
+  repeated CardContent devices = 3;
+}
+
+message CardContent {
+  optional bytes id = 1;
+  optional string given = 2;
+  optional string announced = 3;
+  optional int64 last_seen = 4;
+  repeated string keys = 5;
+}

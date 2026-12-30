@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/kryptopass-logo.svg" width="104" height="104" alt="Logotipo de KryptoPass">
+  <img src="workspace/docs/assets/kryptopass-logo.svg" width="104" height="104" alt="Logotipo de KryptoPass">
 </p>
 
 <h1 align="center">KryptoPass Android</h1>
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/s23-vault.png" width="760" alt="Pantalla principal de KryptoPass Android">
+  <img src="workspace/docs/screenshots/s23-vault.png" width="760" alt="Pantalla principal de KryptoPass Android">
 </p>
 
 <p align="center">
@@ -79,9 +79,9 @@ tocar una clave.
 ## Capturas
 
 <p align="center">
-  <img src="docs/screenshots/s23-new-entry.png" width="240" alt="Selector de tipo de elemento">
-  <img src="docs/screenshots/s23-entry.png" width="240" alt="Detalle de un inicio de sesión">
-  <img src="docs/screenshots/s23-note-editor.png" width="240" alt="Editor de notas">
+  <img src="workspace/docs/screenshots/s23-new-entry.png" width="240" alt="Selector de tipo de elemento">
+  <img src="workspace/docs/screenshots/s23-entry.png" width="240" alt="Detalle de un inicio de sesión">
+  <img src="workspace/docs/screenshots/s23-note-editor.png" width="240" alt="Editor de notas">
 </p>
 
 <p align="center">
@@ -89,9 +89,9 @@ tocar una clave.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/s23-keys.png" width="240" alt="Llavero OpenPGP">
-  <img src="docs/screenshots/s23-tools.png" width="240" alt="Herramientas">
-  <img src="docs/screenshots/s23-settings-light.png" width="240" alt="Ajustes en modo claro">
+  <img src="workspace/docs/screenshots/s23-keys.png" width="240" alt="Llavero OpenPGP">
+  <img src="workspace/docs/screenshots/s23-tools.png" width="240" alt="Herramientas">
+  <img src="workspace/docs/screenshots/s23-settings-light.png" width="240" alt="Ajustes en modo claro">
 </p>
 
 <p align="center">
@@ -100,7 +100,7 @@ tocar una clave.
 
 Las capturas son de la interfaz de referencia y pueden no coincidir con la
 compilación actual. El conjunto completo está en
-[`docs/screenshots/`](docs/screenshots/).
+[`workspace/docs/screenshots/`](workspace/docs/screenshots/).
 
 ## Cómo se construye
 
@@ -112,16 +112,10 @@ corre allí; el resto sigue en módulos Kotlin hasta su paso del plan. Las
 dependencias nativas son esa librería y el SDK WebRTC.
 
 ```text
-app/            → aplicación Android, UI Compose y laboratorio debug
-core-ffi/       → núcleo Rust compartido (kp-ffi): .so y bindings de Kotlin
-core-protocol/  → contrato Protobuf compartido con Desktop
-peers/          → emparejamiento y sesión sobre el núcleo Rust; señalización LAN
-device-core/    → directorio y sesión de dispositivos
-openpgp-core/   → API OpenPGP local
-keyring-core/   → operaciones tipadas sobre el llavero
-sync-core/      → ledger firmado, reconciliación y Sync
-reference-qt/   → implementación Qt/QML histórica, sin desarrollo activo
-docs/           → protocolo, amenazas, evidencias y guías
+app/            → la aplicación: une las pantallas con el core
+ui/             → lo que se ve: pantallas, componentes y tema
+modules/        → la lógica, en módulos kp-* como las crates de kryptopass-core
+workspace/      → lo que hoy no llega al APK: core y app anteriores mientras se reescriben, demo y documentos
 ```
 
 ## Compilar
@@ -130,7 +124,6 @@ docs/           → protocolo, amenazas, evidencias y guías
 
 - JDK 17.
 - Android SDK con `compileSdk`/`targetSdk` 37 (`minSdk` 30).
-- Python 3 y GnuPG para la fixture sintética de las builds debug.
 - [just](https://github.com/casey/just) (recomendado).
 - Gradle Wrapper incluido en el repositorio.
 
@@ -146,17 +139,14 @@ sdk.dir=/ruta/a/Android/Sdk
 |---|---|
 | `just build` | Compila el APK debug. |
 | `just check` | Ejecuta lint de Android. |
-| `just check-protocol` | Compila y comprueba el contrato Kotlin/Protobuf. |
-| `just test-backend` | Ejecuta las suites JVM del backend. |
-| `just verify-sync` | Checks, tests, lint y APKs de debug. |
 | `just preview SERIAL` | Compila, instala y abre la app en un dispositivo. |
+| `just gallery SERIAL` | Instala la galería de componentes y la demo de las pantallas. |
 
 APK debug: `app/build/outputs/apk/debug/app-debug.apk`.
 
-La variante debug usa el paquete `org.kryptopass.android.preview`, incluye el
-laboratorio P2P y genera una fixture OpenPGP sintética local. **No uses esa
-build con secretos reales.** La fixture no se versiona; puedes compartirla entre
-builds debug con `KP_SYNTHETIC_FIXTURE_DIR`.
+La variante debug usa el paquete `org.kryptopass.android.preview`. La app se está
+reescribiendo: hoy el APK abre la interfaz nueva sin la bóveda detrás
+([estado](workspace/conexion-ui.md)).
 
 La variante release todavía no tiene configuración de firma: `assembleRelease`
 no produce un APK listo para distribuir.
@@ -178,7 +168,7 @@ sha256sum -c app-debug.apk.sha256
 
 El proceso completo, incluidas las recomendaciones para firmar etiquetas y las
 comprobaciones de seguridad del workflow, está en
-[docs/releasing.md](docs/releasing.md). No hay un workflow de verificación en
+[workspace/docs/releasing.md](workspace/docs/releasing.md). No hay un workflow de verificación en
 cada push o pull request: la verificación se hace localmente con las recetas de
 `just`.
 
@@ -190,20 +180,20 @@ de crear la etiqueta.
 
 ## Documentación
 
-- [Cobertura actual de la UI Android](docs/UI_COVERAGE.md)
-- [Análisis de UI/UX y mejoras del 2026-10-25](docs/android-ui-ux-review-2026-10-25.md)
-- [Plan P2P](docs/p2p-implementation-plan.md)
-- [Progreso del backend de seguridad](docs/android-security-progress.md)
-- [Fronteras de seguridad](docs/android-security-foundation.md)
-- [Contrato de protocolo](docs/protocol-v1.md)
-- [Flujo de provisión de claves](docs/key-provisioning-flow.md)
-- [Sync de la bóveda real](docs/vault-sync-real-v1.md)
-- [Política de privacidad de red](docs/network-privacy-policy-v1.md)
-- [Recuperación de conexión](docs/connection-recovery-v1.md)
-- [Transporte por Internet](docs/internet-transport-v1.md)
-- [Credenciales TURN](docs/turn-credentials-v1.md)
-- [Probar Desktop con el emulador](docs/desktop-emulator-pairing.md)
-- [Publicar una versión](docs/releasing.md)
+- [Cobertura actual de la UI Android](workspace/docs/UI_COVERAGE.md)
+- [Análisis de UI/UX y mejoras del 2026-10-25](workspace/docs/android-ui-ux-review-2026-10-25.md)
+- [Plan P2P](workspace/docs/p2p-implementation-plan.md)
+- [Progreso del backend de seguridad](workspace/docs/android-security-progress.md)
+- [Fronteras de seguridad](workspace/docs/android-security-foundation.md)
+- [Contrato de protocolo](workspace/docs/protocol-v1.md)
+- [Flujo de provisión de claves](workspace/docs/key-provisioning-flow.md)
+- [Sync de la bóveda real](workspace/docs/vault-sync-real-v1.md)
+- [Política de privacidad de red](workspace/docs/network-privacy-policy-v1.md)
+- [Recuperación de conexión](workspace/docs/connection-recovery-v1.md)
+- [Transporte por Internet](workspace/docs/internet-transport-v1.md)
+- [Credenciales TURN](workspace/docs/turn-credentials-v1.md)
+- [Probar Desktop con el emulador](workspace/docs/desktop-emulator-pairing.md)
+- [Publicar una versión](workspace/docs/releasing.md)
 - [Guía para agentes](AGENTS.md)
 
 ## Contribuir
@@ -221,4 +211,4 @@ Para vulnerabilidades usa el aviso privado de GitHub descrito en
 ## Licencia
 
 GPL-3.0-or-later. Consulta [COPYING](COPYING). Los iconos Breeze y Material
-conservan sus licencias; consulta [icons/README.md](icons/README.md).
+conservan sus licencias; consulta [workspace/icons/README.md](workspace/icons/README.md).

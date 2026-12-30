@@ -1,13 +1,25 @@
 package org.kryptopass.android
 
 import android.app.Application
-import org.kryptopass.android.core.SharedCore
+import android.content.res.Configuration
+import org.kryptopass.android.platform.Texts
+import org.kryptopass.android.platform.Windows
+import org.kryptopass.android.services.AppServices
 
-/** Process-wide setup; private-key import requires an explicit foreground action. */
+/** What lives as long as the process: the windows, the sync service and the autofill share it. */
 class KryptoPassApplication : Application() {
+    internal lateinit var services: AppServices
+        private set
+
     override fun onCreate() {
         super.onCreate()
-        org.kryptopass.android.approval.ApprovalCenter.install(this)
-        SharedCore.start(debug = BuildConfig.DEBUG)
+        Texts.start(resources)
+        Windows.watch(this)
+        services = AppServices(this).apply { start() }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Texts.refresh()
     }
 }
