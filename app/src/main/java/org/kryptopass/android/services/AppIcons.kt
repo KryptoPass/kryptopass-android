@@ -19,7 +19,7 @@ private const val CUSTOM = "custom:"
 
 internal val ItemIcon.id: IconId get() = IconId(when (this) { is ItemIcon.Site -> SITE + host; is ItemIcon.Custom -> CUSTOM + image })
 private val IconWish.look get() = IconLook(
-    icon.value.let { if (it.startsWith(SITE)) ItemIcon.Site(it.removePrefix(SITE)) else ItemIcon.Custom(it.removePrefix(CUSTOM)) }, large, side, text,
+    icon.value.let { if (it.startsWith(SITE)) ItemIcon.Site(it.removePrefix(SITE)) else ItemIcon.Custom(it.removePrefix(CUSTOM)) }, side, text,
 )
 
 /** :kp-icons for the screens. */

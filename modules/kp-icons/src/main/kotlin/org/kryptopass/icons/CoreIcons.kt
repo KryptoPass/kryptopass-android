@@ -126,7 +126,7 @@ class CoreIcons(
         val mine = open ?: return null
         cached(look)?.let { return it }
         val seen = revision.value
-        val picture = withContext(Dispatchers.Default) { mine.core.draw(look.icon.ffi, look.large, look.side.toUInt(), look.text.toUInt())?.picture } ?: return null
+        val picture = withContext(Dispatchers.Default) { mine.core.draw(look.icon.ffi, touch = false, look.side.toUInt(), look.text.toUInt())?.picture } ?: return null
         // Nothing is given after closing, and one that changed meanwhile is not kept.
         return synchronized(gate) {
             if (shown == null) null else picture.also { if (revision.value == seen) pictures.keep(look, it) }

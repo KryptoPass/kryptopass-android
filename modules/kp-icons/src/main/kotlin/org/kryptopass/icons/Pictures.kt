@@ -9,10 +9,9 @@ import org.kryptopass.core.ffi.FfiIconPixels
 /**
  * How an icon is wanted.
  *
- * @param large the one for Apple devices, with a background, if there is one. @param side in pixels.
- * @param text `0xRRGGBB`, the colour of the text around it: some icons take it.
+ * @param side in pixels. @param text `0xRRGGBB`, the colour of the text around it: some icons take it.
  */
-data class IconLook(val icon: ItemIcon, val large: Boolean, val side: Int, val text: Int) {
+data class IconLook(val icon: ItemIcon, val side: Int, val text: Int) {
     override fun toString() = "IconLook(<redacted>)"
 }
 

@@ -9,10 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * How an icon is wanted.
  *
- * @param large the version of the site for big places, with a background of its own, if there is one.
  * @param side in pixels. @param text `0xRRGGBB`, the colour of the text around it: some icons take it.
  */
-data class IconWish(val icon: IconId, val large: Boolean, val side: Int, val text: Int)
+data class IconWish(val icon: IconId, val side: Int, val text: Int)
 
 /** The images of the items. Without the vault open, there is none. */
 interface Icons {
